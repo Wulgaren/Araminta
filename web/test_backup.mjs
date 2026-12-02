@@ -81,6 +81,18 @@ const dev = device(objs);
 const file = await captureBackup(dev.request, "TEST");
 ok(file.objects.length === BACKUP_IDS.length && file.objects[0].size === 3388 && file.objects[3].size === 0, "backup: capture lists every object, empty ones as 0");
 ok(readBackup(JSON.stringify(file)).objects[2].bytes.every((v, i) => v === objs[2][1][i]), "backup: capture -> file -> bytes round trip");
+{
+  /* a FUN10 record named in its last 12 bytes: capture reports it, other objects carry no name */
+  const named = (seed, name) => {
+    const b = rnd(3840, seed);
+    b[0] = 0x41; b[1] = 0x4e; b[2] = 0x55; b[3] = 0x46;
+    for (let i = 0; i < 12; i++) b[3824 + i] = name.charCodeAt(i) || 0;
+    return b;
+  };
+  const nf = await captureBackup(device([...objs, [3, named(60, "NIGHT RUN")]]).request, "TEST");
+  ok(nf.objects.find((o) => o.id === 3).name === "NIGHT RUN" && nf.objects.find((o) => o.id === 2).name === "",
+    "backup: capture names each project object");
+}
 ok(await athrows(() => captureBackup(device(objs.map(([i, v]) => [i, v.slice()]), { changeOnGet: 2 }).request, "TEST")), "backup: a device that changes during capture fails the capture");
 
 {
