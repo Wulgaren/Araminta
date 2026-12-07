@@ -269,6 +269,8 @@ static const preset_t PHYS_PRESETS[] = {
     {"VIOLA", {PM_BOW, 84, 70, 96, 56, 70, 100, 30}, {40, 90, 127, 70}, 0, 1, FX(0, 10, 10, 80)},
     /* PLUCK into the track's DISTORT SOFT and a low-pass FILTER (a speaker cabinet): eng_drum.c CRUNCH_MODS */
     {"CRUNCH GTR", {PM_STRING, 40, 85, 80, 25, 100, 0, 0}, {0, 100, 127, 58}, 0, 0, FX(0, 10, 0, 0)},
+    /* PLUCK with the insert FILTER as the body (BP at the top plate, eng_drum.c ACOUSTIC_MODS) */
+    {"ACOUSTIC GTR", {PM_STRING, 40, 70, 85, 30, 90, 0, 10}, {0, 100, 127, 55}, 0, 0, FX(0, 10, 0, 0)},
 };
 
 static const engine_t ENG_PHYS = {
