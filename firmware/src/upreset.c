@@ -17,12 +17,11 @@
  * That holds as long as common parameters are only ever added just before
  * P_E0 (else bump UP_VER and translate). Version 1 (before 1.0) has the
  * same layout; only its PHYS MODEL 2 meant DUST, which up_values loads as
- * MODAL bowed (eng_phys.c phys_legacy). A record of PHYS MODEL 4 (DRUM, version 2
- * until the kit became the DRUM engine) is that engine: up_migrate rewrites it
- * in the RAM mirror when a bank is read and when UP_PUT sends one (core.h
- * drum_from_phys); flash keeps the old record until its bank is written again,
- * which stores the new one. No version bump: today's PHYS has no MODEL 4, so
- * such a record cannot be anything else, and older firmware keeps reading the bank.
+ * MODAL bowed (eng_phys.c phys_legacy). A record of PHYS MODEL 4 stored before
+ * version 4 (DRUM, until the kit became the DRUM engine) is that engine: up_migrate
+ * rewrites it in the RAM mirror when a bank is read (core.h drum_from_phys); flash
+ * keeps the old record until its bank is written again, which stores the new one.
+ * Version 4 records and UP_PUT never held a PHYS DRUM: their MODEL 4 is BOWED (after 4.9).
  * A record of SAMPLE SET 4 (PERC, the GM kit, retired after 1.0.2) is migrated the same way to the DRUM engine
  * with its default kit (core.h drum_from_perc: its E values the kit's, the rest of the sound and its pattern as
  * stored; the GM notes play the same drums).
@@ -203,13 +202,13 @@ static void up_set_value(up_rec_t *r, uint32_t k, int16_t v)
     else
         r->p[k] = v;
 }
-/* Legacy PHYS drums map through decoded parameters, not their disk representation. */
+/* Legacy PHYS drums (versions < 4) map through decoded parameters, not their disk representation. */
 static void up_migrate(up_rec_t *r)
 {
     int16_t e[8]; uint32_t k;
     if (!up_valid(r)) return;
     for (k = 0; k < 8u; k++) e[k] = up_value(r, r->np - 8u + k);
-    if (drum_from_phys(r->engine, e) || drum_from_perc(r->engine, e)) {   /* (SAMPLE PERC: see the top) */
+    if ((r->ver < 4u && drum_from_phys(r->engine, e)) || drum_from_perc(r->engine, e)) {   /* (SAMPLE PERC: see the top) */
         r->engine = ENGI_DRUM;
         for (k = 0; k < 8u; k++) up_set_value(r, r->np - 8u + k, e[k]);
     }
@@ -311,7 +310,7 @@ static int up_parse(const uint8_t *a, uint32_t na, up_rec_t *r, uint32_t *slot)
         }
     if (na >= end + 18u)                             /* (the 32 pattern bytes and the kind are ignored) */
         up_set_cat(r, a[end + 17u]);
-    up_migrate(r);                               /* (an editor of before the DRUM engine) */
+    up_migrate(r);                               /* (an editor of before PERC went) */
     up_mark_osc2(r);                             /* the editor sends today's values */
     up_mark_vib(r);
     up_mark_lsync(r);

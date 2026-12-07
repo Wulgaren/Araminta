@@ -27,7 +27,7 @@
 #endif
 
 static int fails;
-static const char *const MN[PM_COUNT] = {"MODAL", "STRING", "MEMB", "SYMP"};
+static const char *const MN[PM_COUNT] = {"MODAL", "STRING", "MEMB", "SYMP", "BOWED"};
 
 /* ------------------------------------------------------------ stability --- */
 typedef struct { int32_t peak; int64_t sum; uint32_t n, clamp; int32_t tail; } st_t;
@@ -43,7 +43,7 @@ static void stab_render(uint32_t md, uint32_t note, const int32_t *q, uint32_t n
     phys_reset(&S, md, 0x2468ACEu + note);
     if (md == PM_STRING || md == PM_SYMP) {
         S.u.s.trig = 1;
-    } else {
+    } else if (md != PM_BOW) {
         S.u.m.trig = 1;
     }
     for (k = 0; k < PX_NSYMP; k++) {                    /* SYMP's strings, as phys_render (ROOT: C) */
@@ -65,6 +65,10 @@ static void stab_render(uint32_t md, uint32_t note, const int32_t *q, uint32_t n
             for (k = 0; k < B.n; k++)
                 r->clamp += S.u.m.s[k][0] == (1 << 28) || S.u.m.s[k][0] == -(1 << 28) ||
                             S.u.m.s[k][1] == (1 << 28) || S.u.m.s[k][1] == -(1 << 28);
+        } else if (md == PM_BOW) {                     /* bowed the first half, then lifted */
+            px_bow_blk_t B;
+            px_bow_block(&B, f0, q[0], q[1], q[2], q[3], q[4], q[5], q[6], i < n / 2u ? 32767 : 0);
+            px_bow_run(&B, &S.u.b, y, ax, CTL);
         } else if (md == PM_STRING) {
             px_string_blk_t B;
             px_string_block(&B, &S.u.s, f0, q[0], q[1], q[2], q[4], q[5], q[3]);
@@ -259,6 +263,7 @@ static void cost(void)
         {"MEMB struck, 10 modes, bend", PM_MEMB, {PM_MEMB, 64, 127, 127, 64, 127, 127, 127}},
         {"SYMP, 3 sympathetic strings", PM_SYMP, {PM_SYMP, 64, 127, 127, 127, 127, 0, 127}},
         {"SYMP, curved bridge", PM_SYMP, {PM_SYMP, 127, 127, 127, 127, 127, 127, 127}},
+        {"BOWED, body, rosin", PM_BOW, {PM_BOW, 127, 127, 127, 127, 127, 127, 127}},
     };
     uint32_t i, ok = 1;
     double idle = cpu(0, 0, 0, 0), wire = cpu(2, 5, 0, 8) - idle, worst = 0, modal = 0;
@@ -280,7 +285,7 @@ static void cost(void)
                c <= lim * 1.02 ? "ok" : "OVER");
         ok &= c <= lim * 1.02;                           /* (the count varies ~1 % run to run) */
     }
-    printf("phys_test: cost: worst PHYS %.0f vs PHASE WIRE %.0f; MEMB, SYMP <= MODAL struck: %s\n", worst,
+    printf("phys_test: cost: worst PHYS %.0f vs PHASE WIRE %.0f; MEMB, SYMP, BOWED <= MODAL struck: %s\n", worst,
            wire, ok ? "ok" : "FAIL");
     fails += !ok;
 }
@@ -309,7 +314,7 @@ static void demo_write(const char *dir, const char *name, uint32_t secs, void (*
 }
 
 /* a phrase per preset: (time in 1/8 s, note, length in 1/8 s, velocity); chords share a time */
-#define NPHRASE 10
+#define NPHRASE 11
 static const uint8_t PHRASE[NPHRASE][24][4] = {
     {{0, 84, 6, 110}, {6, 91, 6, 80}, {12, 96, 6, 100}, {20, 88, 8, 70}, {28, 79, 10, 110}, {29, 86, 10, 90},
      {30, 91, 10, 90}, {44, 84, 12, 120}},                                                  /* BELL TREE */
@@ -334,6 +339,8 @@ static const uint8_t PHRASE[NPHRASE][24][4] = {
      {24, 76, 8, 110}},                                                                     /* HARP */
     {{0, 60, 12, 90}, {0, 67, 12, 80}, {0, 72, 12, 70}, {12, 63, 12, 90}, {12, 70, 12, 80}, {12, 75, 12, 70},
      {24, 65, 12, 90}, {24, 72, 12, 80}, {24, 77, 12, 70}},                                 /* GLASS BOW */
+    {{0, 62, 10, 90}, {10, 65, 3, 80}, {13, 64, 3, 80}, {16, 62, 6, 90}, {22, 57, 12, 100}, {34, 58, 4, 80},
+     {38, 57, 4, 80}, {42, 50, 14, 110}},                                                   /* VIOLA */
 };
 static void play_preset(uint32_t f, uint32_t pi)
 {
@@ -359,9 +366,9 @@ static void play_model(uint32_t f, uint32_t md)
     if (!f) {
         host_tracks_init();
         host_preset(&trk[0], 9, 0);
-        for (i = 0; i < 8u; i++)
-            trk[0].p[P_E0 + i] = ENG_PHYS.edit[i].def;
         trk[0].p[P_E0] = (int16_t)md;
+        for (i = 1; i < 8u; i++)                        /* (the model's own defaults where it has them) */
+            trk[0].p[P_E0 + i] = phys_desc(&trk[0], i) ? phys_desc(&trk[0], i)->def : ENG_PHYS.edit[i].def;
         trk[0].p[P_REL] = 70;
     }
     if (f % step < CTL && n < cnt)
@@ -372,7 +379,7 @@ static void play_model(uint32_t f, uint32_t md)
 
 static void demos(const char *dir)
 {
-    static const char *const MD[PM_COUNT] = {"model_modal", "model_string", "model_memb", "model_symp"};
+    static const char *const MD[PM_COUNT] = {"model_modal", "model_string", "model_memb", "model_symp", "model_bowed"};
     uint32_t i;
     char name[64];
     for (i = 0; i < ENG_PHYS.npresets && i < NPHRASE; i++) {

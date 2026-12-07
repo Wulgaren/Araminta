@@ -404,7 +404,7 @@ unit u_signed_audio
 
 u_upreset() {
     build "$OUT/upreset_test" tests/upreset_test.c
-    run "user presets (UP_PUT parser, bank round trip, versions, reserved pattern bytes, PHYS DRUM and SAMPLE PERC -> DRUM, DIGITAL records kept / load refused)" "$OUT/upreset_test"
+    run "user presets (UP_PUT parser, bank round trip, versions, reserved pattern bytes, PHYS DRUM (before version 4) and SAMPLE PERC -> DRUM, BOWED kept, DIGITAL records kept / load refused)" "$OUT/upreset_test"
 }
 unit u_upreset
 

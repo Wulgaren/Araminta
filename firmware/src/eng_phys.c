@@ -4,7 +4,7 @@
  * MIT: phys_dsp.c) and Rings' sympathetic strings (Emilie Gillet; MIT: phys_symp.c); this file is the
  * Felucca engine around them.
  *
- * MODEL picks one of four (the values are stored: new ones are appended):
+ * MODEL picks one of five (the values are stored: new ones are appended):
  *   MODAL   a bank of 12 band-pass modes (bells, bars, plates): STRC stretches the partials
  *           (below 0.25 compressed, 0.25..0.3 harmonic, above more and more inharmonic), BRIT
  *           keeps the high modes ringing and opens the strike, DAMP the decay (127 rings on),
@@ -23,11 +23,17 @@
  *           harp's): CHRD tunes them (OCT 5TH 4TH MAJ MIN SUS 7TH above the note, ROOT: the track's
  *           scale root, its fifth and octave around C3), SYMP how much they take from the string, BUZZ
  *           the curved bridge; BRIT, DAMP as STRNG
+ *   BOWED   a bowed string (phys_bow.c: stick-slip friction between two waveguides) in a viola's body:
+ *           PRES the bow's pressure (low: the string breaks into its harmonics, scratches), POS the bow
+ *           nearer the bridge (brighter; needs more PRES), BODY the body's resonances in the mix, EXC
+ *           the rosin's noise; the bow's speed follows the track's ENV (ACC: at full velocity); BRIT,
+ *           DAMP the string's losses. A retrigger keeps bowing the sounding string
  * ACC is the accent at full velocity (brighter, longer, louder strike; velocity scales it), EXC
  * mixes the exciter itself into the output (the mallet / pick). The track's ENV / LFO -> FLT move BRIT.
  *
  * MODEL 4 was DRUM before 1.0: the kit is its own engine now (eng_drum.c); projects and user presets
- * that saved it load as that engine (core.h drum_from_phys).
+ * that saved it then load as that engine (core.h drum_from_phys; project.c by PROJ_PHYS, upreset.c by
+ * record version). After 4.9 MODEL 4 is BOWED.
  *
  * DUST (resonant particles, value 2 before 1.0) was dropped: MODEL 2 is MEMB now. Projects and
  * user presets saved before say so (project.c, upreset.c) and load DUST as MODAL bowed, its nearest
@@ -40,12 +46,13 @@
  * Cost (host, 8 notes asked = 3 voices): see the README and cpu_baseline.txt. */
 #include "phys_dsp.c"
 #include "phys_symp.c"
+#include "phys_bow.c"
 
-enum { PM_MODAL, PM_STRING, PM_MEMB, PM_SYMP, PM_COUNT };
+enum { PM_MODAL, PM_STRING, PM_MEMB, PM_SYMP, PM_BOW, PM_COUNT };
 #define PHYS_POLY 3
 /* output: model 1.0 -> this (VOICE_FS scale), then a soft knee; per model (a strike of all the modes in
  * phase peaks high but is short) */
-static const int32_t PHYS_GAIN[PM_COUNT] = {28000, 12000, 90000, 12000};
+static const int32_t PHYS_GAIN[PM_COUNT] = {28000, 12000, 90000, 12000, 20000};
 
 typedef struct {
     uint8_t model;               /* PM_* the state belongs to */
@@ -53,12 +60,14 @@ typedef struct {
         px_modal_t m;            /* MODAL, MEMB */
         px_string_t s;
         px_symp_t y;
+        px_bow_t b;
     } u;
 } phys_slot_t;
 
+_Static_assert(sizeof(px_bow_t) <= sizeof(px_symp_t), "BOWED takes no more than SYMP's slot");
 ENG_MEM_FITS("PHYS", sizeof(phys_slot_t) * PHYS_POLY);   /* (it sets ENG_MEM_PART) */
 
-static const char *const N_PHYS_MODEL[] = {"MODAL", "STRNG", "MEMB", "SYMP"};
+static const char *const N_PHYS_MODEL[] = {"MODAL", "STRNG", "MEMB", "SYMP", "BOWED"};
 static const char *const N_PHYS_CHORD[] = {"OCT", "5TH", "4TH", "MAJ", "MIN", "SUS", "7TH", "ROOT", 0};
 /* per model: STRC .. EXC under their own names (phys_desc; range and default as edit[], 0 = edit[]) */
 static const param_desc_t PHYS_D_HARM = {"HARM", F_PCT, 0, 127, 64, 0, 0};
@@ -66,9 +75,13 @@ static const param_desc_t PHYS_D_BEND = {"BEND", F_PCT, 0, 127, 0, 0, 0};
 static const param_desc_t PHYS_D_CHRD = {"CHRD", F_INT, 0, 127, 64, N_PHYS_CHORD, 0};
 static const param_desc_t PHYS_D_SYMP = {"SYMP", F_PCT, 0, 127, 20, 0, 0};
 static const param_desc_t PHYS_D_BUZZ = {"BUZZ", F_PCT, 0, 127, 0, 0, 0};
+static const param_desc_t PHYS_D_PRES = {"PRES", F_PCT, 0, 127, 96, 0, 0};
+static const param_desc_t PHYS_D_BPOS = {"POS", F_PCT, 0, 127, 56, 0, 0};   /* (nearer the bridge needs more PRES) */
+static const param_desc_t PHYS_D_BODY = {"BODY", F_PCT, 0, 127, 96, 0, 0};
 static const param_desc_t *const PHYS_DESC[PM_COUNT][8] = {
     [PM_MEMB] = {0, &PHYS_D_HARM, 0, 0, 0, 0, &PHYS_D_BEND, 0},
     [PM_SYMP] = {0, &PHYS_D_CHRD, 0, 0, &PHYS_D_SYMP, 0, &PHYS_D_BUZZ, 0},
+    [PM_BOW] = {0, &PHYS_D_PRES, 0, 0, &PHYS_D_BPOS, 0, &PHYS_D_BODY, 0},
 };
 
 static const param_desc_t *phys_desc(const track_t *t, uint32_t k)
@@ -115,6 +128,9 @@ static void phys_reset(phys_slot_t *S, uint32_t md, uint32_t seed)
         S->u.s.rng = seed;
         S->u.s.src = 1u << 30;
         break;
+    case PM_BOW:
+        px_bow_init(&S->u.b, seed);
+        break;
     default:
         S->u.m.rng = seed;
         break;
@@ -147,6 +163,8 @@ static void phys_note_on(track_t *t, voice_t *v)
     case PM_MODAL:
     case PM_MEMB:
         S->u.m.trig = 1;                                 /* a retrigger strikes the ringing body again */
+        break;
+    case PM_BOW:                                         /* the bow keeps on the sounding string */
         break;
     default:                                             /* STRNG, SYMP */
         S->u.s.trig = 1;
@@ -203,6 +221,12 @@ static void phys_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         px_string_run(&B, &S->u.s, ax, y, n);
         break;
     }
+    case PM_BOW: {
+        px_bow_blk_t B;
+        px_bow_block(&B, f0, strc, brit, damp, pos * 516, acc, p[P_E6] * 516, p[P_E7] * 516, m->envq15);
+        px_bow_run(&B, &S->u.b, y, ax, n);
+        break;
+    }
     default: {                                           /* SYMP */
         px_string_blk_t B;
         uint32_t f[PX_NSYMP];
@@ -241,6 +265,8 @@ static const preset_t PHYS_PRESETS[] = {
     {"DRONE STRING", {PM_SYMP, 127, 80, 88, 64, 100, 92, 0}, {0, 100, 127, 90}, 0, 0, FX(0, 10, 20, 50)},
     {"HARP", {PM_SYMP, 8, 62, 74, 60, 90, 0, 0}, {0, 100, 127, 80}, 0, 0, FX(0, 20, 20, 60)},
     {"GLASS BOW", {PM_MODAL, 40, 70, 100, 20, 30, 110, 10}, {20, 80, 110, 95}, 0, 0, FX(0, 35, 25, 75)},
+    /* BOWED: {MODEL, PRES, BRIT, DAMP, POS, ACC, BODY, EXC}; a solo viola, rosin in the tone, slow in, long room */
+    {"VIOLA", {PM_BOW, 84, 70, 96, 56, 70, 100, 30}, {40, 90, 127, 70}, 0, 1, FX(0, 10, 10, 80)},
 };
 
 static const engine_t ENG_PHYS = {

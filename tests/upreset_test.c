@@ -188,42 +188,52 @@ int main(void)
         bad += check("a grid record: bank round trip", up_used(20) && !memcmp(up_rec(20), &got, sizeof got));
     }
 
-    /* PHYS MODEL DRUM (before 1.0) -> the DRUM engine: from flash (a record of an older layout too), by UP_PUT */
+    /* PHYS MODEL DRUM (before 1.0: records of versions 1..3) -> the DRUM engine, from flash; MODEL 4 of a version 4
+     * record, or of one UP_PUT sends, is today's BOWED and stays */
     {
         static const int16_t OLD[8] = {4, 70, 80, 60, 50, 110, 100, 70}, NEW[8] = {2, 70, 80, 60, 50, 110, 1, 0};
-        up_rec_t d = r, m = r, o = r;
+        up_rec_t d = r, m = r, o = r, w = r;
         uint32_t k;
         d.engine = ENGI_PHYS;
         m.engine = ENGI_PHYS;                               /* MEMB: stays PHYS */
         o.engine = ENGI_PHYS;
-        o.np = P_COUNT - 2u;                                /* an older layout: E0 at np - 8 */
+        w.engine = ENGI_PHYS;                               /* BOWED: stays PHYS */
+        d.ver = 2;
+        d.np = UP_PMAX;
+        o.ver = 3;
+        o.np = 53;                                          /* an older layout: E0 at np - 8 */
+        memset(d.p, 0, sizeof d.p);
+        memset(o.p, 0, sizeof o.p);
         for (k = 0; k < 8u; k++) {
-            up_set_value(&d, P_E0 + k, OLD[k]);
+            up_set_value(&d, d.np - 8u + k, OLD[k]);
             up_set_value(&m, P_E0 + k, (int16_t)(k ? 9 : 2));
             up_set_value(&o, o.np - 8u + k, OLD[k]);
+            up_set_value(&w, P_E0 + k, OLD[k]);
         }
         *up_rec(16) = d;
         *up_rec(17) = m;
         *up_rec(18) = o;
+        *up_rec(22) = w;
         st_save(OBJ_UPRESET0 + 1, &up_bank[1], sizeof up_bank[1]);
         memset(up_bank, 0, sizeof up_bank);
         up_bank_check(1, st_load(OBJ_UPRESET0 + 1, &up_bank[1], sizeof up_bank[1]));
         ok = up_used(16) && up_rec(16)->engine == ENGI_DRUM && up_used(17) && up_rec(17)->engine == ENGI_PHYS &&
-             !memcmp(up_rec(17)->p, m.p, sizeof m.p) && up_used(18) && up_rec(18)->engine == ENGI_DRUM &&
-             up_rec(16)->ver == UP_VER;
+             !memcmp(up_rec(17)->p, m.p, sizeof m.p) && up_used(18) && up_rec(18)->engine == ENGI_DRUM;
         for (k = 0; k < 8u; k++)
-            ok &= up_value(up_rec(16), P_E0 + k) == NEW[k] && up_value(up_rec(18), o.np - 8u + k) == NEW[k];
-        bad += check("bank load: PHYS DRUM -> DRUM engine, MEMB kept", ok);
-        n = put_frame(a, 3, ENGI_PHYS, "Old kit", 0);
+            ok &= up_value(up_rec(16), d.np - 8u + k) == NEW[k] && up_value(up_rec(18), o.np - 8u + k) == NEW[k];
+        bad += check("bank load: PHYS DRUM (versions < 4) -> DRUM engine, MEMB kept", ok);
+        bad += check("bank load: a version 4 PHYS MODEL 4 (BOWED) stays PHYS", up_used(22) && !memcmp(up_rec(22), &w, sizeof w));
+        n = put_frame(a, 3, ENGI_PHYS, "A bowed", 0);   /* (7 letters: the offsets below) */
         for (k = 0; k < 8u; k++) {                          /* E0..E7 of the frame: OLD */
             uint32_t at = 3u + 7u + 1u + 2u * (P_E0 + k), u = (uint32_t)(OLD[k] + 8192);
             a[at - 1u] = u & 127u;
             a[at] = (u >> 7) & 127u;
         }
-        ok = up_parse(a, n, &got, &slot) == 0 && got.engine == ENGI_DRUM;
+        ok = up_parse(a, n, &got, &slot) == 0 && got.engine == ENGI_PHYS;
         for (k = 0; k < 8u; k++)
-            ok &= up_value(&got, P_E0 + k) == NEW[k];
-        bad += check("UP_PUT of PHYS DRUM -> DRUM engine", ok);
+            ok &= up_value(&got, P_E0 + k) == OLD[k];
+        bad += check("UP_PUT of PHYS MODEL 4 (BOWED) stays PHYS", ok);
+        memset(up_rec(22), 0, sizeof *up_rec(22));
     }
 
     /* SAMPLE SET 4 (PERC, the GM kit, retired after 1.0.2) -> the DRUM engine with its default kit: from flash (an
