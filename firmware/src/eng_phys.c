@@ -267,6 +267,8 @@ static const preset_t PHYS_PRESETS[] = {
     {"GLASS BOW", {PM_MODAL, 40, 70, 100, 20, 30, 110, 10}, {20, 80, 110, 95}, 0, 0, FX(0, 35, 25, 75)},
     /* BOWED: {MODEL, PRES, TONE, RING, POS, ACC, BODY, EXC}; a solo viola, rosin in the tone, slow in, long room */
     {"VIOLA", {PM_BOW, 84, 70, 96, 56, 70, 100, 30}, {40, 90, 127, 70}, 0, 1, FX(0, 10, 10, 80)},
+    /* PLUCK into the track's DISTORT SOFT and a low-pass FILTER (a speaker cabinet): eng_drum.c CRUNCH_MODS */
+    {"CRUNCH GTR", {PM_STRING, 40, 85, 80, 25, 100, 0, 0}, {0, 100, 127, 58}, 0, 0, FX(0, 10, 0, 0)},
 };
 
 static const engine_t ENG_PHYS = {
