@@ -161,7 +161,9 @@ export async function captureBackup(request, firmware, onProgress = () => {}) {
       done += size; onProgress(done, total);
     }
     if (bkCrc(bytes) !== o.crc) throw new Error("The device changed during backup. Try again while stopped.");
-    objects.push({ ...o, data: bkBase64(bytes) });
+    const obj = { ...o, data: bkBase64(bytes) };
+    if (isProjectId(o.id)) obj.name = projectName(bytes);   /* the slot's A..D name, read back by an editor */
+    objects.push(obj);
   }
   const file = { format: "felucca-backup", version: 1, firmware, created: new Date().toISOString(), objects };
   parseBackup(file); return file;    // (raw bytes: the file keeps what the device held; restore converts)
