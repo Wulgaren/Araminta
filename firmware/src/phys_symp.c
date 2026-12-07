@@ -25,7 +25,7 @@
  * phys_dsp.c's (DaisySP's String, itself from Rings); its output drives a few more strings tuned to other
  * notes, which ring on by resonance. As in Rings: the sympathetic strings get the main string's output
  * scaled down as their only input, a brightness of b (2 - b) twice (brighter than the main string's) and a
- * long decay (RT60 0.07 s 2^(8 d (2 - d)) for a damping d above the main string's: 0.25 + 0.72 DAMP, 0.8 s
+ * long decay (RT60 0.07 s 2^(8 d (2 - d)) for a damping d above the main string's: 0.25 + 0.72 RING, 0.8 s
  * .. 11 s; Rings: 0.7 + 0.27), and the voice's output is the sum of all the strings.
  *
  * Departures: three sympathetic strings (Rings: up to seven, with detuned copies) on chords picked by the

@@ -5,31 +5,31 @@
  * Felucca engine around them.
  *
  * MODEL picks one of five (the values are stored: new ones are appended):
- *   MODAL   a bank of 12 band-pass modes (bells, bars, plates): STRC stretches the partials
- *           (below 0.25 compressed, 0.25..0.3 harmonic, above more and more inharmonic), BRIT
- *           keeps the high modes ringing and opens the strike, DAMP the decay (127 rings on),
+ *   MODAL   a bank of 12 band-pass modes (bells, bars, plates): STRUC stretches the partials
+ *           (below 0.25 compressed, 0.25..0.3 harmonic, above more and more inharmonic), TONE
+ *           keeps the high modes ringing and opens the strike, RING the decay (127 rings on),
  *           POS the strike position (the mode amplitudes follow cos(2 pi pos i), 0..1/4).
  *           Struck by an impulse into a low-pass; with BOW > 0 sustained by random hits (bowed /
  *           blown) at that level instead
- *   STRNG   an extended Karplus-Strong string, plucked by a noise burst one period long: STRC
+ *   STRNG   an extended Karplus-Strong string, plucked by a noise burst one period long: STRUC
  *           below ~0.25 a curved bridge (buzzy, sitar-like), above it dispersion (stiff, piano-
- *           like), BRIT the burst's tone and the loop filter, DAMP the decay, POS the pluck
+ *           like), TONE the burst's tone and the loop filter, RING the decay, POS the pluck
  *           position (a comb on the burst, 0 = none); BOW > 0 again sustains it by random hits
  *   MEMB    a struck drum head: the modal bank with the modes of a circular membrane. HARM blends an
  *           ideal head (inharmonic: toms, timpani) into a loaded one (harmonic overtones: a tabla-like
  *           hand drum), POS goes from the centre (round, only the circular modes) to the rim, BEND
- *           drops the pitch after the strike (up to 12 semitones); BRIT, DAMP as MODAL
+ *           drops the pitch after the strike (up to 12 semitones); TONE, RING as MODAL
  *   SYMP    the plucked string with three sympathetic strings that ring along (a sitar's, a
  *           harp's): CHRD tunes them (OCT 5TH 4TH MAJ MIN SUS 7TH above the note, ROOT: the track's
  *           scale root, its fifth and octave around C3), SYMP how much they take from the string, BUZZ
- *           the curved bridge; BRIT, DAMP as STRNG
+ *           the curved bridge; TONE, RING as STRNG
  *   BOWED   a bowed string (phys_bow.c: stick-slip friction between two waveguides) in a viola's body:
  *           PRES the bow's pressure (low: the string breaks into its harmonics, scratches), POS the bow
  *           nearer the bridge (brighter; needs more PRES), BODY the body's resonances in the mix, EXC
- *           the rosin's noise; the bow's speed follows the track's ENV (ACC: at full velocity); BRIT,
- *           DAMP the string's losses. A retrigger keeps bowing the sounding string
+ *           the rosin's noise; the bow's speed follows the track's ENV (ACC: at full velocity); TONE,
+ *           RING the string's losses. A retrigger keeps bowing the sounding string
  * ACC is the accent at full velocity (brighter, longer, louder strike; velocity scales it), EXC
- * mixes the exciter itself into the output (the mallet / pick). The track's ENV / LFO -> FLT move BRIT.
+ * mixes the exciter itself into the output (the mallet / pick). The track's ENV / LFO -> FLT move TONE.
  *
  * MODEL 4 was DRUM before 1.0: the kit is its own engine now (eng_drum.c); projects and user presets
  * that saved it then load as that engine (core.h drum_from_phys; project.c by PROJ_PHYS, upreset.c by
@@ -69,7 +69,7 @@ ENG_MEM_FITS("PHYS", sizeof(phys_slot_t) * PHYS_POLY);   /* (it sets ENG_MEM_PAR
 
 static const char *const N_PHYS_MODEL[] = {"MODAL", "STRNG", "MEMB", "SYMP", "BOWED"};
 static const char *const N_PHYS_CHORD[] = {"OCT", "5TH", "4TH", "MAJ", "MIN", "SUS", "7TH", "ROOT", 0};
-/* per model: STRC .. EXC under their own names (phys_desc; range and default as edit[], 0 = edit[]) */
+/* per model: STRUC .. EXC under their own names (phys_desc; range and default as edit[], 0 = edit[]) */
 static const param_desc_t PHYS_D_HARM = {"HARM", F_PCT, 0, 127, 64, 0, 0};
 static const param_desc_t PHYS_D_BEND = {"BEND", F_PCT, 0, 127, 0, 0, 0};
 static const param_desc_t PHYS_D_CHRD = {"CHRD", F_INT, 0, 127, 64, N_PHYS_CHORD, 0};
@@ -231,7 +231,7 @@ static void phys_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         px_string_blk_t B;
         uint32_t f[PX_NSYMP];
         phys_symp_pitches(t, m, f);
-        px_string_block(&B, &S->u.y.s, f0, 16384 - p[P_E6] * 129, brit, damp, acc, 0, 0);   /* BUZZ: STRC 0.25 .. 0 */
+        px_string_block(&B, &S->u.y.s, f0, 16384 - p[P_E6] * 129, brit, damp, acc, 0, 0);   /* BUZZ: STRUC 0.25 .. 0 */
         px_string_excite(&B, &S->u.y.s, ax, n);
         px_string_run(&B, &S->u.y.s, ax, y, n);
         AUDIO_FAR(px_symp_block)(&S->u.y, f, brit, damp, pos * 516);
@@ -249,23 +249,23 @@ static void phys_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     }
 }
 
-/* MODAL partials by STRC: 34 harmonic, 70 1 : 2.83 : 5.48 : 8.90 (a free bar, a chime: 1 : 2.76 : 5.40 : 8.93),
+/* MODAL partials by STRUC: 34 harmonic, 70 1 : 2.83 : 5.48 : 8.90 (a free bar, a chime: 1 : 2.76 : 5.40 : 8.93),
  * 98 1 : 3.57 : 7.65, 116 1 : 4.0 : 9.0 (a tuned bar: 1 : 4 : 10) */
 static const preset_t PHYS_PRESETS[] = {
-    /* name, {MODEL, STRC, BRIT, DAMP, POS, ACC, BOW, EXC}, {A D S R}, fenv, mono */
+    /* name, {MODEL, STRUC, TONE, RING, POS, ACC, BOW, EXC}, {A D S R}, fenv, mono */
     {"BELL TREE", {PM_MODAL, 70, 100, 106, 12, 100, 0, 6}, {0, 100, 127, 96}, 0, 0, FX(0, 20, 30, 60)},
     {"MARIMBA", {PM_MODAL, 116, 38, 40, 24, 90, 0, 30}, {0, 90, 127, 52}, 0, 0, FX(0, 0, 15, 30)},
     {"PLUCK", {PM_STRING, 56, 72, 84, 40, 96, 0, 0}, {0, 100, 127, 58}, 0, 0, FX(0, 10, 30, 30)},
     {"BOWED METAL", {PM_MODAL, 98, 70, 112, 10, 80, 90, 0}, {60, 90, 127, 90}, 0, 0, FX(0, 40, 20, 70)},
     {"KALIMBA", {PM_MODAL, 34, 16, 56, 100, 90, 0, 48}, {0, 100, 127, 60}, 0, 0, FX(0, 10, 20, 40)},
-    /* MEMB: {MODEL, HARM, BRIT, DAMP, POS, ACC, BEND, EXC} */
+    /* MEMB: {MODEL, HARM, TONE, RING, POS, ACC, BEND, EXC} */
     {"HAND DRUM", {PM_MEMB, 112, 76, 56, 44, 100, 14, 24}, {0, 100, 127, 64}, 0, 0, FX(0, 0, 10, 30)},
     {"TOMS", {PM_MEMB, 0, 52, 40, 30, 100, 40, 30}, {0, 100, 127, 70}, 0, 0, FX(0, 0, 0, 40)},
-    /* SYMP: {MODEL, CHRD, BRIT, DAMP, SYMP, ACC, BUZZ, EXC} */
+    /* SYMP: {MODEL, CHRD, TONE, RING, SYMP, ACC, BUZZ, EXC} */
     {"DRONE STRING", {PM_SYMP, 127, 80, 88, 64, 100, 92, 0}, {0, 100, 127, 90}, 0, 0, FX(0, 10, 20, 50)},
     {"HARP", {PM_SYMP, 8, 62, 74, 60, 90, 0, 0}, {0, 100, 127, 80}, 0, 0, FX(0, 20, 20, 60)},
     {"GLASS BOW", {PM_MODAL, 40, 70, 100, 20, 30, 110, 10}, {20, 80, 110, 95}, 0, 0, FX(0, 35, 25, 75)},
-    /* BOWED: {MODEL, PRES, BRIT, DAMP, POS, ACC, BODY, EXC}; a solo viola, rosin in the tone, slow in, long room */
+    /* BOWED: {MODEL, PRES, TONE, RING, POS, ACC, BODY, EXC}; a solo viola, rosin in the tone, slow in, long room */
     {"VIOLA", {PM_BOW, 84, 70, 96, 56, 70, 100, 30}, {40, 90, 127, 70}, 0, 1, FX(0, 10, 10, 80)},
 };
 
@@ -274,9 +274,9 @@ static const engine_t ENG_PHYS = {
     .page_title = {"BODY", "EXCT"},
     .edit = {
         {"MODEL", F_ENUM, 0, PM_COUNT - 1, 0, N_PHYS_MODEL, 0},
-        {"STRC", F_PCT, 0, 127, 64, 0, 0},
-        {"BRIT", F_PCT, 0, 127, 80, 0, 0},
-        {"DAMP", F_PCT, 0, 127, 80, 0, 0},
+        {"STRUC", F_PCT, 0, 127, 64, 0, 0},
+        {"TONE", F_PCT, 0, 127, 80, 0, 0},
+        {"RING", F_PCT, 0, 127, 80, 0, 0},
         {"POS", F_PCT, 0, 127, 20, 0, 0},
         {"ACC", F_PCT, 0, 127, 90, 0, 0},
         {"BOW", F_PCT, 0, 127, 0, 0, 0},

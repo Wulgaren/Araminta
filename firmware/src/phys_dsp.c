@@ -235,8 +235,8 @@ typedef struct {
     uint8_t cn;                                          /* its modes below 0.499 */
     px_mode_key_t ckey;
     px_mode_t cm[PX_NMODE];
-    /* the two parts a single input moves, kept apart so an LFO on BRIT / DAMP rebuilds the Q alone: the
-     * amplitudes follow POS, the frequencies (tangent, 1 - 2 f, the mode count) follow F0 and STRC */
+    /* the two parts a single input moves, kept apart so an LFO on TONE / RING rebuilds the Q alone: the
+     * amplitudes follow POS, the frequencies (tangent, 1 - 2 f, the mode count) follow F0 and STRUC */
     uint8_t avalid;                                      /* fa: the modes' gains (Q28) of ppos */
     uint32_t ppos;
     int32_t fa[PX_NMODE];
@@ -345,8 +345,8 @@ static __attribute__((noinline)) void px_modal_block(px_modal_blk_t *B, px_modal
         for (i = 0; i < B->n; i++)
             B->m[i] = M->cm[i];
     } else {
-        /* the modes: the amplitudes (POS) and the frequency terms (F0, STRC) are rebuilt only when their own
-         * inputs move, so an LFO on BRIT / DAMP (which moves the Q of every mode) rebuilds just the Q */
+        /* the modes: the amplitudes (POS) and the frequency terms (F0, STRUC) are rebuilt only when their own
+         * inputs move, so an LFO on TONE / RING (which moves the Q of every mode) rebuilds just the Q */
         f0 = (uint32_t)(((uint64_t)f0 * (uint32_t)(((uint64_t)1 << 32) /   /* NthHarmonicCompensation(3) */
                          (uint32_t)(65536 + stiff + px_m(stiff, stiff < 0 ? 60948 : 64225, 16)))) >> 16);
         if (!(M->fvalid && M->ff0 == f0 && M->fstr == (uint32_t)structure)) {
@@ -377,7 +377,7 @@ static __attribute__((noinline)) void px_modal_block(px_modal_blk_t *B, px_modal
             M->avalid = 1;
         }
         if (!(M->qvalid && M->qd == d)) {
-            M->qexp = px_modal_qexp(d);                  /* DAMPING's Q alone: an LFO on BRIT keeps it */
+            M->qexp = px_modal_qexp(d);                  /* DAMPING's Q alone: an LFO on TONE keeps it */
             M->qd = d;
             M->qvalid = 1;
         }

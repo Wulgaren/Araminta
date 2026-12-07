@@ -454,7 +454,7 @@ static void drums_kit(uint32_t kit, dx_lane_t *k, uint8_t *lay, uint8_t *mdl, in
 }
 
 /* PHYS VIOLA's movement: a 5.5 Hz vibrato that fades in after the bow lands (about +-15 cents) and leans on the bow
- * (BRIT) with it (the body is the BOWED model's own) */
+ * (TONE) with it (the body is the BOWED model's own) */
 static const int8_t VIOLA_MODS[] = {P_LWAVE, LW_SIN, P_LSYNC, 0, P_LRATE, 89, P_LFADE, 80, P_LD_PIT, 1, P_LD_FLT, 4, -1};
 /* a preset's movement (core.h MODS, params.c preset_mods): DRUM-X's kits' (DRUM_MODS), PHYS VIOLA's; the others none */
 static const int8_t *preset_mod(const engine_t *e, uint32_t pi)

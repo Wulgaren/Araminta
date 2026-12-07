@@ -4,10 +4,10 @@
  * as regress.c.
  *   build/host/phys_test [DEMODIR]          (run_tests.sh: build/phys_demo)
  * 1. stability: every model over notes 0..127 (C-1 .. G9)
- *    and the corners of STRC, BRIT, DAMP, POS, BOW and EXC (full accent), one strike / pluck / hit each: the
+ *    and the corners of STRUC, TONE, RING, POS, BOW and EXC (full accent), one strike / pluck / hit each: the
  *    model output (Q20, before the engine's gain and knee) stays within +-16 (the strings +-24: they clip at
  *    +-20 by design, DaisySP's clamp; SYMP +-32: that string and its sympathetic strings), the mode states
- *    never reach their clamp; from C1 no DC above 2 % of the peak, and from C3 with DAMP 0 (not bowed) the
+ *    never reach their clamp; from C1 no DC above 2 % of the peak, and from C3 with RING 0 (not bowed) the
  *    sound has decayed by 20 dB in 1.5 s (SYMP 14 dB: its sympathetic strings ring on) (no hang; how
  *    fast is DaisySP's: a bright string rings on, its loop filter opens with BRIGHTNESS); then per model a
  *    6 s torture render: every parameter and the pitch swept over their whole range with a retrigger every
@@ -33,7 +33,7 @@ static const char *const MN[PM_COUNT] = {"MODAL", "STRING", "MEMB", "SYMP", "BOW
 typedef struct { int32_t peak; int64_t sum; uint32_t n, clamp; int32_t tail; } st_t;
 
 /* one model, direct DSP calls (as eng_phys.c phys_render, without its gain): n samples of note at the params
- * (Q16 0..1: STRC BRIT DAMP POS ACC BOW EXC), struck / plucked at 0 */
+ * (Q16 0..1: STRUC TONE RING POS ACC BOW EXC), struck / plucked at 0 */
 static void stab_render(uint32_t md, uint32_t note, const int32_t *q, uint32_t n, st_t *r)
 {
     static phys_slot_t S;
@@ -97,7 +97,7 @@ static void stab_render(uint32_t md, uint32_t note, const int32_t *q, uint32_t n
 static void stability(void)
 {
     static const uint8_t NOTES[] = {0, 12, 24, 36, 48, 60, 72, 84, 96, 108, 120, 127};
-    static const int32_t STRC[] = {0, 16384, 17039, 39321, 65535}, C2[] = {0, 65535};
+    static const int32_t STRUC[] = {0, 16384, 17039, 39321, 65535}, C2[] = {0, 65535};
     uint32_t md, ni, a, b, c, d, e, cases = 0, bad = 0;
     int32_t worst[PM_COUNT] = {0};
     for (md = 0; md < PM_COUNT; md++)
@@ -107,8 +107,8 @@ static void stability(void)
                     for (c = 0; c < 3u; c++)
                         for (d = 0; d < 2u; d++)
                             for (e = 0; e < 2u; e++) {
-                                /* STRC, BRIT, DAMP, POS, ACC, BOW, EXC */
-                                int32_t q[7] = {STRC[a], C2[b], (int32_t)c * 32767, C2[d], 65535, C2[e] * 2 / 5, 65535};
+                                /* STRUC, TONE, RING, POS, ACC, BOW, EXC */
+                                int32_t q[7] = {STRUC[a], C2[b], (int32_t)c * 32767, C2[d], 65535, C2[e] * 2 / 5, 65535};
                                 uint32_t note = NOTES[ni], strg = md == PM_STRING || md == PM_SYMP;
                                 st_t r;
                                 char why[160] = "";
@@ -130,11 +130,11 @@ static void stability(void)
                                              r.tail / 1048576.0, r.peak / 1048576.0);
                                 if (why[0]) {
                                     if (bad++ < 20u || getenv("ALLFAIL"))
-                                        printf("phys_test: STABILITY FAIL %s note %u STRC %d BRIT %d DAMP %d POS %d BOW %d:%s\n",
+                                        printf("phys_test: STABILITY FAIL %s note %u STRUC %d TONE %d RING %d POS %d BOW %d:%s\n",
                                                MN[md], note, q[0], q[1], q[2], q[3], q[5], why);
                                 }
                             }
-    printf("phys_test: stability: %u renders (%u models x notes 0..127 x STRC, BRIT, DAMP, POS, BOW corners), largest output",
+    printf("phys_test: stability: %u renders (%u models x notes 0..127 x STRUC, TONE, RING, POS, BOW corners), largest output",
            cases, (uint32_t)PM_COUNT);
     for (md = 0; md < PM_COUNT; md++)
         printf(" %s %.2f", MN[md], worst[md] / 1048576.0);
@@ -174,7 +174,7 @@ static void torture(void)
                 trk_note_on(&trk[0], note, 1u + (note * 5u) % 127u);
                 nk++;
             }
-            for (k = 1; k < 8u; k++)                        /* STRC .. EXC: triangles of different rates */
+            for (k = 1; k < 8u; k++)                        /* STRUC .. EXC: triangles of different rates */
                 trk[0].p[P_E0 + k] = (int16_t)(((f * (k + 2u) / 2048u) % 254u) < 127u ? (f * (k + 2u) / 2048u) % 254u
                                                                                   : 253u - (f * (k + 2u) / 2048u) % 254u);
             trk[0].p[P_E0] = (int16_t)((md + (ph > 5u)) % PM_COUNT);   /* the model switches after 5 / 7 */
@@ -255,7 +255,7 @@ static double cpu(uint32_t e, uint32_t pi, const int16_t *pe, uint32_t notes)
 static void cost(void)
 {
     static const struct { const char *name; uint8_t md; int16_t e[8]; } W[] = {
-        /* MODEL STRC BRIT DAMP POS ACC BOW EXC */
+        /* MODEL STRUC TONE RING POS ACC BOW EXC */
         {"MODAL struck, 12 modes", PM_MODAL, {PM_MODAL, 40, 127, 127, 64, 127, 0, 127}},
         {"MODAL bowed, 12 modes ringing", PM_MODAL, {PM_MODAL, 40, 127, 127, 64, 127, 127, 127}},
         {"STRING bowed, dispersion", PM_STRING, {PM_STRING, 127, 127, 127, 64, 127, 127, 127}},

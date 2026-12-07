@@ -84,7 +84,7 @@ static void px_bow_block(px_bow_blk_t *B, uint32_t f0, int32_t pres, int32_t bri
     B->direct = 65536 - (body >> 1);
     B->wb[0] = px_m(body, 43691, 16);                     /* 2 / q */
     B->wb[1] = px_m(body, 43691, 16);
-    B->wb[2] = px_m(px_m(body, brit, 16), 81920, 16);     /* 1.5 / q, by BRIT */
+    B->wb[2] = px_m(px_m(body, brit, 16), 81920, 16);     /* 1.5 / q, by TONE */
 }
 
 /* linear-interpolated read d (Q16, 1 .. len - 2) samples back from the next write w of a line len long */
