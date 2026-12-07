@@ -451,7 +451,7 @@ static uint32_t up_cat(uint32_t k) { return up_cat_of(up_rec(k % UP_SLOTS)); }  
 static uint32_t track_cat(const track_t *t);     /* (ui.c: the category of the sound a track plays) */
 
 /* the selected part's sound -> slot k; name 0 or "": the automatic name (up_auto_name); cat its category (CAT_*), 0:
- * the one of the sound it came from (track_cat); up_put's result */
+ * the one of the sound it came from (track_cat); up_put's result. Saved, the part's sound is slot k's (t->user) */
 static int up_store_cat(uint32_t k, const char *name, uint32_t cat)
 {
     up_rec_t r;
@@ -484,6 +484,8 @@ static int up_store_cat(uint32_t k, const char *name, uint32_t cat)
             if (u == 2)
                 rc = 2;
         }
+        if (rc == 0 || rc == 3)
+            TSEL->user = (uint8_t)(k + 1u);             /* the track plays the saved preset now: its name at the foot */
         return rc;
     }
 }

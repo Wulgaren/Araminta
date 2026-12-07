@@ -474,6 +474,7 @@ static int test_sound_loads(void)
     bad += check("a user preset's 32 pattern bytes are reserved (zero, format unchanged)", !up_rec(3)->note[0] && !up_rec(3)->flags[0]);
     trk[0].p[P_SDIV] = 0;
     track_defaults_steps(&trk[0]);
+    trk[0].user = 0;                              /* not the saved sound any more */
     step_set_note(&trk[0].step[5], 0, 33);
     trk[0].step[5].n = 1;
     before = trk[0];
@@ -893,6 +894,7 @@ static int test_save(void)
     ui.page = (uint8_t)i;
     page_entered();
     up_store(4, "OLD");
+    TSEL->user = 0;                               /* another sound than slot 5's (the save made it the track's) */
     ui.uslot = 4;
     turn(EN_K4, 1);
     press(B_OCTUP);
@@ -3496,6 +3498,8 @@ static int test_name(void)
     up_name(2, b);
     bad += check("  OCT+ stopped: saved as typed, the trailing space dropped (CB 2)", !name_on() && up_used(2) && str_eq(b, "CB 2") &&
                  msg_is("SAVED (RAM)"));
+    sound_name(TSEL, b);
+    bad += check("  the track now plays the saved preset: its name at the foot (CB 2)", TSEL->user == 3u && str_eq(b, "CB 2"));
     /* SAVE held does nothing in NAME; the FX layer neither */
     ui.act = 4; press(B_OCTUP); press(B_OCTUP);   /* (U03 used: OVERWRITE?, YES) */
     bad += check("  overwrite: the dialog, then NAME", name_on() && nm.kind == NK_USER_SAVE);
