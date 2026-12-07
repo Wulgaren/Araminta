@@ -5,24 +5,24 @@
  * Felucca engine around them.
  *
  * MODEL picks one of five (the values are stored: new ones are appended):
- *   MODAL   a bank of 12 band-pass modes (bells, bars, plates): STRUC stretches the partials
+ *   BELL    a bank of 12 band-pass modes (bells, bars, plates): STRUC stretches the partials
  *           (below 0.25 compressed, 0.25..0.3 harmonic, above more and more inharmonic), TONE
  *           keeps the high modes ringing and opens the strike, RING the decay (127 rings on),
  *           POS the strike position (the mode amplitudes follow cos(2 pi pos i), 0..1/4).
  *           Struck by an impulse into a low-pass; with BOW > 0 sustained by random hits (bowed /
  *           blown) at that level instead
- *   STRNG   an extended Karplus-Strong string, plucked by a noise burst one period long: STRUC
+ *   PLUCK   an extended Karplus-Strong string, plucked by a noise burst one period long: STRUC
  *           below ~0.25 a curved bridge (buzzy, sitar-like), above it dispersion (stiff, piano-
  *           like), TONE the burst's tone and the loop filter, RING the decay, POS the pluck
  *           position (a comb on the burst, 0 = none); BOW > 0 again sustains it by random hits
  *   MEMB    a struck drum head: the modal bank with the modes of a circular membrane. HARM blends an
  *           ideal head (inharmonic: toms, timpani) into a loaded one (harmonic overtones: a tabla-like
  *           hand drum), POS goes from the centre (round, only the circular modes) to the rim, BEND
- *           drops the pitch after the strike (up to 12 semitones); TONE, RING as MODAL
- *   SYMP    the plucked string with three sympathetic strings that ring along (a sitar's, a
+ *           drops the pitch after the strike (up to 12 semitones); TONE, RING as BELL
+ *   RESO    the plucked string with three sympathetic strings that ring along (a sitar's, a
  *           harp's): CHRD tunes them (OCT 5TH 4TH MAJ MIN SUS 7TH above the note, ROOT: the track's
- *           scale root, its fifth and octave around C3), SYMP how much they take from the string, BUZZ
- *           the curved bridge; TONE, RING as STRNG
+ *           scale root, its fifth and octave around C3), HALO how much they take from the string, BUZZ
+ *           the curved bridge; TONE, RING as PLUCK
  *   BOWED   a bowed string (phys_bow.c: stick-slip friction between two waveguides) in a viola's body:
  *           PRES the bow's pressure (low: the string breaks into its harmonics, scratches), POS the bow
  *           nearer the bridge (brighter; needs more PRES), BODY the body's resonances in the mix, EXC
@@ -67,20 +67,20 @@ typedef struct {
 _Static_assert(sizeof(px_bow_t) <= sizeof(px_symp_t), "BOWED takes no more than SYMP's slot");
 ENG_MEM_FITS("PHYS", sizeof(phys_slot_t) * PHYS_POLY);   /* (it sets ENG_MEM_PART) */
 
-static const char *const N_PHYS_MODEL[] = {"MODAL", "STRNG", "MEMB", "SYMP", "BOWED"};
+static const char *const N_PHYS_MODEL[] = {"BELL", "PLUCK", "MEMB", "RESO", "BOWED"};
 static const char *const N_PHYS_CHORD[] = {"OCT", "5TH", "4TH", "MAJ", "MIN", "SUS", "7TH", "ROOT", 0};
 /* per model: STRUC .. EXC under their own names (phys_desc; range and default as edit[], 0 = edit[]) */
 static const param_desc_t PHYS_D_HARM = {"HARM", F_PCT, 0, 127, 64, 0, 0};
 static const param_desc_t PHYS_D_BEND = {"BEND", F_PCT, 0, 127, 0, 0, 0};
 static const param_desc_t PHYS_D_CHRD = {"CHRD", F_INT, 0, 127, 64, N_PHYS_CHORD, 0};
-static const param_desc_t PHYS_D_SYMP = {"SYMP", F_PCT, 0, 127, 20, 0, 0};
+static const param_desc_t PHYS_D_HALO = {"HALO", F_PCT, 0, 127, 20, 0, 0};
 static const param_desc_t PHYS_D_BUZZ = {"BUZZ", F_PCT, 0, 127, 0, 0, 0};
 static const param_desc_t PHYS_D_PRES = {"PRES", F_PCT, 0, 127, 96, 0, 0};
 static const param_desc_t PHYS_D_BPOS = {"POS", F_PCT, 0, 127, 56, 0, 0};   /* (nearer the bridge needs more PRES) */
 static const param_desc_t PHYS_D_BODY = {"BODY", F_PCT, 0, 127, 96, 0, 0};
 static const param_desc_t *const PHYS_DESC[PM_COUNT][8] = {
     [PM_MEMB] = {0, &PHYS_D_HARM, 0, 0, 0, 0, &PHYS_D_BEND, 0},
-    [PM_SYMP] = {0, &PHYS_D_CHRD, 0, 0, &PHYS_D_SYMP, 0, &PHYS_D_BUZZ, 0},
+    [PM_SYMP] = {0, &PHYS_D_CHRD, 0, 0, &PHYS_D_HALO, 0, &PHYS_D_BUZZ, 0},
     [PM_BOW] = {0, &PHYS_D_PRES, 0, 0, &PHYS_D_BPOS, 0, &PHYS_D_BODY, 0},
 };
 
@@ -261,7 +261,7 @@ static const preset_t PHYS_PRESETS[] = {
     /* MEMB: {MODEL, HARM, TONE, RING, POS, ACC, BEND, EXC} */
     {"HAND DRUM", {PM_MEMB, 112, 76, 56, 44, 100, 14, 24}, {0, 100, 127, 64}, 0, 0, FX(0, 0, 10, 30)},
     {"TOMS", {PM_MEMB, 0, 52, 40, 30, 100, 40, 30}, {0, 100, 127, 70}, 0, 0, FX(0, 0, 0, 40)},
-    /* SYMP: {MODEL, CHRD, TONE, RING, SYMP, ACC, BUZZ, EXC} */
+    /* RESO: {MODEL, CHRD, TONE, RING, HALO, ACC, BUZZ, EXC} */
     {"DRONE STRING", {PM_SYMP, 127, 80, 88, 64, 100, 92, 0}, {0, 100, 127, 90}, 0, 0, FX(0, 10, 20, 50)},
     {"HARP", {PM_SYMP, 8, 62, 74, 60, 90, 0, 0}, {0, 100, 127, 80}, 0, 0, FX(0, 20, 20, 60)},
     {"GLASS BOW", {PM_MODAL, 40, 70, 100, 20, 30, 110, 10}, {20, 80, 110, 95}, 0, 0, FX(0, 35, 25, 75)},
