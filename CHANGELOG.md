@@ -1,5 +1,45 @@
 # Changelog
 
+## 5.0
+
+PHYS gains a fifth model, BOWED, and three presets: VIOLA on BOWED, CRUNCH GTR and ACOUSTIC GTR on PLUCK. The
+models and their knobs now go by names that say what they do.
+
+Splash and ABOUT show `v5.0`.
+
+### PHYS
+
+- **BOWED is MODEL 4.** A bowed string after STK's Bowed: stick-slip friction between two waveguides, in a viola's
+  body. PRES is the bow's pressure (low breaks the string into its harmonics and scratches), POS moves the bow
+  toward the bridge (brighter, and it needs more PRES), BODY mixes in the body's resonances and EXC the rosin's
+  noise. The bow's speed follows the track's ENV, and a retrigger keeps bowing the string that is sounding.
+- **VIOLA.** A solo viola on BOWED, played LEGATO. A vibrato of about 5.5 Hz fades in after the bow lands and
+  moves TONE with the pitch.
+- **CRUNCH GTR.** PLUCK into the track's DISTORT SOFT at drive 80, then the insert FILTER as a 3.5 kHz low-pass
+  speaker cabinet.
+- **ACOUSTIC GTR.** PLUCK with the insert FILTER as the body: a band-pass at 196 Hz, the top plate, about half in.
+- **The models are named by their sound.** MODAL, STRNG and SYMP read BELL, PLUCK and RESO, and RESO's amount
+  knob reads HALO. Projects store MODEL as a number, so saved sounds do not change.
+- **STRC, BRIT and DAMP read STRUC, TONE and RING.** DAMP rang longer the higher it went, the opposite of the
+  reverb's DAMP; RING says what it does. Only the labels change, on the device and in the web editor.
+
+### User presets
+
+- **Saving makes the track play the saved preset.** After SAVE > USER, or a save from the editor, the foot kept
+  the old sound's name, because only a load set the track's user slot. A successful save sets it too.
+- **A BOWED user preset needs 5.0.** MODEL 4 used to be PHYS's DRUM kit, so 4.9 and older load a BOWED preset as a
+  drum. 5.0 tells them apart by the record's version: only records from before version 4 become DRUM.
+
+### Backups
+
+- **A backup carries each project slot's name.** Capture reads the A..D name from each project record, so an
+  editor opening a restored backup still shows it.
+
+### Flash
+
+- **FM6's exponent table is half as long.** 513 points instead of 1,025, still within 0.0004 cents of 2^x. The
+  2 KB it frees holds BOWED.
+
 ## 4.9
 
 The delay's FDBK reaches INF and LOOP, the drum audition leaves the rest of the kit alone, and a note's pitch

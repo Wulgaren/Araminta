@@ -28,13 +28,14 @@ stock.
   [Coming from Felucca 1.5](#coming-from-felucca-15).
 - **From an older Araminta:** install over it. Your data stays.
 
-## New in 4.9
+## New in 5.0
 
-- **The delay's FDBK tops out at INF and LOOP.** Turn past the last percentage for a unity hold that never dies,
-  or a limited loop that sings. The matrix stops short of both.
-- **The pitch bend records.** With REC armed, the PITCH card writes into the automation lane in 1/16 semitones.
-- **F# G# A# audition one sound.** On a DRUM-X track's SOUND, TONE and MOVEMENT pages the three keys now change
-  only the sound being edited; the rest of the kit keeps its MRPH.
+- **PHYS bows.** MODEL BOWED is a bowed string in a viola's body, and the VIOLA preset plays it legato with a
+  vibrato that fades in.
+- **Two guitars.** CRUNCH GTR runs PLUCK through the track's distortion and a cabinet filter; ACOUSTIC GTR uses
+  the insert FILTER as its body.
+- **PHYS's names say what they do.** The models read BELL, PLUCK, MEMB, RESO and BOWED, and the knobs STRUC,
+  TONE and RING.
 
 Full notes: [CHANGELOG.md](CHANGELOG.md).
 

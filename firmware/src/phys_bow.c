@@ -18,7 +18,8 @@
 #define PX_BNECK 832                                     /* bow -> nut line (the longer side) */
 #define PX_BBRDG 216                                     /* bow -> bridge line (POS up to a quarter); the two
                                                           * fill SYMP's slot: down to ~50 Hz before the fold */
-#define PX_BLIM (4 << 20)
+#define PX_BLIM ((4 << 20) + 1)                          /* +1: -4.0 is 0xFFC00000, which build.py's check
+                                                          * reads as a chip ROM address once JieLi loads it */
 
 typedef struct {
     int32_t neck[PX_BNECK], brdg[PX_BBRDG];              /* Q20 */
