@@ -4,18 +4,24 @@ Project rules for coding agents. Global workflow still lives in `~/AGENT.md`.
 
 ## Build
 
-`./build.sh` builds the firmware. It works on this machine: the JieLi toolchain is installed
-at `~/.jieli/toolchain` (symlink to the versioned directory) and the SDK files at
-`build/deps/ac79`. On macOS the toolchain is x86-64 Linux, so `build.sh` runs each tool in a
-`linux/amd64` `debian:bookworm-slim` container through Docker (Rosetta on Apple silicon):
-Docker must be running, and on this machine it is `colima` (`colima start` if stopped).
+On the Mac, build native with the open pi32v2 toolchain (`BUILDING.md` § macOS without Docker):
 
-If you need to know whether you can build, run `./build.sh`. It prints which piece is missing,
-and that message is the authority. Do not conclude the toolchain is unavailable from a file
-search: the Linux binaries are `clang` and `ld` with no `.exe`, and `build.sh` defaults
-`JIELI_TOOLCHAIN` to `~/.jieli/toolchain`, so empty `PI32*`/`JL*` environment variables mean
-nothing. `BUILDING.md` § Prerequisites has the full list (Pillow and fontTools are needed
-too, for `build/gen`).
+```
+JIELI_DOCKER=0 JIELI_TOOLCHAIN=build/deps/pi32v2-open ./build.sh
+```
+
+The native image differs from JieLi's, but the build prints "image with JieLi's compiler ~N B"
+and a RAMTEXT estimate and fails when either is over its slot, so it answers flash and RAMTEXT
+headroom questions.
+
+Switch to JieLi's toolchain only when the result must be _byte-exact_: a release,
+`tests/target_budget.txt`, or a headroom margin too thin to trust the estimate. It is x86-64
+Linux at `~/.jieli/toolchain`, so plain `./build.sh` runs it in Docker, which here is `colima`.
+Ask the user before starting colima.
+
+To learn whether you can build, run the build: the missing piece it prints is the authority,
+ahead of a file search or empty `PI32*`/`JL*` environment variables. `BUILDING.md`
+§ Prerequisites has the full list (Pillow and fontTools, for `build/gen`).
 
 `build/felucca.fwsc`, `build/felucca.dis` and `build/loader/` are outputs; `tests/run_tests.sh`
 needs them, so build once before assuming a suite failure is real.
