@@ -495,29 +495,37 @@ static int pb_request(uint32_t t, uint32_t s, int end)
     rc = pb_select(t, s);
     return rc ? -rc : 0;
 }
-/* main loop, every pass, per track: at the end of the sequence playing, a waiting switch (SEQ SWITCH END): on the last
- * step (the next step is the new one's first), at once for a waiting one when the music is stopped, and late (a wrap
- * seen) when a pass missed the last step. 1 switched, 0 nothing (yet), < 0 pb_select's rc, negated (the switch is dropped) */
+/* main loop, every pass, per track: at the end of the sequence playing, a waiting switch (SEQ SWITCH END) happens: on the
+ * last step (the playhead is put on the new one's last step, so the next step is its step 0 whatever the two LENs), at once for a waiting one when the music is stopped, and late (a wrap seen) when a pass
+ * missed the last step. PLAY is no wrap: stopped, the step seen is forgotten. 1 switched, 0 nothing (yet), < 0
+ * pb_select's rc, negated (the switch is dropped) */
 static int pb_due(uint32_t t)
 {
-    const track_t *tr = &trk[t];
+    track_t *tr = &trk[t];
     uint32_t idx = tr->seq_idx, run = song.playing && tr->seq_pos < 0x7FFFFFFFu, last = pb_last[t];
+    uint32_t len = (uint32_t)tr->p[P_SLEN], f;
     int rc;
-    pb_last[t] = (uint8_t)idx;
+    pb_last[t] = run ? (uint8_t)idx : 0u;
     if (!run)
         pb_fired[t] = 0;                                /* (stopped: the next start is a new pass) */
     if (pb_fired[t]) {                                  /* this boundary was handled: wait for the pass to be under way */
-        if ((uint32_t)tr->p[P_SLEN] <= 1u || idx + 1u < (uint32_t)tr->p[P_SLEN])
+        if (len <= 1u || idx + 1u < len)
             pb_fired[t] = 0;
         return 0;
     }
     if (!pb_next[t])
         return 0;
-    if (run && !(idx + 1u >= (uint32_t)tr->p[P_SLEN] || idx < last))
+    if (run && !(idx + 1u >= len || idx < last))
         return 0;
     rc = pb_select(t, (uint32_t)pb_next[t] - 1u);
     pb_next[t] = 0;
     pb_fired[t] = (uint8_t)run;
+    if (!rc && run && idx + 1u >= len) {
+        f = motion_guard();
+        if (tr->seq_idx == idx)                         /* (still on the old one's last step) */
+            tr->seq_idx = (uint16_t)(tr->p[P_SLEN] - 1);
+        motion_unguard(f);
+    }
     return rc ? -rc : 1;
 }
 /* main loop, every pass (main.c): a song plays its own projects' sequences, so while it runs a switch is refused and a

@@ -536,6 +536,20 @@ int main(void)
         bad += check("sparse sequence banks: a track whose lists do not fit its object is refused, nothing written", ok);
     }
 
+    {   /* the switch at the end of a pass: the new sequence starts on its step 0 whatever the two LENs */
+        reset();
+        song.playing = 1;
+        trk[0].p[P_SLEN] = 16; pb_len[0 * PB_N + 1] = 4;
+        ok = pb_request(0, 1, 1) == 1;
+        trk[0].seq_idx = 15; for (t = 0; t < NTRK; t++) (void)pb_due(t);
+        ok &= pb_cur[0] == 1 && trk[0].p[P_SLEN] == 4 && trk[0].seq_idx == 3;    /* (the next tick: (3 + 1) % 4, step 0) */
+        trk[0].seq_idx = 0; for (t = 0; t < NTRK; t++) (void)pb_due(t);
+        ok &= pb_request(0, 0, 1) == 1;
+        trk[0].seq_idx = 3; for (t = 0; t < NTRK; t++) (void)pb_due(t);
+        ok &= pb_cur[0] == 0 && trk[0].p[P_SLEN] == 16 && trk[0].seq_idx == 15;
+        bad += check("SEQ SWITCH END: the new sequence starts on its step 0 at any LEN", ok);
+    }
+
     printf(bad ? "patbank test FAILED\n" : "patbank test passed\n");
     return bad != 0;
 }
