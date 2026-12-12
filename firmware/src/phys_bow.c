@@ -10,9 +10,10 @@
  *
  *   per block   px_bow_block: the line lengths from the pitch (less the bridge filter's delay; an
  *               octave up while a line would overflow), the bridge filter, the friction slope, the body mix
- *   per sample  px_bow_run: the string, with its vibrato (light bow above); the body: one broad low
- *               resonance (~360 Hz), the bridge hill (~1 kHz) and presence (~2.6 kHz) on the direct string;
- *               at a legato change, the bow catches (a dip in level and more rosin)
+ *   per sample  px_bow_run: the string, its delays ramped between the vibrato (light bow above) at the
+ *               block's edges; the body: one broad low resonance (~360 Hz), the bridge hill (~1 kHz) and
+ *               presence (~2.6 kHz) on the direct string; at a legato change, the bow catches (a dip in
+ *               level and more rosin)
  *
  * Signals Q20 as phys_dsp.c; the lines are clamped at +-4.0 so nothing can run away. */
 
@@ -120,6 +121,13 @@ static inline void px_bow_put(int32_t *l, uint32_t len, uint32_t *w, int32_t v)
         *w = 0;
 }
 
+/* delay d (Q16) scaled by the vibrato (depth Q16) at phase ph, kept within 1 .. len - 2 samples */
+static int32_t px_bow_vib(uint32_t d, int32_t depth, uint32_t ph, int32_t len)
+{
+    int32_t v = (int32_t)d + px_m((int32_t)d, px_m(depth, px_sin(ph) >> 15, 15), 16);
+    return px_clamp(v, 65536, (len - 2) << 16);
+}
+
 /* n samples into y; ax: the rosin noise alone (eng_phys.c mixes it in by EXC). noinline, as
  * px_string_run: the per-sample loop is its own budgeted function (tests/target_budget.py) */
 static __attribute__((noinline)) void px_bow_run(const px_bow_blk_t *B, px_bow_t *b, int32_t *y, int32_t *ax, uint32_t n)
@@ -128,18 +136,15 @@ static __attribute__((noinline)) void px_bow_run(const px_bow_blk_t *B, px_bow_t
     if (b->last_dn && (B->dn > b->last_dn + (b->last_dn >> 5) || B->dn < b->last_dn - (b->last_dn >> 5)))
         b->dip = PX_DIP;                                  /* a legato note change: the bow catches */
     b->last_dn = B->dn;
-    for (i = 0; i < n; i++) {
-        int32_t vib = px_m(B->vib, px_sin(b->vph) >> 15, 15);   /* Q16, the delay's scale */
-        int32_t dn = (int32_t)B->dn + px_m((int32_t)B->dn, vib, 16);
-        int32_t db = (int32_t)B->db + px_m((int32_t)B->db, vib, 16);
-        if (dn < 65536)                                  /* the vibrato must not take a delay below one sample */
-            dn = 65536;
-        if (db < 65536)
-            db = 65536;
+    /* the vibrato at the block's two edges; the delays ramp linearly between them */
+    int32_t dn = px_bow_vib(B->dn, B->vib, b->vph, PX_BNECK), db = px_bow_vib(B->db, B->vib, b->vph, PX_BBRDG);
+    b->vph += PX_VIB_INC * n;
+    int32_t ddn = (px_bow_vib(B->dn, B->vib, b->vph, PX_BNECK) - dn) / (int32_t)n;
+    int32_t ddb = (px_bow_vib(B->db, B->vib, b->vph, PX_BBRDG) - db) / (int32_t)n;
+    for (i = 0; i < n; i++, dn += ddn, db += ddb) {
         int32_t nut, br, bref, dv, u, f, nv, o, nz, hb;
-        b->vph += PX_VIB_INC;
-        nut = -px_bow_tap(b->neck, PX_BNECK, b->wn, dn > (PX_BNECK - 2) << 16 ? (PX_BNECK - 2) << 16 : (uint32_t)dn);
-        br = px_bow_tap(b->brdg, PX_BBRDG, b->wb, db > (PX_BBRDG - 2) << 16 ? (PX_BBRDG - 2) << 16 : (uint32_t)db);
+        nut = -px_bow_tap(b->neck, PX_BNECK, b->wn, (uint32_t)dn);
+        br = px_bow_tap(b->brdg, PX_BBRDG, b->wb, (uint32_t)db);
         b->lp = br + px_m(b->lp - br, B->pole, 16);
         bref = -px_m(b->lp, B->loss, 16);
         nz = px_m((int32_t)px_rand(&b->rng) >> 11, B->bv, 20);   /* +-bv */
