@@ -453,19 +453,14 @@ static void drums_kit(uint32_t kit, dx_lane_t *k, uint8_t *lay, uint8_t *mdl, in
     }
 }
 
-/* PHYS VIOLA's movement: a 5.5 Hz vibrato that fades in after the bow lands (about +-15 cents) and leans on the bow
- * (TONE) with it (the body is the BOWED model's own) */
-static const int8_t VIOLA_MODS[] = {P_LWAVE, LW_SIN, P_LSYNC, 0, P_LRATE, 89, P_LFADE, 80, P_LD_PIT, 1, P_LD_FLT, 4, -1};
 /* PHYS CRUNCH GTR's amp: DISTORT SOFT at drive 80, a little darker, then the FILTER low-pass at 3.5 kHz as the cabinet */
 static const int8_t CRUNCH_MODS[] = {P_DIST, 80, P_ED_FX, -8, P_IDMIX, 127, P_IFRES, 10, P_IFMIX, 127, -1};
 /* PHYS ACOUSTIC GTR's body: the FILTER band-pass at 196 Hz (the top plate), about half in */
 static const int8_t ACOUSTIC_MODS[] = {P_IFTYPE, IFT_BP, P_IFCUT, 38, P_IFRES, 110, P_IFMIX, 50, -1};
-/* a preset's movement (core.h MODS, params.c preset_mods): DRUM-X's kits' (DRUM_MODS), PHYS VIOLA's, CRUNCH GTR's and ACOUSTIC GTR's;
- * the others none */
+/* a preset's movement (core.h MODS, params.c preset_mods): DRUM-X's kits' (DRUM_MODS), CRUNCH GTR's and ACOUSTIC
+ * GTR's; the others none (PHYS VIOLA's vibrato is the BOWED model's own, phys_bow.c) */
 static const int8_t *preset_mod(const engine_t *e, uint32_t pi)
 {
-    if (e == &ENG_PHYS && pi == 10)
-        return VIOLA_MODS;
     if (e == &ENG_PHYS && pi == 11)
         return CRUNCH_MODS;
     if (e == &ENG_PHYS && pi == 12)
