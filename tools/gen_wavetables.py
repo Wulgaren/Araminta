@@ -8,7 +8,8 @@ saw -> bright saw -> square -> 25 / 12.5 / 6.25 / 50 % pulse -> double, hollow, 
 SPECTRAL gives 16 different characters: organ, hollow odd, reed, brass, glass, bell, vowel
 formants (A / E / O), metallic highs, bright and dark spectra. ANALOG, DIGITAL and PRISM are
 imported from tools/wavetables/ (mono 16-bit, 16 x 1024 samples): each frame becomes harmonics
-1..256 of its DFT, the rest of the source's spectrum dropped at the 512-sample base's Nyquist.
+1..256 of its DFT, the rest of the source's spectrum dropped at the 512-sample base's Nyquist. Their
+phases are snapped to 0 or pi (odd_phases) so they store folded, about half the size.
 
 Each frame is an additive spectrum (harmonic, signed amplitude, phase) synthesised at 512,
 256, 128, 64, 32, 16 and 8 samples, harmonics limited to size / 2, so no mip level aliases.
@@ -167,6 +168,40 @@ def imported(name):
     return specs
 
 
+def odd_phases(frames):
+    """snap every phase to 0 or pi, so each cycle is odd-symmetric and stores folded as half + 1;
+    each harmonic takes the nearer of the two; a frame that then peaks above the loudest source frame
+    flips the sign that lowers the peak most, until it does not, so the table gain stays where the source put it"""
+    n = 1 << BASE_LOG2
+    lim = max(max(abs(v) for v in synth(spec, n)) for spec in frames if spec)
+    sinrows = {k: [math.sin(2.0 * math.pi * k * i / n) for i in range(n)] for k in range(1, n // 2)}
+    out = []
+    for spec in frames:
+        if not spec:                                # a silent frame stays an empty spectrum
+            out.append([])
+            continue
+        sign = {k: (1 if math.cos(ph) >= 0 else -1) for k, _, ph in spec}
+        x = synth([(k, a, 0.0 if sign[k] > 0 else math.pi) for k, a, _ in spec], n)
+        peak = max(abs(v) for v in x)
+        while peak > lim:
+            best = None
+            for k, a, _ in sorted(spec):            # ascending k: ties keep the lower harmonic
+                row = sinrows.get(k)
+                if row is None:
+                    continue
+                g = 2.0 * sign[k] * a
+                p = max(abs(v - g * r) for v, r in zip(x, row))
+                if best is None or p < best[0]:
+                    best = (p, k, g)
+            if best is None or best[0] >= peak:     # no flip lowers the peak: done
+                break
+            peak, k, g = best
+            x = [v - g * r for v, r in zip(x, sinrows[k])]
+            sign[k] = -sign[k]
+        out.append([(k, a, 0.0 if sign[k] > 0 else math.pi) for k, a, _ in spec])
+    return out
+
+
 BASIC = [
     harm([1], 1.0),                                                        # 1 sine
     damp(triangle(31), 14.0),                                              # 2 soft triangle
@@ -234,7 +269,8 @@ def synth(spec, size):
 
 
 TABLES = [("BASIC", BASIC), ("SPECTRAL", SPECTRAL),
-          ("ANALOG", imported("ANALOG")), ("DIGITAL", imported("DIGITAL")), ("PRISM", imported("PRISM"))]
+          ("ANALOG", odd_phases(imported("ANALOG"))), ("DIGITAL", odd_phases(imported("DIGITAL"))),
+          ("PRISM", odd_phases(imported("PRISM")))]
 
 
 def build(frames):
@@ -400,6 +436,13 @@ def main(argv):
         check(name, frames, data, strict=ti < 2)
         pack, levels = encode(data)
         verify(name, data, pack, levels)
+        if ti >= 2:
+            for fi in range(FRAMES):
+                if not any(data[fi * FRAME_SAMPLES:(fi + 1) * FRAME_SAMPLES]):
+                    continue
+                for li in range(LEVELS):
+                    fold = levels[fi * LEVELS + li][2]
+                    assert fold, f"{name} frame {fi + 1} mip {1 << (BASE_LOG2 - li)}: not stored folded"
         crc = zlib.crc32(struct.pack(f"<{len(data)}h", *data))
         tables.append((name, data, pack, levels, crc))
     out.parent.mkdir(parents=True, exist_ok=True)

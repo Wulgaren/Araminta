@@ -47,6 +47,10 @@ Splash and ABOUT show `v5.0`.
   of flash the slots held (0xA0000..0xDBFFF) is free for the coming sequence bank. Editor commands 11..15 and
   backup objects 32..34 are retired: older projects, presets and backups still load, with the retired parts
   skipped.
+- **ANALOG, DIGITAL and PRISM take half the flash.** Each harmonic's phase is set to 0 or 180 degrees, so every
+  cycle is symmetric and stores as half a cycle: 47 KB instead of 91 KB. The harmonics and their levels are
+  unchanged, so a held note sounds the same. The waveforms change shape, so FDBK and B>A respond a little
+  differently. The levels move by -1.0 dB (DIGITAL) to +1.1 dB (PRISM).
 
 ## 4.9
 
