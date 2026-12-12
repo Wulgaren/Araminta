@@ -35,6 +35,7 @@ static void fl_plain_window_init(void) {}
 #include "../../firmware/src/storage.c"
 #include "../../firmware/src/upreset.c"
 #include "../../firmware/src/project.c"
+#include "../../firmware/src/patbank_store.c"     /* project.c's bank hooks */
 
 /* the four patterns of regress.c job_song (ACID bass 16 steps, tied chords over 32, lead 12, drums 16) */
 static void build_busy(void)

@@ -21,8 +21,9 @@
 /* flash map (hal/fm1_flash_map.h has the constants and the write windows): the app area 0x4000..0x93000, then the
  * gap 0x93000..0x97000 (four sectors; Felucca's since 3.10). Autosave B takes 0x93000..0x94FFF (two sectors); the
  * remaining 0x95000..0x96FFF hold user-preset bank 5 (OBJ_UPRESET5, A/B). Settings 0xFC000; projects 0x97000..0x9EFFF
- * (3.10: single-copy, two sectors a slot; same eight sectors as the old A/B pairs); 0xA0000..0xDBFFF is free
- * (reserved for the sequence bank); user preset banks 0 and 1 at 0xDC000..0xDFFFF (upreset.c); the user
+ * (3.10: single-copy, two sectors a slot; same eight sectors as the old A/B pairs); the sequence banks (patbank.c,
+ * objects OBJ_PB0 .. OBJ_PB0 + OBJ_PB_N): 0xA0000..0xD1FFF, five stores (the four projects and the live music) of five
+ * objects; 0xD2000..0xDBFFF is free; user preset banks 0 and 1 at 0xDC000..0xDFFFF (upreset.c); the user
  * presets' FM6 patches (up_fm6.c, since 1.0.3): copy A 0x9F000, copy B 0xFE000; the autosave (project.c, 3.10 option
  * 2): A 0xE5000..0xE6FFF (two sectors, grew in place), B in the gap, so a 4096 B FUN20 wire fits with A/B kept; OTA
  * staging 0xE0000..0xE4FFF. The FM6 voice bank (1.4.1, fm6_vbank.c): 0xE7000 (untouched); a new bank is first staged
@@ -35,6 +36,15 @@ enum { OBJ_SETTINGS, OBJ_PROJECT0, OBJ_UPRESET0 = OBJ_PROJECT0 + 4, OBJ_FM6BANK 
        OBJ_AUTOSAVE, OBJ_UPRESET2, OBJ_UPRESET3, OBJ_UPRESET4, OBJ_UPRESET5, OBJ_COUNT };
 #define OBJ_FM6VB 32u                          /* the voice bank's commit records (fm6_vbank.c; >= OBJ_COUNT: st_load
                                                 * never takes one, no object here takes its sectors) */
+#define OBJ_PB0 33u                            /* the sequence banks (patbank.c): store s (0..3 the projects A..D, 4 the live
+                                                * music), object o: OBJ_PB0 + 5 s + o. Past OBJ_FM6VB: OBJ_COUNT stays the
+                                                * count of the objects below it (st_obj_ok) */
+#define OBJ_PB_N 25u
+#define OBJ_PB_BASE 0xA0000u                   /* their first sector: copy A of OBJ_PB0 */
+static int st_obj_ok(uint32_t obj)
+{
+    return obj < OBJ_COUNT || (obj >= OBJ_PB0 && obj < OBJ_PB0 + OBJ_PB_N);
+}
 #define ST_AUTO_A 0xE5000u                     /* autosave A base (two sectors through 0xE6FFF) */
 #define ST_AUTO_B 0x93000u                     /* autosave B base in the gap (two sectors through 0x94FFF) */
 #define ST_AUTO_LEGACY_B 0xE6000u              /* pre-3.10 one-sector B; A's second sector after the split */
@@ -70,6 +80,8 @@ static uint32_t st_crc32(const void *p, uint32_t n) { return ~st_crc32_add(0xFFF
 
 static uint32_t st_sector(uint32_t obj, uint32_t copy)  /* flash offset of copy A (0) / B (1) */
 {
+    if (obj >= OBJ_PB0)
+        return OBJ_PB_BASE + (obj - OBJ_PB0) * 2u * ST_SECTOR + copy * ST_SECTOR;
     if (obj == OBJ_SETTINGS)
         return 0xFC000u + copy * ST_SECTOR;
     if (obj == OBJ_FM6BANK || obj == OBJ_UPFM6)          /* (the same pair: see the flash map) */
@@ -104,7 +116,7 @@ static uint8_t st_buf[ST_PAYLOAD_MAX] __attribute__((aligned(4), section(".pool"
 
 static int st_head(uint32_t obj, uint32_t copy, st_hdr_t *h)   /* commit record valid: 0 */
 {
-    if (obj >= OBJ_COUNT || copy > 1u)
+    if (!st_obj_ok(obj) || copy > 1u)
         return -1;
     if (st_read(st_sector(obj, copy), h, sizeof *h))
         return -1;
@@ -151,7 +163,7 @@ static int st_load(uint32_t obj, void *dst, uint32_t max)
 {
     uint32_t i;
     st_hdr_t h;
-    if (obj >= OBJ_COUNT || st_current(obj, &h) < 0 || h.len > max)
+    if (!st_obj_ok(obj) || st_current(obj, &h) < 0 || h.len > max)
         return -1;
     for (i = 0; i < h.len; i++)
         ((uint8_t *)dst)[i] = st_buf[i];
@@ -167,7 +179,7 @@ static int st_save_to(uint32_t obj, const void *src, uint32_t len, int to)
     int cur, rc, single;
     st_hdr_t h;
     int from_buf = src == (const void *)st_buf;          /* payload already in st_buf (e.g. upf_pack) */
-    if (obj >= OBJ_COUNT || len > st_pmax(obj) || to > 1)
+    if (!st_obj_ok(obj) || len > st_pmax(obj) || to > 1)
         return -1;
     if (from_buf) {
         /* headers only: st_current's st_body would clobber the packed payload in st_buf */

@@ -4,18 +4,22 @@
 import { convertProject, needsConversion } from "./projconv.js";
 // editor.html's cache-busted import checks this: a module still in the browser's module map from before a
 // deploy must not bypass the converters below. Bump it with any change to what this module accepts.
-export const BACKUP_MODULE_VERSION = 3.8;
+export const BACKUP_MODULE_VERSION = 3.9;
 // 8: the FM6 patch bank of 1.0..1.0.2 (listed empty since 1.0.3: a restore of an older archive's bank moves its patches
 // into the user presets restored before it); 9: the user presets' FM6 patches (1.0.3);
 // 10..13: user-preset banks 2..5 (F5000..F7000 + gap). 32..34 were the retired wavetable slots.
-export const BACKUP_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
-const BACKUP_IDS_V4 = BACKUP_IDS.filter((id) => id < 10);   // before banks 2..5 (no 10..13)
+// 40..64: the sequence banks (40 + s*5 + o): s 0..3 the project slots A..D, 4 the live music, o 0..3 the eight
+// sequences of track o, 4 the meta object.
+export const BACKUP_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+  ...Array.from({ length: 25 }, (_, i) => 40 + i)];
+const BACKUP_IDS_V5 = BACKUP_IDS.filter((id) => id < 40); // the 14 ids of firmware before the sequence banks
+const BACKUP_IDS_V4 = BACKUP_IDS_V5.filter((id) => id < 10);  // before banks 2..5 (no 10..13)
 const BACKUP_IDS_V3 = BACKUP_IDS_V4;                                   // alias: 10 objects
 const BACKUP_IDS_V2 = BACKUP_IDS_V4.filter((id) => id !== 9);           // 1.0..1.0.2, and their archives
 const BACKUP_IDS_V1 = BACKUP_IDS_V2.filter((id) => id !== 8);           // firmware before FM6, and its archives
 /* 4.9 and older still LIST the retired wavetable slots; capture drops them, their archives carry only 0..13 */
-const BACKUP_IDS_LEGACY = [...BACKUP_IDS, 32, 33, 34];
-const idsOf = (n) => [BACKUP_IDS_LEGACY, BACKUP_IDS, BACKUP_IDS_V4, BACKUP_IDS_V2, BACKUP_IDS_V1]
+const BACKUP_IDS_LEGACY = [...BACKUP_IDS_V5, 32, 33, 34];
+const idsOf = (n) => [BACKUP_IDS_LEGACY, BACKUP_IDS, BACKUP_IDS_V5, BACKUP_IDS_V4, BACKUP_IDS_V2, BACKUP_IDS_V1]
   .find((ids) => ids.length === n) || null;
 export const BACKUP_CMD = { LIST: 65, GET: 66, PUT: 67 };
 const BACKUP_CHUNK = 256;
@@ -76,6 +80,21 @@ export function bkManifest(a) {
 }
 const bkBase64 = (bytes) => { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
 const isProjectId = (id) => id >= 2 && id <= 5;
+const isBankId = (id) => id >= 40 && id <= 64;
+/* one listed object's bytes, in BACKUP_CHUNK pieces; onChunk(size) after each */
+async function fetchObject(request, o, onChunk = () => {}) {
+  const bytes = new Uint8Array(o.size);
+  for (let off = 0; off < o.size; off += BACKUP_CHUNK) {
+    const size = Math.min(BACKUP_CHUNK, o.size - off);
+    const a = await request([BACKUP_CMD.GET, [o.id, ...bkU32(off), size & 127, size >>> 7]], { timeout: 1000, retries: 1 });
+    bkCheck(a[1]);
+    if (a[0] !== o.id || bkR32(a, 2) !== off || (a[7] | a[8] << 7) !== size) throw new Error("Unexpected backup reply");
+    bytes.set(bkUnpack(a.slice(9), size), off);
+    onChunk(size);
+  }
+  if (bkCrc(bytes) !== o.crc) throw new Error("The device changed during backup. Try again while stopped.");
+  return bytes;
+}
 /* the sizes the device's archive accepts (editor_backup.c proj_store_len): FUN7..FUN21. Older FUN1..FUN6
    objects are converted to FUN19 before they are written, so they turn into one of these too. */
 const DEVICE_PROJECT_SIZES = [4864, 4096, 3840, 3648, 3584, 3388];
@@ -135,19 +154,10 @@ export function firmwareMismatch(archive, firmware) {
 export async function captureBackup(request, firmware, onProgress = () => {}) {
   /* A device on 4.9 or older also lists the retired wavetable slots (32..34): skip them, never GET them. */
   const manifest = bkManifest(await request([BACKUP_CMD.LIST, []], { timeout: 3000, retries: 0 }))
-    .filter((o) => o.id < 32);
+    .filter((o) => !(o.id >= 32 && o.id <= 34));
   const objects = [], total = manifest.reduce((n, o) => n + o.size, 0); let done = 0;
   for (const o of manifest) {
-    const bytes = new Uint8Array(o.size);
-    for (let off = 0; off < o.size; off += BACKUP_CHUNK) {
-      const size = Math.min(BACKUP_CHUNK, o.size - off);
-      const a = await request([BACKUP_CMD.GET, [o.id, ...bkU32(off), size & 127, size >>> 7]], { timeout: 1000, retries: 1 });
-      bkCheck(a[1]);
-      if (a[0] !== o.id || bkR32(a, 2) !== off || (a[7] | a[8] << 7) !== size) throw new Error("Unexpected backup reply");
-      bytes.set(bkUnpack(a.slice(9), size), off);
-      done += size; onProgress(done, total);
-    }
-    if (bkCrc(bytes) !== o.crc) throw new Error("The device changed during backup. Try again while stopped.");
+    const bytes = await fetchObject(request, o, (n) => { done += n; onProgress(done, total); });
     const obj = { ...o, data: bkBase64(bytes) };
     if (isProjectId(o.id)) obj.name = projectName(bytes);   /* the slot's A..D name, read back by an editor */
     objects.push(obj);
@@ -165,9 +175,13 @@ export async function restoreBackup(request, file, onProgress = () => {}, digita
   const total = archive.objects.reduce((n, o) => n + o.size, 0); let done = 0;
   const ask = async (r, o = {}) => request(r, { timeout: 4000, retries: 0, ...o });
   const put = async (args) => { const a = await ask([BACKUP_CMD.PUT, args]); bkCheck(a[2]); return a; };
-  // Restore live music last. Other objects commit individually; a disconnect can leave a partial restore.
-  for (const o of [...archive.objects.slice(2), archive.objects[1], archive.objects[0]]) {
-    if (o.id === 9 || (o.id >= 10 && o.id <= 13)) { // older firmware: id 9 (before 1.0.3) or 10..13 (before six banks)
+  // The ids the device lists: older firmware lists 14 (9, 8, ...) and must never be sent a bank object.
+  let listed = null;
+  try { listed = new Set(bkManifest(await ask([BACKUP_CMD.LIST, []], { timeout: 3000 })).map((o) => o.id)); } catch {}
+  // Ascending ids: the live record (0) before the live bank's meta (64), which reloads that bank into RAM.
+  for (const o of [...archive.objects].sort((a, b) => a.id - b.id)) {
+    if (listed && !listed.has(o.id)) { done += o.size; onProgress(done, total); continue; }
+    if (o.id === 9 || (o.id >= 10 && o.id <= 13) || isBankId(o.id)) { // older firmware: id 9 (before 1.0.3), 10..13 (before six banks), no banks
       const a = await ask([BACKUP_CMD.PUT, [0, o.id, ...bkU32(o.size), ...bkU32(o.crc)]]);
       if (a[2] === 1) { done += o.size; onProgress(done, total); continue; }
       bkCheck(a[2]);
@@ -223,6 +237,22 @@ function checkProjectBytes(bytes) {
   if (!want || !want.includes(projMagic(record))) throw new Error("Not a Felucca project");
   return record;
 }
+/* A project file's own sequence banks: five objects, 40 + slot*5 .. +4 (editor_backup.c). A file of the older
+   kind (record only) has none. The payloads are opaque to the editor: the device validates them on commit. */
+const BANK_OBJ_MAX = 3840;                              /* storage.c ST_PAYLOAD_SECTOR */
+function readBank(bank, slot) {
+  if (bank == null || (Array.isArray(bank) && !bank.length)) return [];
+  if (!Array.isArray(bank) || bank.length !== 5) throw new Error("Not a Felucca project bank");
+  return bank.map((o, i) => {
+    if (!o || o.id !== 40 + slot * 5 + i || !Number.isInteger(o.size) || o.size < 0 || o.size > BANK_OBJ_MAX ||
+        !Number.isInteger(o.crc) || o.crc < 0 || o.crc > 0xffffffff || typeof o.data !== "string" ||
+        o.data.length !== 4 * Math.ceil(o.size / 3) || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(o.data))
+      throw new Error("Invalid project bank object");
+    const bytes = Uint8Array.from(atob(o.data), (c) => c.charCodeAt(0));
+    if (bytes.length !== o.size || bkCrc(bytes) !== o.crc) throw new Error("Project bank checksum mismatch");
+    return { ...o, bytes };
+  });
+}
 /* digital: the editor's DIGITAL -> FM6 converter, needed only for a project that still holds such a track.
    An old format (FUN1..FUN6) or a DIGITAL track is converted here; the bytes returned are the FUN19 wire. */
 export function readProject(file, digital) {
@@ -242,7 +272,8 @@ export function readProject(file, digital) {
   if (converted) bytes = convertProject(bytes, digital);
   const slot = Number.isInteger(file.slot) && file.slot >= 0 && file.slot <= 3 ? file.slot : 0;
   const size = bytes.length, crc = bkCrc(bytes);
-  return { ...file, slot, size, crc, bytes, data: bkBase64(bytes), name: projectName(bytes), converted };
+  return { ...file, slot, size, crc, bytes, data: bkBase64(bytes), name: projectName(bytes), converted,
+    bank: readBank(file.bank, slot) };
 }
 export async function captureProject(request, slot, firmware, onProgress = () => {}, digital) {
   const id = projId(slot);
@@ -251,20 +282,21 @@ export async function captureProject(request, slot, firmware, onProgress = () =>
   if (!o) throw new Error("Project slot missing from archive list");
   if (!o.size) throw new Error("Empty project slot");
   if (!(o.size in PROJECT_MAGIC)) throw new Error("Unexpected project size");
-  const bytes = new Uint8Array(o.size);
-  for (let off = 0; off < o.size; off += BACKUP_CHUNK) {
-    const size = Math.min(BACKUP_CHUNK, o.size - off);
-    const a = await request([BACKUP_CMD.GET, [id, ...bkU32(off), size & 127, size >>> 7]], { timeout: 1000, retries: 1 });
-    bkCheck(a[1]);
-    if (a[0] !== id || bkR32(a, 2) !== off || (a[7] | a[8] << 7) !== size) throw new Error("Unexpected project reply");
-    bytes.set(bkUnpack(a.slice(9), size), off);
-    onProgress(off + size, o.size);
-  }
-  if (bkCrc(bytes) !== o.crc) throw new Error("The device changed during export. Try again while stopped.");
+  let done = 0;
+  const bytes = await fetchObject(request, o, (n) => { done += n; onProgress(done, o.size); });
   checkProjectBytes(bytes);
+  const bank = [], bank0 = 40 + slot * 5;
+  /* The slot's five sequence banks travel with it when the device lists them (a device of the previous firmware
+     does not; the file is then the record only, as before). */
+  if ([0, 1, 2, 3, 4].every((k) => manifest.some((x) => x.id === bank0 + k))) {
+    for (let k = 0; k < 5; k++) {
+      const b = manifest.find((x) => x.id === bank0 + k);
+      bank.push({ id: b.id, size: b.size, crc: b.crc, data: bkBase64(await fetchObject(request, b)) });
+    }
+  }
   const file = {
     format: "felucca-project", version: 1, firmware, created: new Date().toISOString(),
-    slot, size: o.size, crc: o.crc, data: bkBase64(bytes),
+    slot, size: o.size, crc: o.crc, data: bkBase64(bytes), ...(bank.length ? { bank } : {}),
   };
   readProject(file, digital);
   return file;
@@ -283,6 +315,25 @@ export async function restoreProject(request, file, slot, onProgress = () => {},
     }
     await put([2, id]);
   } catch (e) { await put([3, id]).catch(() => {}); throw e; }
+  /* The slot's five sequence banks after its record; a file of the older kind has none, and the device itself
+     drops the slot's old bank when the record commits. */
+  const bank = project.bank || [];
+  let listed = null;
+  if (bank.length) {
+    try { listed = new Set(bkManifest(await ask([BACKUP_CMD.LIST, []], { timeout: 3000 })).map((o) => o.id)); } catch {}
+  }
+  for (let i = 0; i < bank.length; i++) {
+    const b = bank[i], bid = 40 + slot * 5 + i;
+    if (listed && !listed.has(bid)) continue;
+    const a = await ask([BACKUP_CMD.PUT, [0, bid, ...bkU32(b.size), ...bkU32(b.crc)]]);
+    if (a[2] === 1) continue;                 /* (an older device: no bank ids) */
+    bkCheck(a[2]);
+    try {
+      for (let off = 0; off < b.size; off += BACKUP_CHUNK)
+        await put([1, bid, ...bkU32(off), ...bkPack(b.bytes.subarray(off, off + BACKUP_CHUNK))]);
+      await put([2, bid]);
+    } catch (e) { await put([3, bid]).catch(() => {}); throw e; }
+  }
   return project;
 }
 

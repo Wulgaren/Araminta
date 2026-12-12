@@ -665,7 +665,7 @@ static int song_protocol(void)
             trk[0].p[P_SQNT] = 1; chain.running = 1;
             request(ED_SET, q, 4);
             chain.running = 0;
-            bad += check("SET of QUANTIZE waits while a song plays (its slots set it)", trk[0].p[P_SQNT] == 1);
+            bad += check("SET of QUANTIZE waits while a song plays (the song holds it)", trk[0].p[P_SQNT] == 1);
         }
     }
     return bad;

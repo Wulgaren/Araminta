@@ -186,14 +186,6 @@ static int fun7_89(void)
         after.motion.event[1].value == 40);
     bad += check("  written again (P_COUNT parameters): the same project", proj_pack(&old, &after) && old.raw[66] == P_COUNT &&
         proj_import(&before, &old, sizeof old) && proj_pack(&again, &before) && !memcmp(&old, &again, sizeof old));
-    pack_fun7_89(&old, &before, &m);                                /* SONG: a slot of the old firmware */
-    memcpy(&proj_slot[2], &old, sizeof old);
-    proj_fetch(2);                                                  /* 3.10: refresh summary / used bit from the slot */
-    chain_config.count = 1; chain_config.row[0] = chain_row_of(2, 1);
-    ok = chain_prepare() == 0;
-    bad += check("  SONG: an 89-parameter slot's motion plays at today's ids (E0 at P_E0)", ok &&
-        chain.source[2].motion.count == 2u && chain.source[2].motion.event[1].param == P_E0);
-    seq_stop(); chain_config.count = 0; chain.armed = 0;
     m.event[1].param = 82;                                          /* (any id P_E0 .. P_E7 of then moves up) */
     pack_fun7_89(&old, &before, &m);
     bad += check("  E1 (82) -> P_E1", proj_import(&after, &old, PROJ_STORE_OLD) && after.motion.event[1].param == P_E1);
@@ -218,9 +210,9 @@ static int loads_and_song(void)
     undo_swap(); bad += check("sound redo restores the loaded motion state", motion_count(t) == 1u && t->eng_req == e1);
     undo_swap(); project_save(0);
     t->p[P_REV] = 43; step_set_note(&t->step[0], 0, 72); chain_config.count = 1; chain_config.row[0] = chain_row_of(0, 1);
-    bad += check("song preparation imports saved motion alongside steps", chain_prepare() == 0 && chain.source[0].motion.count == 2u);
+    bad += check("song preparation arms the live project", chain_prepare() == 0);
     seq_start(); seq_tick(t, CTL);
-    bad += check("song plays saved automation with current instruments", chain.running && t->p[P_REV] == 100 && step_note(&t->step[0], 0) == 72);
+    bad += check("song plays the live automation with current instruments", chain.running && t->p[P_REV] == 100 && step_note(&t->step[0], 0) == 72);
     seq_stop(); bad += check("song stop restores current base and editable pattern", t->p[P_REV] == 43 && step_note(&t->step[0], 0) == 72);
     return bad;
 }
@@ -1144,8 +1136,8 @@ static int lock_project(void)
         }
     }
     chain_config.count = 1; chain_config.row[0] = chain_row_of(2, 1);
-    motion_clear(t); t->p[P_REV] = 20;
-    bad += check("SONG: a slot's locks come with its motion", chain_prepare() == 0 && chain.source[2].motion.count == 3u);
+    t->p[P_REV] = 20;
+    bad += check("SONG: the live locks play", chain_prepare() == 0 && motion_lock_count(t) == 2u);
     seq_start(); seq_tick(t, CTL);
     lock_next(t); lock_next(t);
     ok = chain.running && t->seq_idx == 2u && t->p[P_REV] == 101;

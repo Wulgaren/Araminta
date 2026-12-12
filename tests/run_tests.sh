@@ -531,6 +531,11 @@ if [ -f build/gen/felucca_tables.h ]; then
         run "project formats (FUN7..FUN19, FUN6..FUN1 refused; the chain, SAMPLE PERC -> DRUM, SLICE -> DRUM)" "$OUT/project_test"
     }
     unit u_project
+    u_patbank() {
+        build "$OUT/patbank_test" tests/patbank_test.c -w -Ibuild/gen -Ifirmware/src -lm
+        run "sequence banks (8 per track: the packed steps, switches, flash stores, autosave)" "$OUT/patbank_test"
+    }
+    unit u_patbank
     u_generation() {
         build "$OUT/generation_test" tests/generation_test.c -w -Ifirmware/src
         run "original Grids rhythm fixtures" "$OUT/generation_test"

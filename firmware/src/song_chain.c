@@ -1,28 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
-/* A song uses the sequences of four saved projects, with the current sounds.
- * Sources are copied in the main loop before PLAY. The ISR changes only their
- * index and five timing parameters; the editable steps stay untouched.
- *
- * Lanes (1.2): a section (a row) names the slot each track plays (core.h chain_row_t). Each track reads its steps (with
- * CHANCE, RATCH, NUDGE), its automation and locks, LEN / DIV / SWING / GATE and QUANTIZE from its own slot's copy for
- * that track only; all four slots in use are copied before PLAY (chain_prepare: the four sources were there already
- * for whole rows, so lanes cost no more RAM). Sections keep one boundary for all four tracks: a section lasts `repeat`
- * loops of its clock track (chain_clock): the first track that is not silent there (track 1 when it plays: every song
- * before lanes counts as it did), or, every track silent, a 4/4 bar (CHAIN_SIL_*). At each section all four tracks
- * start together from their step 1, as rows always did.
+/* A song plays the open project's tracks: its steps (with CHANCE, RATCH, NUDGE), automation, locks, LEN / DIV / SWING /
+ * GATE and QUANTIZE, with the sounds they have. A section (a row) names, per track (core.h chain_row_t), the slot it
+ * plays or "-" (CHAIN_SILENT: nothing); any slot plays the track's live steps. The timing and QUANTIZE the tracks had at
+ * PLAY are restored at each section (a silent one leaves CHAIN_SIL_* behind). Sections keep one boundary for all four
+ * tracks: a section lasts `repeat` loops of its clock track (chain_clock): the first track that is not silent there
+ * (track 1 when it plays), or, every track silent, a 4/4 bar (CHAIN_SIL_*). At each section all four tracks start
+ * together from their step 1.
  * A silent track ("-", CHAIN_SILENT) plays nothing in that section: at its start the track's sequenced notes are
- * released (seq_release, as at every section) and its automation goes back to the sound's own values (motion_restore);
- * no step, automation or lock of any slot plays there. Live keys and the arp still play it (the sound stays). */
-typedef struct {
-    step_t step[NTRK][NSTEP];
-    int16_t timing[NTRK][4];
-    uint8_t qnt[NTRK];                       /* each track's QUANTIZE (P_SQNT) as saved */
-    motion_store_t motion;
-} chain_pattern_t;
+ * released (seq_release, as at every section) and its automation goes back to the sound's own values (motion_restore).
+ * Live keys and the arp still play it (the sound stays). */
 static chain_config_t chain_config;
 static struct {
-    chain_pattern_t source[4];
     chain_config_t config;
     int16_t timing[NTRK][4];                 /* the editable LEN DIV SWING GATE and QUANTIZE, back on STOP */
     uint8_t qnt[NTRK];
@@ -97,15 +86,14 @@ static uint32_t chain_clock(const chain_row_t *r)
             return k;
     return 0;
 }
-/* a track parameter a playing song sets from its slots (the editor and the pages leave it alone meanwhile) */
+/* a track parameter a playing song holds (the editor and the pages leave it alone meanwhile) */
 static int chain_owns(uint32_t id) { return (id >= P_SLEN && id <= P_SGATE) || id == P_SQNT; }
 static const step_t *seq_steps(const track_t *t)
 {
-    uint32_t k = (uint32_t)(t - trk), s;
+    uint32_t k = (uint32_t)(t - trk);
     if (!chain.running)
         return t->step;
-    s = chain.lane[k];
-    return s < 4u ? chain.source[s].step[k] : chain_silent;
+    return chain.lane[k] < CHAIN_SILENT ? t->step : chain_silent;
 }
 static void motion_restore(track_t *t);
 /* a section starts (chain_start, chain_tick: once a section, not per block; not inlined: off the audio ISR's loop) */
@@ -121,8 +109,8 @@ static __attribute__((noinline)) void chain_apply(void)
         seq_release(t);
         motion_restore(t);
         if (s < 4u) {
-            memcpy(&t->p[P_SLEN], chain.source[s].timing[i], sizeof chain.timing[i]);
-            t->p[P_SQNT] = chain.source[s].qnt[i];
+            memcpy(&t->p[P_SLEN], chain.timing[i], sizeof chain.timing[i]);
+            t->p[P_SQNT] = chain.qnt[i];
         } else {
             t->p[P_SLEN] = CHAIN_SIL_LEN;
             t->p[P_SDIV] = CHAIN_SIL_DIV;

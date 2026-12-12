@@ -60,6 +60,7 @@ static void fl_plain_window_init(void) {}
 #include "../firmware/src/storage.c"
 #include "../firmware/src/upreset.c"
 #include "../firmware/src/project.c"
+#include "../firmware/src/patbank_store.c"     /* the sequence banks (patbank.c is part of ui.c) */
 /* the programs an autosave takes: the project in 256 B pieces, then the header */
 #define AS_PROGS ((int)((sizeof(project_store_t) + 255u) / 256u) + 1)
 /* 3.10: no RAM wire cache; tests that need a local image use this scratch. */
@@ -655,9 +656,10 @@ int main(void)
     }
     step_set_note(&trk[0].step[0], 0, 72);
     /* 3.10 single-copy: after a successful force-autosave, a torn project write erases the only copy;
-     * autosave (AS_PROGS st_prog: the payload in 256 B pieces + header) is the recovery. fail_after=AS_PROGS:
-     * autosave ok, project tears. */
-    fail_after = AS_PROGS;
+     * autosave (AS_PROGS st_prog: the payload in 256 B pieces + header) is the recovery. fail_after = the
+     * bank's own progs (the slot's five objects, then the live store's four track objects, a page and a header
+     * each) + AS_PROGS: bank and autosave ok, project tears. */
+    fail_after = AS_PROGS + 2 * (int)PB_NOBJ + 2 * (int)NTRK;
     project_save(0);
     fail_after = -1;
     bad += check("torn project save: SAVE ERROR and the only copy is gone", !strcmp(ui.msg, "SAVE ERROR") &&
@@ -739,10 +741,6 @@ int main(void)
             }
         }
     }
-    chain_config.count = 1;
-    chain_config.row[0] = chain_row_of(0, 1);
-    bad += check("SONG sources use the same step bounds", chain_prepare() == 0 &&
-                  !memcmp(&chain.source[0].step[0][0], &trk[0].step[0], sizeof(step_t)));
     seq_stop();
     transport_req = 0;
     memset(&r, 0, sizeof r);

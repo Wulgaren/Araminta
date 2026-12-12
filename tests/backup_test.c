@@ -35,6 +35,7 @@ static void fl_plain_window_init(void) {}
 #include "../firmware/src/storage.c"
 #include "../firmware/src/upreset.c"
 #include "../firmware/src/project.c"
+#include "../firmware/src/patbank_store.c"     /* project.c's bank hooks */
 #include "old_pack.h"
 
 enum { ED_BACKUP_LIST = 65, ED_BACKUP_GET, ED_BACKUP_PUT };
@@ -166,6 +167,38 @@ static uint32_t get(uint32_t id, uint32_t off, uint32_t count)
     call(ED_BACKUP_GET, a, sizeof a);
     return rep[1];
 }
+/* the whole of a listed object into dst: its length / CRC from LIST; GET's rc */
+static uint32_t fetch(uint32_t id, uint8_t *dst, uint32_t *len, uint32_t *crc)
+{
+    uint32_t off, n, rc;
+    if (list(id, len, crc)) return 1;
+    for (off = 0; off < *len; off += 256u) {
+        n = *len - off > 256u ? 256u : *len - off;
+        if ((rc = get(id, off, n))) return rc;
+        if (ed_unpack7(rep + 9, rep_n - 9u, dst + off, n) != n) return 1;
+    }
+    return 0;
+}
+/* the RAM lost, the flash kept: the autosave and the live bank back, as patbank_test's power_cycle */
+static void power_cycle(void)
+{
+    uint32_t k;
+    memset(trk, 0, sizeof trk);
+    memset(&motion, 0, sizeof motion);
+    memset(motion_active, 0, sizeof motion_active);
+    memset(&as, 0, sizeof as);
+    memset(&ui, 0, sizeof ui);
+    proj_name[0] = 0;
+    song.playing = 0;
+    chain_defaults(&chain_config);
+    host_tracks_init();
+    for (k = 0; k < NTRK; k++)
+        trk[k].eng_req = trk[k].engine = (uint8_t)TRK_DEF[k][0];
+    pb_ready = 0;
+    pb_dirty = 0;
+    pb_clear_all();
+    (void)autosave_boot(1);
+}
 
 int main(void)
 {
@@ -176,8 +209,8 @@ int main(void)
 
     reset();
     trk[0].step[0] = (step_t){{60}, 1, ST_NOTE, 0, 96, 0, 0};
-    bad += check("LIST captures the runtime: 14 objects (id 8 empty, id 9 FM6 patches, ids 10..13 banks 2..5), runtime 4864 B (FUN21)",
-                 list(0, &len, &crc) == 0 && rep[2] == 14u && len == sizeof(project_store_t) && len == 4864u &&
+    bad += check("LIST captures the runtime: 39 objects (id 8 empty, id 9 FM6 patches, 10..13 banks 2..5, 40..64 sequence banks), runtime 4864 B (FUN21)",
+                 list(0, &len, &crc) == 0 && rep[2] == 39u && len == sizeof(project_store_t) && len == 4864u &&
                  crc == st_crc32(ED_BK_RAW, len));
     bad += check("an empty project slot lists as length 0", list(2, &len, &crc) == 0 && len == 0);
     {   /* a slot of earlier firmware holds a shorter record (a FUN20, a 3840 B field image): it lists at its own
@@ -340,6 +373,23 @@ int main(void)
              proj_scratch.t[0].p[P_SQNT] == 1;
         bad += check("a FUN9 project (1.1) restores as FUN10 into slot 3: its 64 records, the lanes, LFO 2 / QUANTIZE defaults", ok);
     }
+    {   /* a restored project slot drops the bank store of its previous occupant: the music plays as sequence 1 */
+        uint32_t ok;
+        reset();
+        pb_ready = 0; pb_dirty = 0; pb_gen = 0; pb_clear_all();
+        trk[0].step[0] = (step_t){{40}, 1, ST_NOTE, 0, 100, 0, 0};
+        (void)pb_select(0, 2);                          /* sequence 2 of track 1: a note, not playing */
+        trk[0].step[1] = (step_t){{42}, 1, ST_NOTE, 0, 100, 0, 0};
+        ok = project_save(2) == 0;                      /* project slot 2 and its bank store */
+        trk[0].step[0] = (step_t){{50}, 1, ST_NOTE, 0, 100, 0, 0};
+        project_capture(&proj_scratch);
+        proj_pack(&st, &proj_scratch);
+        ok &= put_all(4, &st, sizeof st, st_crc32(&st, sizeof st)) == 0;   /* a FUN10 into project slot 2 */
+        project_load(2);
+        ok &= pb_cur[0] == 0 && step_note(&trk[0].step[0], 0) == 50 &&
+              !pb_filled(0, 1) && !pb_filled(0, 2);     /* (its old bank's sequences are gone) */
+        bad += check("a restored project slot drops its old bank: the music plays as sequence 1, the rest empty", ok);
+    }
     {   /* 1.0.3: the FM6 patch bank (id 8) is retired; an older archive's bank moves into its user presets (ids 6, 7
          * restored first), the user presets' patches are id 9 */
         static up_bank_t ub;
@@ -455,6 +505,94 @@ int main(void)
                      !memcmp(&proj_wire, &b, sizeof b));
         b.nslot = 3;
         bad += check("a bank with the wrong slot count is refused", put_all(7, &b, sizeof b, st_crc32(&b, sizeof b)) == 2u);
+    }
+
+    /* the sequence banks (ids 40..64) */
+    {
+        static uint8_t arc[ED_BK_N][PROJ_STORE_SIZE];
+        static uint32_t alen[ED_BK_N], acrc[ED_BK_N];
+        uint32_t k, id, ok = 1, rc;
+        reset();
+        pb_ready = 0; pb_dirty = 0; pb_gen = 0; pb_clear_all();
+        /* the live music: track 0 played sequence 1 (LEN 12) then switched to sequence 4; track 2 a note */
+        trk[0].step[0] = (step_t){{40}, 1, ST_NOTE, 0, 100, 0, 0};
+        trk[0].p[P_SLEN] = 12;
+        ok &= pb_select(0, 3) == 0;                  /* (sequence 1 -> the arena, sequence 4 plays) */
+        trk[0].step[1] = (step_t){{52}, 1, ST_NOTE, 0, 100, 0, 0};
+        trk[0].p[P_SLEN] = 20;
+        trk[2].step[4] = (step_t){{67}, 1, ST_NOTE, 0, 100, 0, 0};
+        pb_mo[0].count = 2; pb_mo[0].on = 1;         /* sequence 1's automation, not playing */
+        pb_mo[0].ev[0] = (pb_ev_t){2, P_ATK, 10};
+        pb_mo[0].ev[1] = (pb_ev_t){5, P_REV, 20};
+        ok &= project_save(0) == 0;                  /* slot A and the live store */
+        /* the live music again, another track's sequence: slot C */
+        trk[1].step[0] = (step_t){{30}, 1, ST_NOTE, 0, 100, 0, 0};
+        trk[1].p[P_SLEN] = 7;
+        ok &= pb_select(1, 1) == 0;
+        trk[1].step[2] = (step_t){{33}, 1, ST_NOTE, 0, 100, 0, 0};
+        trk[1].p[P_SLEN] = 9;
+        pb_mo[8].count = 1; pb_mo[8].on = 1;
+        pb_mo[8].ev[0] = (pb_ev_t){4, P_REV, -7};
+        ok &= project_save(2) == 0;
+        /* a switch since the last save, not yet in the live store: the capture has it */
+        ok &= pb_select(2, 5) == 0;
+        trk[2].step[6] = (step_t){{69}, 1, ST_NOTE, 0, 100, 0, 0};
+        for (k = 0; k < ED_BK_N; k++)
+            ok &= fetch(ED_BK_IDS[k], arc[k], &alen[k], &acrc[k]) == 0;
+        bad += check("the full archive lists and GETs every id (39, the sequence banks too)", ok);
+        /* the flash lost, the archive kept */
+        memset(nor, 0xFF, sizeof nor);
+        erases = 0;
+        pb_ready = 0; pb_dirty = 0; pb_gen = 0; pb_clear_all();
+        ok = 1;
+        for (k = 0; k < ED_BK_N; k++) {
+            id = ED_BK_IDS[k];
+            rc = put_all(id, alen[k] ? arc[k] : 0, alen[k], alen[k] ? acrc[k] : st_crc32(0, 0));
+            ok &= rc == 0;
+        }
+        /* id 64 (the live meta) reloads the live bank after id 0 restored the live record */
+        ok &= pb_cur[0] == 3 && pb_cur[1] == 1 &&
+              step_note(&trk[0].step[1], 0) == 52u && step_note(&trk[1].step[2], 0) == 33u &&
+              pb_cur[2] == 5 && step_note(&trk[2].step[6], 0) == 69u && pb_filled(2, 0) && trk[0].p[P_SLEN] == 20 &&
+              pb_filled(0, 0) && pb_filled(0, 3) && pb_mo[0].count == 2 && pb_mo[0].ev[1].step == 5 &&
+              pb_len[0] == 12;
+        bad += check("a full archive restores: the live music's sequences 2..8 after the bank meta commits", ok);
+        /* power cycle: the live record and its bank from flash, the project slots from theirs */
+        autosave_force();
+        power_cycle();
+        ok = pb_cur[0] == 3 && pb_cur[1] == 1 && step_note(&trk[0].step[1], 0) == 52u &&
+             step_note(&trk[1].step[2], 0) == 33u && pb_mo[0].count == 2 && pb_mo[8].count == 1 &&
+             pb_len[0] == 12 && pb_len[8] == 7 && pb_filled(0, 0) && pb_filled(0, 3) &&
+             pb_filled(1, 0) && pb_filled(1, 1);
+        project_load(0);
+        ok &= pb_cur[0] == 3 && pb_cur[1] == 0 && step_note(&trk[0].step[1], 0) == 52u &&
+              step_note(&trk[2].step[4], 0) == 67u && pb_mo[0].count == 2 && pb_len[0] == 12 &&
+              pb_filled(0, 0) && pb_filled(0, 3) && !pb_filled(1, 0) && !pb_filled(0, 1);
+        project_load(2);
+        ok &= pb_cur[1] == 1 && step_note(&trk[1].step[2], 0) == 33u && pb_mo[8].count == 1 &&
+              pb_mo[8].ev[0].value == -7 && pb_filled(1, 0) && trk[1].p[P_SLEN] == 9;
+        bad += check("a power cycle: the restored live and project-slot sequences 2..8 are back", ok);
+        /* a corrupt bank object is refused at commit, nothing written */
+        before = erases;
+        {
+            static uint8_t badb[PROJ_STORE_SIZE];
+            memcpy(badb, arc[14], alen[14]);         /* id 40, slot A's track 1 */
+            badb[0] = 'X';
+            ok = put_all(40, badb, alen[14], st_crc32(badb, alen[14])) == 2u && erases == before;
+            memcpy(badb, arc[14], alen[14]);
+            ok &= put_all(40, badb, alen[14] - 1u, st_crc32(badb, alen[14] - 1u)) == 2u && erases == before;
+            memcpy(badb, arc[18], alen[18]);         /* id 44, slot A's meta */
+            ok &= put_all(44, badb, PB_META_FIX - 1u, st_crc32(badb, PB_META_FIX - 1u)) == 2u && erases == before;
+        }
+        bad += check("a corrupt bank object (bad header, truncated list or meta) is refused, nothing written", ok);
+        /* an archive without bank ids: the slot's record drops the bank it replaced */
+        ok = put_all(2, arc[2], alen[2], acrc[2]) == 0;
+        project_load(0);
+        ok &= pb_cur[0] == 0 && pb_filled(0, 0) && !pb_filled(0, 1) && !pb_filled(0, 3) && pb_mo[0].count == 0;
+        bad += check("a restore without bank ids drops the slot's bank: sequences 2..8 are empty", ok);
+        /* the dropped bank lists empty, and an archive of it restores */
+        ok = fetch(44, arc[18], &alen[18], &acrc[18]) == 0 && alen[18] == 0 && put_all(44, 0, 0, st_crc32(0, 0)) == 0;
+        bad += check("a dropped bank's meta lists 0 B, and restoring that is taken", ok);
     }
     printf("backup test %s\n", bad ? "FAILED" : "passed");
     return bad != 0;

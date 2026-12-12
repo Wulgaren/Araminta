@@ -38,6 +38,7 @@ static void fl_plain_window_init(void) {}
 #include "../firmware/src/storage.c"
 #include "../firmware/src/upreset.c"
 #include "../firmware/src/project.c"
+#include "../firmware/src/patbank_store.c"     /* project.c's bank hooks */
 
 /* white keys F3 .. G5: index into PF_DEF / PF2_DEF (perform.c, same as emu WHITE) */
 static const char *const WHITE[PF_KEYS] = {

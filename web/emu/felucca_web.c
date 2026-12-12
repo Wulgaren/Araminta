@@ -217,6 +217,7 @@ static void fl_plain_window_init(void) {}
 #include "../../firmware/src/storage.c"
 #include "../../firmware/src/upreset.c"
 #include "../../firmware/src/project.c"
+#include "../../firmware/src/patbank_store.c"     /* project.c's bank hooks */
 
 /* ------------------------------------------------- main.c and its HAL --- */
 typedef struct { uint32_t magic, count, vec, pc, emu, dbg, rets, core; } fm1_crash_t;   /* core: core 1's PC */
@@ -419,6 +420,8 @@ EXPORT uint32_t web_bk_import(uint32_t id, uint32_t len)
         return len ? 4u : 0u;                    /* the FM6 bank of 1.0..1.0.2: current backups carry it empty */
     if (id == 9u)
         return st_save(OBJ_UPFM6, web_bk_buf, len) ? 3u : 0u;
+    if (id >= 40u && id <= 64u)                  /* the sequence banks: 40 + s*5 + o */
+        return st_save(OBJ_PB0 + id - 40u, web_bk_buf, len) ? 3u : 0u;
     return 1u;
 }
 /* the live project packed as project_store_t (what a project file carries); 0 = it did not pack */

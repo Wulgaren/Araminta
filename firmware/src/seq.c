@@ -1777,11 +1777,10 @@ static int32_t seq_nudge(const track_t *t, const step_t *s)
     return step_nudge(s);
 }
 
-/* the automation a track plays: its slot's while a song plays (song_chain.c lanes; 0: a silent lane, none) */
+/* the automation a track plays: the live one while a song plays, unless its lane is silent (song_chain.c; 0: none) */
 static const motion_store_t *chain_motion(const track_t *t)
 {
-    uint32_t s = chain.lane[trk_index(t)];
-    return !chain.running ? &motion : s < 4u ? &chain.source[s].motion : 0;
+    return !chain.running || chain.lane[trk_index(t)] < CHAIN_SILENT ? &motion : 0;
 }
 
 /* step idx plays: its chance (the one roll, as seq_step made it: a step that does not play applies no lock), the

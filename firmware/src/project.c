@@ -194,6 +194,34 @@ static int16_t proj_tspeed_get(uint32_t raw)
     raw &= 127u;
     return (int16_t)(raw <= 64u ? 25 + (raw * 75 + 32) / 64 : 100 + ((raw - 64u) * 300 + 31) / 63);
 }
+/* a motion record on the wire (three bytes: place, id + lock, value), the one encoding the project record and the
+ * sequence bank's automation share: TIME's high byte rides in the id (MFX_DAMP +), TSPEED in one byte */
+static void proj_mot_put(uint8_t *wire, const motion_event_t *e)
+{
+    uint32_t id = MOTION_ID(e);
+    wire[0] = e->place;
+    if (id == MFX_TIME && e->value >= 256)
+        id = MFX_DAMP + ((uint16_t)e->value >> 8);       /* 54..59 carry TIME's high byte; no extra record */
+    wire[1] = (uint8_t)(id | (e->param & MOTION_LOCK));
+    if (id == MFX_TSPEED)                           /* 25..400 in one byte: exact at 25 / 100 / 400 */
+        wire[2] = proj_tspeed_put(e->value);
+    else
+        wire[2] = (uint8_t)e->value;
+}
+/* .. and back (the format of today: TIME's high byte from the id, TSPEED through proj_tspeed_get) */
+static void proj_mot_get(motion_event_t *e, const uint8_t *wire)
+{
+    uint32_t id = wire[1] & 127u;
+    e->place = wire[0]; e->param = wire[1];
+    if (id == MFX_TIME || (id > MFX_DAMP && id <= MFX_DAMP + 6u)) {
+        uint32_t hi = id == MFX_TIME ? 0u : id - MFX_DAMP;
+        e->param = (uint8_t)(MFX_TIME | (wire[1] & MOTION_LOCK));
+        e->value = (int16_t)(hi << 8 | wire[2]);
+    } else {
+        e->value = id == MFX_TSPEED ? proj_tspeed_get(wire[2])
+                                    : (int8_t)wire[2];
+    }
+}
 typedef struct {                               /* one track */
     int16_t p[P_COUNT];
     uint8_t engine, preset;
@@ -835,17 +863,8 @@ static int proj_pack_st(project_store_t *out, const project_t *q, uint32_t st)
         b[pos + 2u] = PROJ_GENERATION_MARK;
         b[pos + 3u] = (uint8_t)((q->fx_master[8] & 7u) | ((q->fx_master[9] & 7u) << 3));
         for (i = 0; i < nmot; i++) {
-            const motion_event_t *e = &q->motion.event[i];
-            uint32_t id = MOTION_ID(e);
             uint8_t *wire = b + proj_mot_off(pos, i, MOTION_FILE_SPARE_MAX);
-            wire[0] = e->place;
-            if (id == MFX_TIME && e->value >= 256)
-                id = MFX_DAMP + ((uint16_t)e->value >> 8); /* 54..59 carry TIME's high byte; no extra record */
-            wire[1] = (uint8_t)(id | (e->param & MOTION_LOCK));
-            if (id == MFX_TSPEED)                   /* 25..400 in one byte: exact at 25 / 100 / 400 */
-                wire[2] = proj_tspeed_put(e->value);
-            else
-                wire[2] = (uint8_t)e->value;
+            proj_mot_put(wire, &q->motion.event[i]);
         }
     }
     {   /* SCALE LOCK + G_SLOWN + SEND bus + SLCR slots; stash / dx_mot stay RAM-only */
@@ -1192,13 +1211,11 @@ static int proj_unpack(project_t *q, const uint8_t *b, uint32_t st)
                                            : pos + 4u + 3u * i);
             motion_event_t *e = &q->motion.event[i];
             uint32_t id = wire[1] & 127u;
-            e->place = wire[0]; e->param = wire[1];
-            if ((v15 || v16 || v17) && (id == MFX_TIME || (id > MFX_DAMP && id <= MFX_DAMP + 6u))) {
-                uint32_t hi = id == MFX_TIME ? 0u : id - MFX_DAMP;
-                e->param = (uint8_t)(MFX_TIME | (wire[1] & MOTION_LOCK));
-                e->value = (int16_t)(hi << 8 | wire[2]);
+            if (v15 || v16 || v17) {
+                proj_mot_get(e, wire);
             } else {
-                if (!(v15 || v16 || v17) && MFX_ALL(id)) return 0;
+                if (MFX_ALL(id)) return 0;
+                e->place = wire[0]; e->param = wire[1];
                 e->value = id == MFX_TSPEED ? proj_tspeed_get(wire[2])
                                             : (int8_t)wire[2];
             }
@@ -1311,6 +1328,12 @@ static int proj_unpack(project_t *q, const uint8_t *b, uint32_t st)
 }
 
 #ifndef PROJ_HOST
+#if FELUCCA_FLASH
+/* the sequence banks (patbank_store.c, included after this file: its object RAM is proj_wire) */
+static int pb_store_save(uint32_t s, uint32_t mask);
+static int pb_store_load(uint32_t s);
+static int pb_flush_live(void);
+#endif
 _Static_assert(PF_NFX == PROJ_LANE_NFX && PF_OCTD == PROJ_LANE20_OCTD && sizeof pfx_lane == PROJ_LANE_SIZE,
                "the lane's effects as perform.c numbers them (proj_lane20, PROJ_LANE_FX)");
 /* the GM drum part of a project of before 1.0 (proj_drums_to_part): DRUM's first kit, as a preset load sets it
@@ -1502,6 +1525,19 @@ static int project_save_as(uint32_t slot, const char *name)
         ui_message("STOP TO SAVE");                     /* sequencer (storage_hw.c): only while stopped */
         return 1;
     }
+#if FELUCCA_FLASH
+    if (flash_ok) {                                    /* the sequences first: the record is what makes the slot */
+        int rc = pb_store_save(slot & 3u, PB_ALLOBJ);
+        if (rc) {
+            ui_message(rc == 3 ? "AUTOMATION FULL" : rc == 4 ? "SEQUENCES FULL" : "SAVE ERROR");
+            return 2;
+        }
+        if (pb_flush_live()) {                         /* the live store too, before proj_wire is packed */
+            ui_message("SAVE ERROR");
+            return 2;
+        }
+    }
+#endif
     project_capture(p);
     if (name) {
         memset(p->name, 0, sizeof p->name);
@@ -1547,9 +1583,8 @@ static void project_cur_name(char *b) { str_cpy(b, proj_name, PROJ_NAME_LEN + 1u
 
 /* slot's name -> b (PROJ_NAME_LEN + 1 bytes); 0 = an empty slot (b ""). Uses proj_scratch */
 static int project_name(uint32_t slot, char *b) { return project_info(slot, b, 0, 0, 0); }
-/* .. and, len48 not 0, the length of each track's pattern as SONG plays it (song_chain.c chain_tick: the clock track's
- * LEN steps of its DIV, clamped as chain_prepare does) in 1/48 quarter notes (a 4/4 bar: 192; 0 = an empty slot):
- * len48[0..NTRK-1] */
+/* .. and, len48 not 0, the length of each track's pattern in 1/48 quarter notes (song_chain.c chain_tick: the clock
+ * track's LEN steps of its DIV; len48_of clamps them; a 4/4 bar: 192; 0 = an empty slot): len48[0..NTRK-1] */
 static uint32_t len48_of(int32_t len, int32_t div)
 {
     uint32_t n = (uint32_t)clamp(len, TP[P_SLEN].min, TP[P_SLEN].max), d = (uint32_t)clamp(div, TP[P_SDIV].min, TP[P_SDIV].max);
@@ -1751,6 +1786,7 @@ static int project_restore_runtime(const project_t *input)
         }
     }
     undo_depth--;
+    pb_reset_to_live();                                 /* (the sequences: the loaded music is sequence 1; a store fills the rest) */
     sync_reload = 1;
     ui.force = 1;
     ui_message("LOADED");
@@ -1763,6 +1799,10 @@ static void project_load(uint32_t slot)
     if (!project_restore_runtime(&proj_scratch)) {
         proj_cur = (uint8_t)(slot & 3u);
         step_from_set((slot & 3u) + 1u);
+#if FELUCCA_FLASH
+        if (flash_ok)
+            (void)pb_store_load(slot & 3u);             /* (the project's other sequences, and the one that plays) */
+#endif
     }
 }
 
@@ -1804,50 +1844,15 @@ static void persist_boot(void)                    /* before settings_init / pane
 
 static int project_used(uint32_t slot) { return (int)((proj_slot_used >> (slot & 3u)) & 1u); }
 
-/* Main loop only: no flash access or copies when the ISR changes rows. */
+/* Main loop only: no flash access or copies when the ISR changes rows. 0 started (armed), 1 no sections / invalid,
+ * 2 transport busy */
 static uint32_t chain_prepare(void)
 {
-    uint32_t i, k, j, used = 0;
     if (transport_busy())
         return 2;
     if (!chain_valid(&chain_config) || !chain_config.count)
         return 1;
-    for (i = 0; i < chain_config.count; i++)            /* the slots the lanes play (not the silent ones) */
-        for (k = 0; k < NTRK; k++) {
-            uint32_t s = chain_config.row[i].slot[k];
-            if (s >= 4u || ((used >> s) & 1u))
-                continue;
-            if (!project_used(s))
-                return 3u + s;
-            used |= 1u << s;
-        }
     chain.config = chain_config;
-    for (i = 0; i < 4u; i++)
-        if ((used >> i) & 1u) {
-            project_t *p = &proj_scratch;
-            if (!proj_fetch(i)) return 3u + i;
-            chain.source[i].motion = p->motion;
-            /* A song keeps its current instruments. Engine-specific motion from
-             * another instrument would change a kit/wave/algorithm unexpectedly. */
-            {
-                motion_store_t *m = &chain.source[i].motion; uint32_t n = 0;
-                for (uint32_t e = 0; e < m->count; e++) {
-                    const motion_event_t *v = &m->event[e]; uint32_t owner = v->place >> 6;
-                    uint32_t mid = MOTION_ID(v);
-                    if (mid != MFX_BEND && mid >= P_FM1_ATK && p->t[owner].engine != trk[owner].eng_req) continue;
-                    m->event[n++] = *v;
-                }
-                m->count = (uint8_t)n;
-            }
-            for (k = 0; k < NTRK; k++) {
-                memcpy(chain.source[i].step[k], p->t[k].step, sizeof p->t[k].step);
-                proj_steps(chain.source[i].step[k]);
-                chain.source[i].qnt[k] = p->t[k].p[P_SQNT] != 0;
-                for (j = 0; j < 4u; j++)
-                    chain.source[i].timing[k][j] = (int16_t)clamp(p->t[k].p[P_SLEN + j],
-                        TP[P_SLEN + j].min, TP[P_SLEN + j].max);
-            }
-        }
     RING_PUBLISH();
     chain.armed = 1;
     transport_req = 1;
@@ -1948,6 +1953,8 @@ static uint32_t autosave_sig(void)
     h = as_mix(h, fx_master_tr, sizeof fx_master_tr);
     h = as_mix(h, &fx_master_order_tr, sizeof fx_master_order_tr);
     h = as_mix(h, &motion, sizeof motion);
+    pb_sync_all();                                      /* (the sequences: what the playing ones changed is in pb_gen) */
+    h = as_mix(h, &pb_gen, sizeof pb_gen);
     h = as_mix(h, &chain_config, sizeof chain_config);
     return as_mix(h, proj_name, sizeof proj_name);
 }
@@ -1972,11 +1979,14 @@ static void autosave_catch_up(void)
     as.saved = as.seen = autosave_sig();
 }
 
-/* OBJ_AUTOSAVE <- proj_wire (already packed). No idle/gap. Updates as.* so poll does not immediately rewrite. */
+/* OBJ_AUTOSAVE <- proj_wire (already packed). No idle/gap. Every caller flushes the sequences' live store
+ * (pb_flush_live) before it packs, since the bank's objects reuse proj_wire: a store still dirty here fails loud
+ * rather than be marked saved. Updates as.* so poll does not immediately rewrite. */
 static int autosave_write_wire(void)
 {
 #if FELUCCA_FLASH
-    if (!flash_ok || st_save(OBJ_AUTOSAVE, &proj_wire, sizeof proj_wire) != 0)
+    pb_sync_all();
+    if (!flash_ok || pb_dirty || st_save(OBJ_AUTOSAVE, &proj_wire, sizeof proj_wire) != 0)
         return 1;
     as.t = as.last = fm1_ms;
     as.wrote = 1;
@@ -1993,6 +2003,8 @@ static int autosave_write_wire(void)
 static int autosave_force(void)
 {
 #if FELUCCA_FLASH
+    if (pb_flush_live())                        /* (before the capture: its objects use proj_wire) */
+        return 1;
     project_capture(&proj_scratch);
     proj_wire_gen++;
     if (!proj_pack(&proj_wire, &proj_scratch))
@@ -2022,14 +2034,13 @@ static void autosave_poll(void)
         return;
     as.last = fm1_ms;
     as.wrote = 1;
+    if (pb_flush_live()) {                      /* the sequences first (their store, the changed objects) */
+        as.err = 1;
+        return;
+    }
     project_capture(&proj_scratch);
     proj_wire_gen++;
-    as.err = !proj_pack(&proj_wire, &proj_scratch) ||
-             st_save(OBJ_AUTOSAVE, &proj_wire, sizeof proj_wire) != 0;
-    if (!as.err) {
-        as.saved = sig;
-        as.writes++;
-    }
+    as.err = !proj_pack(&proj_wire, &proj_scratch) || autosave_write_wire();
 #endif
 }
 
@@ -2047,6 +2058,7 @@ static int autosave_boot(int allowed)
         if (n > 0 && proj_import(&proj_scratch, &proj_wire, n)) {
             proj_bound(&proj_scratch);
             if (!project_restore_runtime(&proj_scratch)) {
+                (void)pb_store_load(PB_LIVE);
                 ui_message("RESTORED");
                 rc = 1;
             }

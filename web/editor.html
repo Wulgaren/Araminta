@@ -3590,7 +3590,7 @@ function renderSong() {
 }
 async function changeSong(action, rows = []) {
   const r = parse[CMD.SONG](await rq(req.song(action, rows)));
-  if (r.rc) throw new Error(r.rc >= 3 ? `${t("slot")} ${r.rc - 2}: ${t("empty")}` : t(r.rc === 2 ? "songBusy" : "songInvalid"));
+  if (r.rc) throw new Error(t(r.rc === 2 ? "songBusy" : "songInvalid"));
   dev.song = r;
   renderSong();
   if (action === 1) sayK("songSaved");
@@ -3617,7 +3617,7 @@ function renderBackup() {
    both numbers with any change to fm1backup.js. The version symbol catches a stale copy that the query did not
    replace (GitHub Pages caches by path, ignoring the query): a page left open across a deploy meets the newer
    module. Such a page reloads itself once; a reload that still comes back stale reports it instead of looping. */
-const BACKUP_MODULE_VERSION = 3.8;
+const BACKUP_MODULE_VERSION = 3.9;
 const BACKUP_RELOAD_KEY = "araminta.backupReload";
 function backupReloadOnce() {
   try {
@@ -3627,7 +3627,7 @@ function backupReloadOnce() {
   } catch (e) { return false; }                  /* no session storage: a reload loop cannot be stopped */
 }
 async function backupModule() {
-  const m = await import("./fm1backup.js?v=3.8");
+  const m = await import("./fm1backup.js?v=3.9");
   if (m.BACKUP_MODULE_VERSION !== BACKUP_MODULE_VERSION) {
     if (backupReloadOnce()) { location.reload(); return new Promise(() => {}); }  /* the reload replaces this page */
     throw new Error(`fm1backup.js ${m.BACKUP_MODULE_VERSION ?? "?"} (need ${BACKUP_MODULE_VERSION}): reload the page`);

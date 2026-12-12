@@ -486,10 +486,6 @@ static void chain_play_ui(void)
     uint32_t rc = chain_prepare();
     if (!rc) {
         ui.force = 1;
-    } else if (rc >= 3u) {
-        char b[8] = "A EMPTY";
-        b[0] = (char)('A' + rc - 3u);
-        ui_say("PATTERN ", b);
     } else {
         ui_message(rc == 1u ? "ADD A SECTION" : "STOP FIRST");
     }
@@ -1794,6 +1790,7 @@ static void track_select(uint32_t i)
 }
 
 #include "ui_events.c"                            /* SEQ > AUTOMATION: locks, events, CHANCE, RATCH as a list (an action page) */
+#include "patbank.c"                              /* eight sequences per track: the mirror and the switch */
 /* EDIT > SOUND / TONE / MOVEMENT (ui_dx.c, included by ui_input.c): the DRUM-X sound edited and its patch */
 static uint8_t dx_ui_lane, dx_ui_side;
 static uint32_t dx_pagen(const page_t *pg)            /* "SOUND" -> 1; "TONE" -> 2; "MOVEMENT" -> 3 */

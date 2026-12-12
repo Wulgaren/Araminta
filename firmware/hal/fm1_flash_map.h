@@ -9,8 +9,8 @@
  *   0x093000..0x097000  the gap: four sectors between the app and the store. Autosave B takes the first two
  *                       (0x93000..0x94FFF); 0x95000..0x96FFF hold user-preset bank 5 (A/B). Readable through
  *                       the plaintext window (fl_plain_window_init), Felucca's since 3.10
- *   0x097000..0x0E0000  the main store: projects, user presets; 0xA0000..0xDBFFF is free (reserved for the
- *                       sequence bank)
+ *   0x097000..0x0E0000  the main store: projects, user presets; 0xA0000..0xD1FFF the sequence bank (patbank.c),
+ *                       and 0xD2000..0xDBFFF is free
  *   0x0E0000..0x0E5000  the update loader's staging (ota.c), never a storage object
  *   0x0E5000..0x0E7000  autosave A (two sectors); 0x0E7000..0x0E8000 the FM6 voice bank
  *   0x0E8000..0x0F4000  stock V15 (VM / BTIF / USR voices start): never Araminta's to erase

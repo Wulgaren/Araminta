@@ -538,21 +538,19 @@ stay where they were. No trailing byte means no SONG command: hide its controls.
 | 33 SONG | op 0 query; op 1 set, count 0..16, count × (slot 0..3, repeat 1..16); op 2 start; op 3 stop | op, rc, count, running 0/1, row 0..15, remaining repeats, count × (slot, repeat) |
 
 A set must have exactly `2 + count × 2` argument bytes. rc 0 = accepted,
-1 = invalid rows (or an empty chain on start), 2 = busy, 3..6 = source slot 0..3
-is empty. Rejected sets keep every previous row. Set edits RAM; PROJECT save
+1 = invalid rows (or an empty chain on start), 2 = busy. Rejected sets keep every previous row. Set edits RAM; PROJECT save
 persists it, PROJECT load recalls it. A stop/start is acknowledged before the
 next audio block; query reports the actual running state. `row` and `remaining`
 are meaningful only while running. Rows always start from 0, with track 1's
 loop as the repeat and transition boundary; the last row stops.
 
-A row takes all four tracks' steps (with their chance) and LEN / DIV / SWING / GATE from its saved
-project slot, retaining the current sounds, mix, ARP, scales and effects. Since 1.2 a row is a section with a slot per
-track (see "1.2: song sections"): ops 0..3 still work, a row of theirs is a section with its four tracks on that slot. The
-four sources are copied before starting, with no flash operation in playback.
-Original editable patterns and timing are restored on stop. Sources are shared
-project slots; overwriting a slot changes its uses on the next start.
+A song plays the open project's tracks: each track's steps (with their chance), automation and locks, LEN / DIV / SWING /
+GATE and QUANTIZE, with the current sounds, mix, ARP, scales and effects. Since 1.2 a row is a section with a slot per
+track (see "1.2: song sections"): ops 0..3 still work, a row of theirs is a section with its four tracks on that slot; a
+lane's slot only says the track plays there, "-" that it does not.
+Original editable patterns and timing are restored on stop.
 
-STEP_GET / TRACK_STEP and WATCH report the playing source. During chain
+STEP_GET / TRACK_STEP and WATCH report the playing track's steps. During chain
 playback, STEP_SET / TRACK_STEP writes, SET / TRACK_PARAM writes to
 LEN / DIV / SWING / GATE and MOTION edits (rc 3) are ignored, returning the current value. Other
 sound and mix parameters remain editable. Recording and panel pattern edits
@@ -780,19 +778,18 @@ repeats (1..16); up to 16 sections.
 | --- | --- | --- |
 | 33 SONG | op 4 query; op 5 set, count 0..16, count × (slot T1, slot T2, slot T3, slot T4 (0..4), repeat 1..16); op 6 start; op 7 stop | op (4..7), rc, count, running 0/1, section 0..15, remaining repeats, count × (slot T1..T4, repeat) |
 
-A set must have exactly `2 + count × 5` argument bytes; rc as for ops 0..3 (1 = invalid sections, 2 = busy, 3..6 = a
-slot a lane plays is empty; a silent lane needs none, a song of "-" only plays silence). Ops 0..3 keep their meaning: a
+A set must have exactly `2 + count × 5` argument bytes; rc as for ops 0..3 (1 = invalid sections, 2 = busy). Ops 0..3 keep their meaning: a
 set (op 1) makes each row a section with the four tracks on its slot (a slot of 4 there is invalid, rc 1); their replies
 list a row per section, the slot of its clock lane (below; every lane "-": 0) and its repeats, so an editor of before
 sees the song's order but not its lanes, and a set from it makes the song lane-less again.
 
-Playback: each track reads its own slot's steps (CHANCE, RATCH, NUDGE), automation and locks, LEN / DIV / SWING / GATE
-and QUANTIZE, for that track only; the sounds stay current. Sections keep one boundary for all four tracks: a section
+Playback: each track plays its own live steps (CHANCE, RATCH, NUDGE), automation and locks, LEN / DIV / SWING / GATE and
+QUANTIZE; a lane's slot only says it plays there, "-" that it does not (the sounds stay current). Sections keep one boundary for all four tracks: a section
 lasts `repeat` loops of its clock lane, the first track not "-" there (track 1 when it plays: every song of rows counts
 as before); every lane "-": a 4/4 bar (16 × 1/16). At each section all four start together from their step 1. A "-"
 lane releases its sequenced notes at the section's start and its automation goes back to the sound's own values; live
 keys still play it. While a song plays, `SET` / `TRACK_PARAM` writes to LEN / DIV / SWING / GATE and QNTZ (94) are
-ignored (the slots set them; STOP restores the editable values).
+ignored (the song holds the values it started with; STOP restores the editable values).
 
 FUN16 stores a section in 2 bytes (4 slots x 3 bits, repeats − 1 x 4 bits; 4 + 16 × 2 = 36 bytes). FUN10..FUN15
 store the sections: 4 + 16 × 5 = 84 bytes (count, 3 reserved, then per section the four slots and the
@@ -863,18 +860,21 @@ this firmware sends 3. Requests name objects, never flash addresses.
 | 9 | the user presets' FM6 patches (1.0.3; `up_fm6.c`: packed ver-2 image, or legacy 3728) | ≤3840, or 0 if none |
 | 10..13 | user preset banks 2..5 (slots 33..48, 49..64, 65..80, 81..96) | 3080, or 0 if empty |
 | 32..34 | retired in 5.0 (the user wavetable slots); an older archive's objects are skipped on restore | — |
+| 40..64 | the sequence banks: `40 + s*5 + o` (s 0..3 = project slots A..D, 4 = the live music; o 0..3 = the eight sequences of track o, 4 = the meta object) | the sparse bank object (≤3840), or 0 if none |
 
 Reading: `BACKUP_LIST` (no arguments) stops the transport, then takes a snapshot of the runtime object and
-answers `1, rc, count` (14 with six banks, 10 since 1.0.3, 9 with FM6 up to 1.0.2, 8 before) and, per object in the order above, `id, size u32, crc u32` (CRC-32, zlib). The other objects are read as
+answers `1, rc, count` (39 with the sequence banks, 14 before them, 10 since 1.0.3, 9 with FM6 up to 1.0.2, 8 before) and, per object in the order above, `id, size u32, crc u32` (CRC-32, zlib). The other objects are read as
 they are in RAM or flash. Then `BACKUP_GET` reads an object in pieces: `id, offset u32, count lo, count hi`
 (count 1..256, LSB first 7 bit pair) answers `id, rc, offset u32, count lo, count hi` and the data as pack7. Check each object's CRC
 against the list; if it differs the device changed, so start again.
 
-Restoring: `BACKUP_PUT` takes ids 0..13 (firmware before the six banks: 0..9, ids 10..13 answer rc 1 at begin; before 1.0.3: 0..8); an older archive's retired ids 32..34 are skipped. Begin: `0, id, size u32, crc u32`: size is 4864 (FUN21), 4096 (FUN20), 3840 (FUN10..FUN19), 3648 (FUN9), 3584 (FUN8) or 3388 (FUN7, FUN6) for id 0,
+Restoring: `BACKUP_PUT` takes ids 0..13 and 40..64 (firmware before the six banks: 0..9, ids 10..13 answer rc 1 at begin; before 1.0.3: 0..8; before the sequence banks: 40..64 are not listed and answer rc 1); an older archive's retired ids 32..34 are skipped. Begin: `0, id, size u32, crc u32`: size is 4864 (FUN21), 4096 (FUN20), 3840 (FUN10..FUN19), 3648 (FUN9), 3584 (FUN8) or 3388 (FUN7, FUN6) for id 0,
 the settings record's size for id 1, one of those sizes or 0 (empty the slot) for ids 2..5, the bank's size or 0 for 6, 7 and 10..13,
-3472 or 0 for 8 (the FM6 bank: its magic, layout and every byte below 128 are checked), a packed FM6-patches image (≤3840) or the legacy 3728 or 0 for 9. Every older project becomes FUN21 as it is written (4.3; FUN11 in builds before FUN20; firmware before
+3472 or 0 for 8 (the FM6 bank: its magic, layout and every byte below 128 are checked), a packed FM6-patches image (≤3840) or the legacy 3728 or 0 for 9,
+and a sequence-bank object of at most 3840 bytes or 0 for ids 40..64. A bank object is validated before it is written: the header `'P', 'B', 1, o`, a track object's eight lists must parse, and the meta object must have the format, the sequence each track plays below 8, its record counts at most 64 and its records inside the length; a size of 0 means no bank there (the meta object of a store is dropped, a track's object becomes empty). Firmware before this command has no sequence banks.
+Every older project becomes FUN21 as it is written (4.3; FUN11 in builds before FUN20; firmware before
 1.2 refuses a 3840-byte project at begin, rc 1; firmware that only knows FUN10 refuses FUNB magic on load).
-An archive without id 8 (written before FM6) still restores; the web editor reads the older kinds (8, 9, 10 objects) and 14.
+An archive without id 8 (written before FM6) still restores; the web editor reads the older kinds (8, 9, 10 objects), 14 and 17.
 Since 1.0.3 an id 8 with data (an archive of 1.0..1.0.2) is not stored: like the first boot after the update, every FM6
 user preset whose stored SLOT is a B slot (8..34) and has no patch yet gets that bank slot's patch, and id 9 is written.
 So restore ids 6 and 7 before 8 (the web editor does); an empty id 8 is taken and ignored (rc 0). Old archives
@@ -883,9 +883,11 @@ skips it when the device answers rc 1). Data: `1, id, offset u32, pack7` with th
 and at most 256 decoded bytes (256-byte pieces are fine at full speed, one request at a time: see "Notes for
 the editor"; a piece that gets no reply was not taken: abort and begin the object again). Commit: `2, id`: the device checks the length and the CRC, validates the
 content, and then writes. Abort: `3, id`. Id 0 replaces the music now playing (RAM only, no flash);
-ids 1..13 are written to flash (settings and presets are applied too). Nothing is written before the commit.
-The web editor sends ids 2..7 and 10..13 first, then 1, then 0 last. A failed restore can leave
-earlier objects restored; the file is still the source.
+ids 1..13 and 40..64 are written to flash (settings and presets are applied too). Nothing is written before the commit.
+The web editor sends the ids ascending: the live record 0 first, then 1..13, then the banks 40..64, so the live bank's
+meta (64) reloads the restored music's other sequences. It sends no id the device's `LIST` does not name, and a
+device that does not list 40..64 simply gets the record (a project slot then has no sequences 2..8). A failed
+restore can leave earlier objects restored; the file is still the source.
 
 | rc | Meaning |
 | --- | --- |
@@ -900,12 +902,14 @@ earlier objects restored; the file is still the source.
 A `LIST` replaces the snapshot, and a `PUT` begin ends it: a `GET` after a begin gets rc 5.
 
 **Single-project files (editor).** The web editor can export or import one PROJECT slot without a complete
-archive. It uses the same `BACKUP_LIST` / `BACKUP_GET` / `BACKUP_PUT` commands on object ids 2..5 only (slot
-A..D). The file is JSON `format: "felucca-project"`, `version: 1`, with `slot` (0..3, the source), `size`,
-`crc` and base64 `data` of the FUN10 / FUN9 / FUN8 / FUN7 bytes (3840, 3648, 3584 or 3388). Import runs
-`BACKUP_PUT` begin / data / commit for the chosen destination id alone: other project slots, banks,
-settings and the current music stay. Needs the same INFO `42 01` caps as a full backup (bit 0 to read, bit 1
-to write). No new command.
+archive. It uses the same `BACKUP_LIST` / `BACKUP_GET` / `BACKUP_PUT` commands on one object id 2..5 (slot
+A..D) and, when the device lists them, that slot's five bank objects 40 + slot*5 .. +4. The file is JSON
+`format: "felucca-project"`, `version: 1`, with `slot` (0..3, the source), `size`, `crc` and base64 `data` of the
+FUN10 / FUN9 / FUN8 / FUN7 bytes (3840, 3648, 3584 or 3388), and `bank` (five objects `id`, `size`, `crc`,
+base64 `data`) when the source lists them. Import runs `BACKUP_PUT` begin / data / commit for the chosen
+destination id, then for its five bank objects after it: other project slots, banks, settings and the current
+music stay. A file of the older kind (no `bank`) imports the record alone, and the device drops that slot's old
+bank then. Needs the same INFO `42 01` caps as a full backup (bit 0 to read, bit 1 to write). No new command.
 
 ## FM6 patches (68-71)
 
