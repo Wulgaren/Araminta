@@ -88,7 +88,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
 | Engine | What it is |
 |---|---|
 | ANALOG | Virtual analog. Two oscillators (SYNC, SUB, SUPER modes), noise, drive, LP / BP / HP / COMB filter |
-| FM6 | 6-operator FM (Dexed). 32 algorithms, editable on the device or in the web editor, which imports .syx. SLOT picks F1..F15, the track's own patch, or B1..B128 from the banks you sent |
+| FM6 | 6-operator FM (Dexed). 32 algorithms, editable on the device or in the web editor, which imports .syx. SLOT picks F1..F16, the track's own patch, or B1..B128 from the banks you sent |
 | WAVETABLE | Two morphing wavetable oscillators with phase modulation and feedback. BASIC, SPECTRAL, or your own table in USR1..USR3 |
 | PHASE | Phase distortion (from CrispyZebra) |
 | LOFI | Chiptune: pulse, triangle, saw, noise, 4-bit wave RAM |

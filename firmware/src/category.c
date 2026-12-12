@@ -31,7 +31,7 @@ static const char *const PRESET_CAT[17] = {
     "UUUPUDDPUULLU",             /* 9 PHYS: … HARP, GLASS BOW, VIOLA, CRUNCH GTR, ACOUSTIC GTR */
     "DDDDDDDDDDDDDDDDDD",        /* 10 DRUM: FM DRUMS, JIANT's kits (909 CLUB .. LATIN PERC), STD .. 77, HOUSE */
     "FFFFF",                     /* 11 NOISE: … METAL, REG BELL */
-    "KUBLPUKULPKBLFB",           /* 12 FM6: … PLUCK, METAL VOX, HOLLOW FM, CRYSTAL, FM GROWL, OCT STACK, AIR NOISE, DUBSTEP BASS */
+    "KUBLPUKULPKBLFBB",          /* 12 FM6: … PLUCK, METAL VOX, HOLLOW FM, CRYSTAL, FM GROWL, OCT STACK, AIR NOISE, DUBSTEP BASS, DUBSTEP RISE */
     "DD",                        /* 13 SLICE: CHOP, STUTTER */
     "BLKPBLUPLP",                /* 14 WAVETABLE: … SWEEP, WT FDBK, HOLLOW */
     "",                          /* 15 DRUMS (retired: its kits are DRUM-X's) */

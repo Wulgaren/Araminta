@@ -121,7 +121,7 @@ PATCHES = [
         op(ol=0),
         op(ol=0)],
         fb=0, lpms=0)),
-    # F9..F15 (the seven preset patches): one algorithm and operator set each, none a macro variant.
+    # F9..F16 (the preset patches): one algorithm and operator set each, none a macro variant.
     ("METAL VOX", voice("METAL VOX", 1, [
         op(r=(99, 70, 60, 70), l=(99, 90, 80, 0), ol=99, kvs=2, rs=3),
         op(r=(99, 60, 50, 60), l=(99, 85, 75, 0), ol=78, fc=3, kvs=4, rs=3),
@@ -178,6 +178,16 @@ PATCHES = [
         op(r=(55, 50, 45, 60), l=(99, 90, 85, 0), ol=75, fc=0, det=7, kvs=1),
         op(ol=0)],
         fb=0, trnsp=12)),
+    # F16: a rising dubstep bass (algorithm 31: five carriers, OP6 modulates OP5), the LFO's amplitude wobble on
+    # OP2..OP4 and OP6, the pitch envelope rising into the note.
+    ("DUBSTEP RISE", voice("DUB RISE", 31, [
+        op(ol=66, fc=3),
+        op(r=(98, 18, 40, 81), l=(86, 99, 99, 0), ol=76, fc=10, ams=3),
+        op(r=(98, 18, 40, 81), l=(86, 99, 99, 0), ol=91, fc=12, ams=3),
+        op(r=(98, 18, 40, 81), l=(86, 99, 99, 0), ol=76, fc=14, ams=3),
+        op(r=(88, 90, 90, 81), ol=95),
+        op(r=(98, 14, 40, 81), l=(76, 99, 99, 0), ol=55, fc=24, ams=3)],
+        pr=(6, 1, 0, 90), pl=(48, 49, 50, 45), lfs=67, lamd=68, lfw=4, lpms=0)),
 ]
 
 
