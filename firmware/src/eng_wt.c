@@ -6,7 +6,8 @@
  * fundamental followed by its mip levels (512, 256, ... 8 samples). A frame is one cycle of the wave, so
  * A-POS / B-POS morph through the frames of the table. The mip level is chosen once a block and voice
  * (wt_mip_level): the highest harmonic under Nyquist, so a high note reads a short, band-limited level.
- * Tables live in XIP and are read in place.
+ * Factory tables live in XIP, stored compactly (reused mip levels, half / quarter cycles for symmetric
+ * waves) and decoded per read; a user slot is read in place.
  *
  * EDIT: OSC A = A-WAV (table), A-POS (frame), FDBK (phase feedback, up to 0.60 cycle), B>A (B phase-
  * modulates A, up to one cycle); OSC B = WAVE, POS, LEVEL (0 = B only modulates A, never heard),
@@ -19,9 +20,16 @@
 
 typedef struct {
     const int16_t *data;         /* 0: nothing to read (a user slot without a table): sine fallback */
+    const wt_level_t *level;     /* factory: frames x WT_LEVELS packed entries; 0: a user slot, read in place */
     uint16_t frames;
     uint8_t base_log2, mip_last_log2;
 } wt_view_t;
+
+/* one cycle at one mip level: 2^sl2 samples, packed[start + (k << shift)] folded to half / quarter */
+typedef struct {
+    const int16_t *d;
+    uint32_t sl2, shift, mask, half, quarter;   /* half / quarter at mask: no fold (mode 0) */
+} wt_cycle_t;
 
 static const char *const N_WT_WAV[] = {WT_NAMES_INIT, "USR1", "USR2", "USR3", 0};
 static const char *const N_WT_RATIO[] = {"0.25", "0.5", "0.75", "1", "1.5", "2", "2.5", "3", "4", "5", "6", "8",
@@ -59,6 +67,7 @@ static int wt_slot_view(uint32_t k, wt_view_t *v)
     if (!smp_wt_ok(h))
         return 0;
     v->data = (const int16_t *)((const uint8_t *)h + SMP_USER_DATA);
+    v->level = 0;
     v->frames = h->frames;
     v->base_log2 = h->base_log2;
     v->mip_last_log2 = h->mip_last_log2;
@@ -70,12 +79,14 @@ static void wt_resolve(int32_t idx, wt_view_t *v)
 {
     idx = clamp(idx, 0, 127);
     v->data = 0;
+    v->level = 0;
     v->frames = 0;
     v->base_log2 = 0;
     v->mip_last_log2 = 0;
     if ((uint32_t)idx < WT_NFACTORY) {
         const wt_table_t *tb = &WT_TABLES[(uint32_t)idx];
-        v->data = tb->data;
+        v->data = tb->pack;
+        v->level = tb->level;
         v->frames = tb->frames;
         v->base_log2 = tb->base_log2;
         v->mip_last_log2 = tb->mip_last_log2;
@@ -108,20 +119,50 @@ static void wt_frames(const wt_view_t *v, int32_t pos, uint32_t *f0, uint32_t *f
     *fr15 = (int32_t)((fp & 0xFFFFu) >> 1);
 }
 
-/* one table level at phase ph, linearly interpolated, crossfaded from frame f0 to f1 by fr15 (Q15); Q15 out */
-static int32_t wt_read(const wt_view_t *v, uint32_t ph, uint32_t l, uint32_t f0, uint32_t f1, int32_t fr15)
+/* where frame f's level l starts: a factory packed cycle, or a user slot's level in place (stride, off) */
+static void wt_cycle(const wt_view_t *v, uint32_t f, uint32_t l, wt_cycle_t *c)
 {
-    uint32_t base = 1u << v->base_log2;
-    uint32_t stride = (base << 1) - (1u << v->mip_last_log2);
-    uint32_t off = l ? (base << 1) - (base >> (l - 1u)) : 0u;
-    uint32_t sl2 = (uint32_t)v->base_log2 - l;
-    uint32_t mask = (1u << sl2) - 1u;
+    c->sl2 = (uint32_t)v->base_log2 - l;
+    c->mask = (1u << c->sl2) - 1u;
+    if (v->level) {
+        const wt_level_t *e = &v->level[f * WT_LEVELS + l];
+        uint32_t half = 1u << (c->sl2 - 1u);
+        c->d = v->data + e->start;
+        c->shift = e->shift;
+        c->half = e->fold ? half : c->mask;              /* mode 0: the folds below never fire */
+        c->quarter = e->fold == 2u ? half >> 1 : c->mask;
+    } else {
+        uint32_t base = 1u << v->base_log2;
+        uint32_t stride = (base << 1) - (1u << v->mip_last_log2);
+        uint32_t off = l ? (base << 1) - (base >> (l - 1u)) : 0u;
+        c->d = v->data + f * stride + off;
+        c->shift = 0;
+        c->half = c->quarter = c->mask;
+    }
+}
+
+/* sample k of a cycle: fold an odd / half-wave symmetric pack, then the stored spacing shift */
+static inline int32_t wt_at(const wt_cycle_t *c, uint32_t k)
+{
+    int32_t sign = 1;
+    k &= c->mask;
+    if (k > c->half) {
+        k = c->mask + 1u - k;
+        sign = -1;
+    }
+    if (k > c->quarter)
+        k = c->half - k;
+    return sign * (int32_t)c->d[k << c->shift];
+}
+
+/* one cycle at phase ph, linearly interpolated, crossfaded from frame f0 (c0) to f1 (c1) by fr15 (Q15); Q15 out */
+static int32_t wt_read(const wt_cycle_t *c0, const wt_cycle_t *c1, uint32_t ph, int32_t fr15)
+{
+    uint32_t sl2 = c0->sl2;
     uint32_t i0 = ph >> (32u - sl2);
     uint32_t frac = (ph >> (32u - sl2 - 16u)) & 0xFFFFu;
-    const int16_t *d0 = v->data + f0 * stride + off;
-    const int16_t *d1 = v->data + f1 * stride + off;
-    int32_t a0 = d0[i0 & mask], b0 = d0[(i0 + 1u) & mask];
-    int32_t a1 = d1[i0 & mask], b1 = d1[(i0 + 1u) & mask];
+    int32_t a0 = wt_at(c0, i0), b0 = wt_at(c0, i0 + 1u);
+    int32_t a1 = wt_at(c1, i0), b1 = wt_at(c1, i0 + 1u);
     int32_t s0 = a0 + (int32_t)(((int64_t)(b0 - a0) * (int32_t)frac) >> 16);
     int32_t s1 = a1 + (int32_t)(((int64_t)(b1 - a1) * (int32_t)frac) >> 16);
     return s0 + (((s1 - s0) * fr15) >> 15);
@@ -139,6 +180,7 @@ static void wt_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
     const int16_t *p = t->p;
     uint32_t pi = (uint32_t)(t - trk), i;
     const wt_view_t *va, *vb;
+    wt_cycle_t ca0, ca1, cb0, cb1;
     uint32_t inc = m->inc, incb, r, la, lb;
     uint32_t a0, a1, b0, b1, phA, phB, fboff;
     int32_t afr, bfr, fbq, fmq, lvl, fm, prev, lp, dc;
@@ -156,6 +198,14 @@ static void wt_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
     lb = vb->data ? wt_mip_level(vb->base_log2, vb->mip_last_log2, incb) : 0;
     wt_frames(va, clamp(p[P_E1] + (m->cutoff >> 8), 0, 127), &a0, &a1, &afr);
     wt_frames(vb, clamp(p[P_E5], 0, 127), &b0, &b1, &bfr);
+    if (va->data) {
+        wt_cycle(va, a0, la, &ca0);
+        wt_cycle(va, a1, la, &ca1);
+    }
+    if (vb->data) {
+        wt_cycle(vb, b0, lb, &cb0);
+        wt_cycle(vb, b1, lb, &cb1);
+    }
     fbq = clamp(p[P_E2], 0, 127) * 310;                /* phase feedback: up to 0.60 cycle (Q16) */
     fm = clamp(p[P_E3] + ((m->shape - (64 << 8)) >> 8), 0, 127);
     fmq = fm * 516;                                    /* B>A: up to one cycle (Q16) */
@@ -167,10 +217,10 @@ static void wt_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
     dc = v->s[2];
     fboff = ((uint32_t)prev * (uint32_t)fbq) << 1;
     for (i = 0; i < n; i++) {
-        int32_t b = vb->data ? wt_read(vb, phB, lb, b0, b1, bfr) : osc_sine(phB);
+        int32_t b = vb->data ? wt_read(&cb0, &cb1, phB, bfr) : osc_sine(phB);
         uint32_t off = ((uint32_t)clamp(b, -32767, 32767) * (uint32_t)fmq) << 1;
         uint32_t rd = phA + off + fboff;
-        int32_t a = va->data ? wt_read(va, rd, la, a0, a1, afr) : osc_sine(rd);
+        int32_t a = va->data ? wt_read(&ca0, &ca1, rd, afr) : osc_sine(rd);
         int32_t y;
         dc += ((a - dc) * (int32_t)WT_DC_K) >> 15;     /* A's DC, also taken off the feedback path */
         a -= dc;
@@ -195,6 +245,7 @@ static void wt_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
 static void wt_preview(const track_t *t, int32_t *a, int32_t *b, uint32_t n)
 {
     wt_view_t va, vb;
+    wt_cycle_t ca0, ca1, cb0, cb1;
     uint32_t inc, incb, r, la, lb, a0, a1, b0, b1, phA = 0, phB = 0, i;
     int32_t afr, bfr, fbq, fmq, fm, prev = 0, lp = 0, dc = 0;
     if (!n)
@@ -210,14 +261,22 @@ static void wt_preview(const track_t *t, int32_t *a, int32_t *b, uint32_t n)
     lb = vb.data ? wt_mip_level(vb.base_log2, vb.mip_last_log2, incb) : 0;
     wt_frames(&va, clamp(t->p[P_E1], 0, 127), &a0, &a1, &afr);
     wt_frames(&vb, clamp(t->p[P_E5], 0, 127), &b0, &b1, &bfr);
+    if (va.data) {
+        wt_cycle(&va, a0, la, &ca0);
+        wt_cycle(&va, a1, la, &ca1);
+    }
+    if (vb.data) {
+        wt_cycle(&vb, b0, lb, &cb0);
+        wt_cycle(&vb, b1, lb, &cb1);
+    }
     fbq = clamp(t->p[P_E2], 0, 127) * 310;
     fm = clamp(t->p[P_E3], 0, 127);
     fmq = fm * 516;
     for (i = 0; i < n; i++) {
-        int32_t bs = vb.data ? wt_read(&vb, phB, lb, b0, b1, bfr) : osc_sine(phB);
+        int32_t bs = vb.data ? wt_read(&cb0, &cb1, phB, bfr) : osc_sine(phB);
         uint32_t off = ((uint32_t)clamp(bs, -32767, 32767) * (uint32_t)fmq) << 1;
         uint32_t fboff = ((uint32_t)prev * (uint32_t)fbq) << 1;
-        int32_t as = va.data ? wt_read(&va, phA + off + fboff, la, a0, a1, afr) : osc_sine(phA + off + fboff);
+        int32_t as = va.data ? wt_read(&ca0, &ca1, phA + off + fboff, afr) : osc_sine(phA + off + fboff);
         dc += ((as - dc) * (int32_t)WT_DC_K) >> 15;
         as -= dc;
         lp += ((as - lp) * 24884) >> 15;
