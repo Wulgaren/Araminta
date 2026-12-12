@@ -989,8 +989,11 @@ static int16_t *fx_target_ptr(const track_t *t, uint32_t id)
         return &song.g[G_TWOW];
     if (MFX_PARAM(id)) {
         static const uint8_t G[] = {G_DTIME, G_DFDBK, G_DCOLOR, G_RSIZE, G_RDAMP};
+        static const uint8_t GD[] = {G_DGSIZE, G_DGDENS, G_DGSPRD};
         uint32_t g = G[id - MFX_TIME];
-        if (id >= MFX_SIZE && bus_own(1) == (int32_t)(t - trk))
+        if (id < MFX_SIZE && song.g[G_DGRAIN])
+            g = GD[id - MFX_TIME];                  /* GRAIN: TIME / FDBK / COLOR are SIZE / DENS / SPRD */
+        else if (id >= MFX_SIZE && bus_own(1) == (int32_t)(t - trk))
             g = id == MFX_SIZE ? G_CRSIZE : G_CRDAMP;
         return &song.g[g];
     }
@@ -1052,14 +1055,15 @@ static const param_desc_t *fx_target_desc(const track_t *t, uint32_t id)
     static const param_desc_t TIME = {"TIME", F_INT, DTIME_FREE + 1, DTIME_FREE + DTIME_MS_MAX,
                                     DTIME_FREE + 250, 0, "ms"};
     if (id == MFX_TIME)
-        return &TIME;
+        return song.g[G_DGRAIN] ? &GP[G_DGSIZE] : &TIME;   /* (GRAIN: SIZE, a percent) */
     if (id == MFX_TSPEED)
         return &GP[G_TSPEED];
     if (id == MFX_TWOW)
         return &GP[G_TWOW];
     if (MFX_PARAM(id)) {
         static const uint8_t G[] = {G_DTIME, G_DFDBK, G_DCOLOR, G_RSIZE, G_RDAMP};
-        return &GP[G[id - MFX_TIME]];
+        static const uint8_t GD[] = {G_DGSIZE, G_DGDENS, G_DGSPRD};
+        return &GP[id < MFX_SIZE && song.g[G_DGRAIN] ? GD[id - MFX_TIME] : G[id - MFX_TIME]];
     }
     return id >= P_E0 ? &ENGINES[t->engine]->edit[id - P_E0] : &TP[id];
 }

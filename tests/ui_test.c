@@ -9777,13 +9777,14 @@ static int test_fx_sections(void)
     ok &= song.g[G_DGDENS] != GP[G_DGDENS].def;
     turn(EN_K3, 1);                                      /* K3 SPRD */
     ok &= song.g[G_DGSPRD] != GP[G_DGSPRD].def;
-    {   /* GRAIN on: no parameter lock id on the DELAY page */
+    {   /* GRAIN on: K1..K3 lock SIZE / DENS / SPRD as the shared delay's motion ids; K4 (MODE) never */
         uint32_t pi, k;
         for (pi = 0; pi < NPAGES && !str_eq(PAGES[pi].title, "DELAY"); pi++) ;
         ok &= pi < NPAGES;
         ui.plk_src = (uint8_t)(pi + 1u);
-        for (k = 0; k < 4u; k++)
-            ok &= lock_id(k) == 0xFFu;
+        for (k = 0; k < 3u; k++)
+            ok &= lock_id(k) == MFX_TIME + k;
+        ok &= lock_id(3) == 0xFFu;
         ui.plk_src = 0;
     }
     turn(EN_K4, 1);                                      /* right: RATE, G_DTIME the division it was */
@@ -9827,7 +9828,7 @@ static int test_fx_sections(void)
         ok &= !dtime_free() && song.g[G_DTIME] == 10;
         ok &= !strncmp(ui.col[3], "MODE|RATE|", 10u);
     }
-    bad += check("DLY: K4 GRAIN / RATE / TIME; GRAIN's K1..K3 are SIZE DENS SPRD with no locks", ok);
+    bad += check("DLY: K4 GRAIN / RATE / TIME; GRAIN's K1..K3 are SIZE DENS SPRD and lock as the delay's ids", ok);
 
     ui_power_on();
     go_title("CRUSH");

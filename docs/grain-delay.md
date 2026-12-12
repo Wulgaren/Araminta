@@ -21,6 +21,9 @@ instead of a recording.
   - GRAIN ignores TIME, FDBK and COLR: a fixed read point, no feedback, no freeze, a fixed tone (50 %).
     The read point sits 300 ms behind the write head (`fx.c` `DG_CENTRE`); SPRD scatters grains up to
     +-300 ms around it. SIZE, DENS and SPRD keep the GRAIN engine's ranges and defaults (80, 80, 30).
+  - The delay's shared motion ids follow the mode (`fx.c` `fx_target_ptr` / `fx_target_desc`): in GRAIN,
+    MOD destinations DTIME / DFBK / DCOL, parameter locks and automation events resolve to SIZE / DENS /
+    SPRD (the MOD and AUTOMATION lists name them so), and TIME's milliseconds conversion does not apply.
   - No POS (no recording to read through), no TONE, no PTCH, no RAND (random detune / reverse).
     Pitch comes from an LFO: STRETCH's -12 and SHIMMER's +12 become the source played or modulated
     an octave away. FROZEN's held spot has no equivalent (no freeze).

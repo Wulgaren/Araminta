@@ -915,22 +915,32 @@ static const char *pk_tag(const pk_row_t *r)
     }
     return pk_mdst_group(r->id);
 }
+/* DELAY in GRAIN mode: its three shared knobs are the grain's, as the DELAY page names them */
+static const char *mdst_grain_name(uint32_t pid)
+{
+    if (!song.g[G_DGRAIN])
+        return 0;
+    return pid == MFX_TIME ? "SIZE" : pid == MFX_FB ? "DENS" : pid == MFX_COLOR ? "SPRD" : 0;
+}
 /* the row's label: FX_DST's name first, then the AUTOMATION / MOD DST short name */
 static const char *pk_label(const pk_row_t *r)
 {
     static char b[16];
+    const char *g;
     uint32_t i;
     if (pk_kind == PK_AUTO) {
         for (i = 0; i < NELEM(FX_DST); i++)
             if (FX_DST[i].pid == r->id) {
-                str_cpy(b, FX_DST[i].name, sizeof b);
+                g = mdst_grain_name(FX_DST[i].pid);
+                str_cpy(b, g ? g : FX_DST[i].name, sizeof b);
                 return b;
             }
         pk_auto_name(pk_trk, r->id, b);
     } else {
         for (i = 0; i < NELEM(FX_DST); i++)
             if (FX_DST[i].md == r->id) {
-                str_cpy(b, FX_DST[i].name, sizeof b);
+                g = mdst_grain_name(FX_DST[i].pid);
+                str_cpy(b, g ? g : FX_DST[i].name, sizeof b);
                 return b;
             }
         pk_mdst_name(pk_trk, r->id, b);

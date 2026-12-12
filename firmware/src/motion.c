@@ -190,7 +190,7 @@ static int16_t motion_target_base_value(const track_t *t, uint32_t id)
     if (id == MSEQ_PITCH || id == MFX_BEND)
         return 0;
     v = (motion_active[k][id / 32u] >> (id % 32u)) & 1u ? motion_base[k][id] : *fx_target_ptr(t, id);
-    return id == MFX_TIME ? fx_time_value(v) : v;
+    return id == MFX_TIME && !song.g[G_DGRAIN] ? fx_time_value(v) : v;   /* (GRAIN: SIZE, not a division) */
 }
 /* Save the base of a shared FX setting, including while a step lock is sounding. */
 static int16_t motion_fx_base(const int16_t *ptr)

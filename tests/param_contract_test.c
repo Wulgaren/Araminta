@@ -462,11 +462,48 @@ static int dead_engine_contract(void)
     return bad;
 }
 
+/* DELAY in GRAIN mode: its shared TIME / FDBK / COLOR motion ids (mod destinations and locks) are the
+ * grain's SIZE / DENS / SPRD, and go back to the echo path when the mode leaves GRAIN. */
+static int grain_dly_contract(void)
+{
+    int bad = 0, ok;
+    track_t *t;
+    const param_desc_t *d;
+
+    ui_power_on();
+    t = &trk[0];
+    song.g[G_DGRAIN] = 1;
+    song.g[G_DGSIZE] = 40;
+    d = motion_target_desc(t, MFX_TIME);
+    ok = fx_target_ptr(t, MFX_TIME) == &song.g[G_DGSIZE] &&
+         fx_target_ptr(t, MFX_FB) == &song.g[G_DGDENS] &&
+         fx_target_ptr(t, MFX_COLOR) == &song.g[G_DGSPRD] &&
+         d && str_eq(d->label, "SIZE") && d->min == 0 && d->max == 127 &&
+         str_eq(motion_target_desc(t, MFX_FB)->label, "DENS") &&
+         str_eq(motion_target_desc(t, MFX_COLOR)->label, "SPRD") &&
+         motion_target_base_value(t, MFX_TIME) == 40;       /* (SIZE, not converted to ms) */
+    bad += check("DELAY in GRAIN: TIME / FDBK / COLOR target SIZE / DENS / SPRD", ok);
+
+    ok = !motion_set_lock(t, 0, MFX_TIME, 64) && !motion_set_lock(t, 0, MFX_FB, 100) &&
+         !motion_set_lock(t, 0, MFX_COLOR, 17);
+    song.g[G_DGSIZE] = song.g[G_DGDENS] = song.g[G_DGSPRD] = 0;
+    motion_step(t, 0, &motion, 1);
+    ok &= song.g[G_DGSIZE] == 64 && song.g[G_DGDENS] == 100 && song.g[G_DGSPRD] == 17;
+    bad += check("a GRAIN lock lands in the grain globals", ok);
+
+    song.g[G_DGRAIN] = 0;
+    ok = fx_target_ptr(t, MFX_TIME) == &song.g[G_DTIME] && fx_target_ptr(t, MFX_FB) == &song.g[G_DFDBK] &&
+         fx_target_ptr(t, MFX_COLOR) == &song.g[G_DCOLOR] && str_eq(motion_target_desc(t, MFX_TIME)->label, "TIME");
+    bad += check("DELAY back in RATE: the shared ids are TIME / FDBK / COLOR again", ok);
+    return bad;
+}
+
 int main(void)
 {
     int bad;
     ui_power_on();
     bad = id_classification() + pitch_contract() + pitch_kit_contract() + mfx_contract() + tape_contract() +
+          grain_dly_contract() +
           ev_contract() + pg_contract() + bend_contract() + bend_lane_contract() + sweep_contract() +
           motion_id_contract() + dead_engine_contract();
     printf("%s\n", bad ? "PARAM CONTRACT TEST FAILED" : "PITCH / special-id parameter contract tests passed");
