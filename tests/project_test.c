@@ -833,7 +833,7 @@ static int drums_lane_levels(void)
                  c.t[0].p[P_LN1] == 64 && c.t[0].p[P_LN2] == 127);
 }
 
-/* the PHYS preset a retired SAMPLE SET / GRAIN SRC loads as (core.h snd_retired_e); CR78: DRUM's CR78 DRUMS */
+/* the PHYS preset a retired SAMPLE SET / GRAIN SRC loads as (core.h snd_retired_e); CR78: DRUM's CR78 */
 static void sample_map(uint32_t set, uint32_t *eng, uint32_t *pi)
 {
     if (set == SMP_SET_CR78) {
@@ -905,7 +905,7 @@ static int sample_grain_sets(void)
                  fx_order_has(c.t[0].fx_order, INS_DLY);
         if (!grain && v == SMP_SET_CR78) {
             dx_lane_t want[8];
-            dx_kit_pack(want, DX_KITS[DX_NKIT - 1u].lane, DX_KITS[DX_NKIT - 1u].lay, DX_KITS[DX_NKIT - 1u].mdl);
+            dx_kit_pack(want, DX_KITS[DRUM_P_CR78].lane, DX_KITS[DRUM_P_CR78].lay, DX_KITS[DRUM_P_CR78].mdl);
             ok = ok && !memcmp(c.dx, want, sizeof want);
         }
         ok = ok && proj_import(&d, &c, sizeof c) && !memcmp(&d, &c, sizeof d);
@@ -926,9 +926,9 @@ static int sample_grain_sets(void)
         a.t[0].engine = ENGI_SAMPLE;
         a.t[0].p[P_E0] = SMP_SET_CR78;
         a.t[1].engine = ENGI_DRUM;
-        dx_kit_pack(a.dx, DX_KITS[DX_NKIT - 2u].lane, DX_KITS[DX_NKIT - 2u].lay, DX_KITS[DX_NKIT - 2u].mdl);
+        dx_kit_pack(a.dx, DX_KITS[DRUM_P_CR78 - 1u].lane, DX_KITS[DRUM_P_CR78 - 1u].lay, DX_KITS[DRUM_P_CR78 - 1u].mdl);
         a.sum = proj_sum(&a);
-        dx_kit_pack(want, DX_KITS[DX_NKIT - 2u].lane, DX_KITS[DX_NKIT - 2u].lay, DX_KITS[DX_NKIT - 2u].mdl);
+        dx_kit_pack(want, DX_KITS[DRUM_P_CR78 - 1u].lane, DX_KITS[DRUM_P_CR78 - 1u].lay, DX_KITS[DRUM_P_CR78 - 1u].mdl);
         ok = proj_pack(&st, &a) && proj_import(&c, &st, sizeof st) &&
              c.t[0].engine == ENGI_DRUM && c.t[0].preset == DRUM_P_CR78 && !memcmp(c.dx, want, sizeof want);
         bad += check("SAMPLE CR78 beside a DRUM-X track: the project's kit is kept", ok);

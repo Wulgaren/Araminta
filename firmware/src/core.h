@@ -303,7 +303,7 @@ static int drum_from_perc(uint32_t engine, int16_t *e)
 }
 
 /* SAMPLE (4) and GRAIN (8) retired: their SET / SRC (P_E0) says which factory sound they load as. The targets
- * are eng_phys.c PHYS_PRESETS' PIANO FLUTE SAX and, SAMPLE's CR78 kit, eng_drum.c DRUM_PRESETS' CR78 DRUMS.
+ * are eng_phys.c PHYS_PRESETS' PIANO FLUTE SAX and, SAMPLE's CR78 kit, eng_drum.c DRUM_PRESETS' CR78.
  * Their E values (and the DRUM preset's index) live here so a stored record migrates without the engine tables
  * (upreset.c UP_HOST); eng_phys.c / eng_drum.c use these constants and the preset indices. */
 #define PHYS_E_PIANO {5, 64, 64, 64, 0, 0, 0, 0}
@@ -313,7 +313,7 @@ static int drum_from_perc(uint32_t engine, int16_t *e)
 #define PHYS_P_PIANO 13u            /* PHYS_PRESETS: PIANO (the last three; eng_phys.c asserts it) */
 #define PHYS_P_FLUTE 14u
 #define PHYS_P_SAX 15u
-#define DRUM_P_CR78 18u             /* DRUM_PRESETS: CR78 DRUMS = DX_KITS[DX_NKIT - 1] (eng_drum.c asserts it) */
+#define DRUM_P_CR78 18u             /* DRUM_PRESETS and DX_KITS: CR78 (both designate it; the pack kits follow) */
 /* the track's settings a sound load leaves alone (ui.c apply_preset_to: the mix, ARP, SCL, the sequence
  * parameters, the SLICER). Project sound migrations use it too (project.c proj_preset_sound). */
 static inline int param_kept(uint32_t i)

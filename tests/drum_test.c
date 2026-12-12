@@ -53,13 +53,13 @@ static void hit_sound(uint32_t lane, const dx_lane_t *s, uint32_t model, int32_t
         dx_run(&dx_kit[lane], &v, 0, 0, 0, 0, 0, 0, 0, y + b * CTL, CTL);
 }
 
-/* one CR78 lane (the factory CR78 kit, DX_NKIT - 1) through the voice: v5 its five values (0: the kit's),
+/* one CR78 lane (the factory CR78 kit, DRUM_P_CR78) through the voice: v5 its five values (0: the kit's),
  * nblk blocks into y; *out gets the voice after them */
 static void cr_render(uint32_t lane, const uint8_t *v5, uint32_t nblk, int32_t *y, dx_voice_t *out)
 {
     static dx_voice_t v;
     uint32_t b, i;
-    dx_kit_load(DX_NKIT - 1u);
+    dx_kit_load(DRUM_P_CR78);
     if (v5)
         for (i = 0; i < DXP_N; i++)
             dx_kit[lane].a[i] = dx_kit[lane].b[i] = v5[i];
@@ -193,7 +193,7 @@ static void demo_cr78(const char *dir)
     }
     host_tracks_init();
     host_drums(t);
-    dx_kit_load(DX_NKIT - 1u);
+    dx_kit_load(DRUM_P_CR78);
     t->p[P_MUTE] = 0;
     wav_hdr(w, frames);
     for (f = 0; f < frames; f += CTL) {
@@ -567,7 +567,7 @@ int main(int argc, char **argv)
                 dx_voice_t v;
                 uint32_t b, k;
                 v5[PIX[c >> 1]] = (uint8_t)(c & 1u ? 127 : 0);
-                dx_kit_load(DX_NKIT - 1u);
+                dx_kit_load(DRUM_P_CR78);
                 for (k = 0; k < DXP_N; k++)
                     dx_kit[l].a[k] = dx_kit[l].b[k] = v5[k];
                 memset(&v, 0, sizeof v);
@@ -611,7 +611,7 @@ int main(int argc, char **argv)
                             p = a;
                     }
                 }
-                if (kit == DX_NKIT - 1u)
+                if (kit == DRUM_P_CR78)
                     pk = p;
                 else if (p > ref)
                     ref = p;
@@ -635,7 +635,7 @@ int main(int argc, char **argv)
         static int32_t y[CTL];
         dx_voice_t v;
         uint32_t b;
-        dx_kit_load(DX_NKIT - 1u);
+        dx_kit_load(DRUM_P_CR78);
         memset(&v, 0, sizeof v);
         v.sv = 127;
         dx_trigger(&v);
@@ -656,7 +656,7 @@ int main(int argc, char **argv)
         uint8_t lay[8], mdl[8], lay2[8], mdl2[8];
         uint32_t l;
         int ok = 1;
-        dx_kit_load(DX_NKIT - 1u);
+        dx_kit_load(DRUM_P_CR78);
         dx_kit_pack(pk, dx_kit, dx_lay, dx_mdl);
         if (!dx_kit_ok(pk))
             ok = 0;
@@ -680,7 +680,7 @@ int main(int argc, char **argv)
             a = kit_ns(t, k, 300u);
             b2 = kit_ns(t, k, 300u);
             a = a < b2 ? a : b2;
-            if (k + 1u < DX_NKIT)
+            if (k != DRUM_P_CR78)
                 worst = a > worst ? a : worst;
             else
                 cr = a;

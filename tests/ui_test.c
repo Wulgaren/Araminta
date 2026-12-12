@@ -496,7 +496,7 @@ static int test_sound_loads(void)
         bad += check("SLICE retired: set_engine lands on DRUM", TSEL->eng_req == ENGI_DRUM);
         set_engine_of(TSEL, ENGI_DRUM);
         apply_preset_to(TSEL, DRUM_P_CR78);
-        bad += check("DRUM preset CR78 DRUMS: a drum track on the CR78 kit",
+        bad += check("DRUM preset CR78: a drum track on the CR78 kit",
                      drum_track(TSEL) && TSEL->preset == DRUM_P_CR78);
         bad += check("SLICE SAMPLE GRAIN not eng_ok / NOISE live",
                      !eng_ok(ENGI_SLICE) && !eng_ok(ENGI_SAMPLE) && !eng_ok(ENGI_GRAIN) && eng_ok(ENGI_NOISE) &&
@@ -9072,14 +9072,14 @@ static int test_generation_navigation(void)
     press(B_SEQ);
     ok &= str_eq(cur_page()->title, "STEP");
 
-    ui_power_on();                                  /* CR78 DRUMS: a DRUM kit */
+    ui_power_on();                                  /* CR78: a DRUM kit */
     set_engine_of(TSEL, ENGI_DRUM); TSEL->engine = TSEL->eng_req;
     apply_preset_to(TSEL, DRUM_P_CR78);
     press(B_SEQ);
     press(B_SEQ);
     turn(EN_SELECT, 1);
     ok &= str_eq(cur_page()->title, "GENERATION") && !ui.lock;
-    return check("DRUM-X and CR78 DRUMS SEQ: GENERATION follows SEQ TOOLS in the tools section", ok);
+    return check("DRUM-X and CR78 SEQ: GENERATION follows SEQ TOOLS in the tools section", ok);
 }
 
 static int test_generation_map_display(void)

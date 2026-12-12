@@ -309,7 +309,7 @@ PLAY OFF bypasses its playback.
   with the default kit. `NENG_SHOWN` and `ENGINE_ORDER` hide the reserved indices as appropriate.
 - `SAMPLE` is engine 4 and `GRAIN` is engine 8: both retired, never selectable. A stored SAMPLE / GRAIN sound
   loads as PHYS (PIANO / FLUTE / SAX); SAMPLE SET 4 (PERC, the GM kit, retired after 1.0.2) still loads as the
-  DRUM engine with the default kit (`drum_from_perc`), and SAMPLE SET 8 (CR78) as DRUM with CR78 DRUMS.
+  DRUM engine with the default kit (`drum_from_perc`), and SAMPLE SET 8 (CR78) as DRUM with CR78.
 - Never renumber an engine; append new ones, and teach every loader (`eng_ok`,
   `eng_play_as`, `eng_retired`, `retire_remap_params`, `drum_from_perc`, `drum_from_phys`) before storing.
 - Files: `core.h`, `engines.c`, `eng_retire.c`, `fm4_convert.c`, `params.c`,

@@ -1001,9 +1001,9 @@ static const dx_kit_t DX_KITS[] = {
         },
         {0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0},
     },
-    {   /* CR78: the fitted CR-78 kit (tools/synth/parameters.json, drums.py). Every lane its own table
-         * (felucca_synth.h SYN_CR78), every value at its neutral 64 (the fitted pitch, 1x time, the fitted
-         * noise, its flat tilt) */
+    [DRUM_P_CR78] = {   /* CR78: the fitted CR-78 kit (tools/synth/parameters.json, drums.py). Every lane its
+         * own table (felucca_synth.h SYN_CR78), every value at its neutral 64 (the fitted pitch, 1x time, the
+         * fitted noise, its flat tilt) */
         {
             {DX_MODE(DXW_SINE, DXF_LP, 0), {64, 64, 64, 64, 64}, {64, 64, 64, 64, 64}},   /* KICK */
             {DX_MODE(DXW_SINE, DXF_LP, 0), {64, 64, 64, 64, 64}, {64, 64, 64, 64, 64}},   /* SNARE */
@@ -1016,6 +1016,63 @@ static const dx_kit_t DX_KITS[] = {
         },
         {0, 0, 0, 0, 0, 0, 0, 0},
         {DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78},
+    },
+    /* MARTIAL, RIVET, SPLICE, BACKLINE: after CR78, keeping its index (core.h DRUM_P_CR78) */
+    {   /* MARTIAL */
+        {
+            {DX_MODE(0, DXF_LP, 1), {16, 33, 76, 71, 47}, {14, 48, 80, 74, 60}},                            /* KICK */
+            {DX_MODE(2, DXF_BP, 1) | DX_DRIVE, {44, 6, 71, 73, 98}, {47, 9, 75, 85, 110}},                  /* SNARE */
+            {DX_MODE(1, DXF_BP, 0), {34, 6, 88, 23, 59}, {32, 9, 92, 32, 63}},                              /* CLAP */
+            {DX_MODE(3, DXF_BP, 1), {43, 4, 66, 79, 91}, {45, 7, 69, 94, 100}},                             /* HAT CL */
+            {DX_MODE(1, DXF_BP, 0), {49, 12, 87, 64, 95}, {52, 19, 91, 69, 102}},                           /* HAT OP */
+            {DX_MODE(1, DXF_LP, 0) | DX_DRIVE, {27, 6, 88, 21, 49}, {25, 10, 94, 28, 57}},                  /* TOM */
+            {DX_MODE(1, DXF_LP, 0), {41, 6, 83, 34, 63}, {40, 10, 88, 36, 72}},                             /* RIM */
+            {DX_MODE(3, DXF_LP, 1), {57, 20, 71, 41, 45}, {56, 32, 78, 57, 58}},                            /* BELL */
+        },
+        {0, 0, 0, 0, 0, 0, 0, 0},
+        {DXV_CLASSIC, DXV_SHELL, DXV_SHELL, DXV_SHELL, DXV_METAL, DXV_SHELL, DXV_SHELL, DXV_CLASSIC},
+    },
+    {   /* RIVET */
+        {
+            {DX_MODE(0, DXF_LP, 1) | DX_DRIVE, {11, 86, 67, 73, 62}, {8, 98, 75, 78, 81}},                  /* KICK */
+            {DX_MODE(2, DXF_BP, 0) | DX_DRIVE, {40, 22, 63, 82, 100}, {35, 36, 73, 71, 116}},               /* SNARE */
+            {DX_MODE(1, DXF_BP, 1) | (1u << 5) | DX_DRIVE, {64, 14, 55, 33, 96}, {64, 25, 66, 54, 104}},    /* CLAP */
+            {DX_MODE(2, DXF_BP, 1), {104, 26, 32, 55, 109}, {108, 41, 37, 48, 119}},                        /* HAT CL */
+            {DX_MODE(1, DXF_BP, 0), {72, 17, 75, 41, 100}, {79, 31, 82, 52, 109}},                          /* HAT OP */
+            {DX_MODE(3, DXF_LP, 0) | DX_DRIVE, {21, 18, 75, 26, 52}, {19, 25, 81, 32, 67}},                 /* TOM */
+            {DX_MODE(2, DXF_LP, 0) | (2u << 5), {62, 7, 77, 0, 72}, {69, 21, 93, 0, 96}},                   /* RIM */
+            {DX_MODE(3, DXF_BP, 1) | (2u << 5), {58, 14, 69, 19, 54}, {62, 29, 80, 27, 84}},                /* BELL */
+        },
+        {0, 5, 0, 0, 0, 0, 0, 5},
+        {DXV_CLASSIC, DXV_CLASSIC, DXV_TEETH, DXV_METAL, DXV_METAL, DXV_SHELL, DXV_CLICK, DXV_CLASSIC},
+    },
+    {   /* SPLICE */
+        {
+            {DX_MODE(0, DXF_LP, 1), {9, 72, 65, 41, 34}, {13, 86, 59, 63, 52}},                             /* KICK */
+            {DX_MODE(2, DXF_HP, 0), {48, 41, 43, 76, 90}, {54, 55, 35, 101, 110}},                          /* SNARE */
+            {DX_MODE(0, DXF_BP, 1), {61, 7, 40, 47, 94}, {64, 21, 49, 94, 99}},                             /* CLAP */
+            {DX_MODE(0, DXF_LP, 0) | (1u << 5), {89, 6, 62, 0, 71}, {102, 18, 76, 0, 95}},                  /* HAT CL */
+            {DX_MODE(1, DXF_GR, 0), {83, 44, 49, 92, 93}, {66, 79, 64, 75, 105}},                           /* HAT OP */
+            {DX_MODE(3, DXF_LP, 1) | (1u << 5), {32, 25, 57, 15, 32}, {39, 42, 49, 23, 59}},                /* TOM */
+            {DX_MODE(0, DXF_BP, 0) | (3u << 5), {60, 8, 78, 0, 72}, {77, 32, 85, 0, 54}},                   /* RIM */
+            {DX_MODE(2, DXF_BP, 1) | (2u << 5), {55, 22, 55, 22, 61}, {67, 48, 63, 37, 85}},                /* BELL */
+        },
+        {0, 5, 0, 0, 0, 10, 0, 6},
+        {DXV_CLASSIC, DXV_CLASSIC, DXV_TEETH, DXV_CLICK, DXV_CLASSIC, DXV_CLASSIC, DXV_CLICK, DXV_CLASSIC},
+    },
+    {   /* BACKLINE */
+        {
+            {DX_MODE(0, DXF_LP, 1), {11, 12, 64, 89, 56}, {10, 13, 70, 91, 54}},                            /* KICK */
+            {DX_MODE(1, DXF_LP, 0), {39, 3, 62, 43, 79}, {37, 4, 66, 50, 80}},                              /* SNARE */
+            {DX_MODE(2, DXF_BP, 0), {47, 5, 72, 93, 85}, {44, 9, 75, 103, 92}},                             /* CLAP */
+            {DX_MODE(0, DXF_LP, 0), {61, 0, 71, 51, 53}, {64, 0, 74, 56, 60}},                              /* HAT CL */
+            {DX_MODE(0, DXF_LP, 0), {63, 0, 62, 47, 51}, {64, 0, 66, 56, 57}},                              /* HAT OP */
+            {DX_MODE(3, DXF_LP, 0), {29, 3, 67, 37, 78}, {27, 5, 72, 46, 82}},                              /* TOM */
+            {DX_MODE(2, DXF_LP, 0), {25, 3, 56, 44, 70}, {24, 5, 57, 51, 75}},                              /* RIM */
+            {DX_MODE(1, DXF_BP, 0), {75, 1, 92, 79, 99}, {75, 4, 97, 88, 102}},                             /* BELL */
+        },
+        {0, 0, 5, 0, 0, 0, 0, 0},
+        {DXV_CLASSIC, DXV_SHELL, DXV_CLASSIC, DXV_CR78, DXV_CR78, DXV_SHELL, DXV_SHELL, DXV_METAL},
     },
 };
 #define DX_NKIT ((uint32_t)(sizeof DX_KITS / sizeof DX_KITS[0]))

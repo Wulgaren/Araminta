@@ -29,7 +29,7 @@ static const char *const PRESET_CAT[17] = {
     "KKKKKKK",                   /* 7 WHEEL: the organs + CHURCH, PERC STOP */
     "",                          /* 8 GRAIN (retired: loads as PHYS) */
     "UUUPUDDPUULLUKLL",          /* 9 PHYS: … ACOUSTIC GTR, PIANO, FLUTE, SAX */
-    "DDDDDDDDDDDDDDDDDDD",       /* 10 DRUM: FM DRUMS, JIANT's kits (909 CLUB .. LATIN PERC), STD .. 77, HOUSE, CR78 DRUMS */
+    "DDDDDDDDDDDDDDDDDDDDDDD",   /* 10 DRUM: FM DRUMS, 909 CLUB .. LATIN PERC, STD .. HOUSE, CR78, MARTIAL .. BACKLINE */
     "FFFFF",                     /* 11 NOISE: … METAL, REG BELL */
     "KUBLPUKULPKBLFBB",          /* 12 FM6: … PLUCK, METAL VOX, HOLLOW FM, CRYSTAL, FM GROWL, OCT STACK, AIR NOISE, DUBSTEP BASS, DUBSTEP RISE */
     "DD",                        /* 13 SLICE: CHOP, STUTTER */

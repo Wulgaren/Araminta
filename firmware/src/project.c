@@ -548,7 +548,7 @@ static void proj_perc(project_t *q)
 }
 
 /* SAMPLE, GRAIN, SLICE and DRUMS tracks -> PHYS / DRUM (see the top; eng_retire.c). After proj_perc. SAMPLE and
- * GRAIN take the target preset's whole sound (SAMPLE's CR78 kit: DRUM's CR78 DRUMS) with proj_preset_sound; a GRAIN
+ * GRAIN take the target preset's whole sound (SAMPLE's CR78 kit: DRUM's CR78) with proj_preset_sound; a GRAIN
  * track also claims the project's delay as a CHAIN stage at 100 % mix (G_DLYOWN, P_DLY), switched to its GRAIN mode
  * with SIZE / DENS / SPRD from the track's GRAIN parameters. DRUMS: the project's kit
  * its KIT's (the first DRUMS track's; eng_drum.c drums_kit) and its lane LEVELs scaled by the saved levels, unless a
@@ -600,7 +600,7 @@ static void proj_retire(project_t *q)
                 for (i = 0; i < 8u; i++)
                     q->t[k].p[P_LN0 + i] = (int16_t)(clamp(q->t[k].p[P_LN0 + i], 0, 127) * ln[i] / 127);
     } else if (cr78 && !drumx) {                    /* the CR78 kit, unless a DRUMS / DRUM-X kit is there */
-        dx_kit_pack(q->dx, DX_KITS[DX_NKIT - 1u].lane, DX_KITS[DX_NKIT - 1u].lay, DX_KITS[DX_NKIT - 1u].mdl);
+        dx_kit_pack(q->dx, DX_KITS[DRUM_P_CR78].lane, DX_KITS[DRUM_P_CR78].lay, DX_KITS[DRUM_P_CR78].mdl);
     }
     if (grain) {                                    /* the wet signal fully the delay, serving it as GRAIN */
         q->g[G_DLYOWN] = (int16_t)grain;

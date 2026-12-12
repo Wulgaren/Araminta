@@ -159,7 +159,7 @@ files the same way (it equals the firmware's, `test_web.mjs`).
 
 **SAMPLE (4) and GRAIN (8) were removed**, as was SLICE (13) before them. Their numbers stay reserved: `INFO` names
 them "-", `NAMES` lists no presets, and no track keeps them. A project or user preset with SAMPLE or GRAIN loads as PHYS
-(PIANO / FLUTE / SAX; SAMPLE SET 8's CR-78 kit is DRUM-X's CR78 DRUMS), and with SLICE as DRUM-X (SAMPLE SET 4 PERC
+(PIANO / FLUTE / SAX; SAMPLE SET 8's CR-78 kit is DRUM-X's CR78), and with SLICE as DRUM-X (SAMPLE SET 4 PERC
 also becomes DRUM-X's kit), with EDIT motion dropped (`firmware/src/eng_retire.c`, `project.c` `proj_retire`). `UP_PUT`
 still takes the old engine byte; every load converts. The editor remaps the same way (`fromRetire`).
 
@@ -356,7 +356,7 @@ banks of 16).
   = 4, stored then or sent by `UP_PUT`, is the DRUM-X engine with its default kit: the device rewrites it (engine 10,
   E1..E8 = DRUM KIT's {0, 64, 70, 64, 64, 100, 0, 0}, the other values as they were). Projects
   and `PRESET` 4 / 4 do the same (a project's track keeps its steps). Other SAMPLE / GRAIN records load as PHYS
-  (PIANO / FLUTE / SAX) and SAMPLE SET 8 as DRUM-X's CR78 DRUMS; user presets do the same.
+  (PIANO / FLUTE / SAX) and SAMPLE SET 8 as DRUM-X's CR78; user presets do the same.
 - **DRUM KIT 1..3** were HAND, CYM and H+CYM until 1.0.4 (STD with a conga / claves, a cymbal, both). Since 1.0.5
   they play the VA kits 66, 10 and 77, and a record holding one loads as that kit: `UP_GET` / `UP_LOAD` give KIT 6, 5
   or 8 (the record itself is not rewritten). Projects, motion events and `SET` do the same.
