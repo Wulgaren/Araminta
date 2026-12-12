@@ -13,10 +13,17 @@ Each frame is an additive spectrum (harmonic, signed amplitude, phase) synthesis
 The mean is removed; one gain per table (from the peak across the 512-sample frames, 0.90 of
 full scale) is used for every frame and every mip level, so morphs do not jump in level.
 
+The C header stores each table compactly: a finer mip level that is exactly the decimation of the
+one above is not stored (its entry shifts into the stored cycle), and a symmetric cycle keeps only
+its first half or quarter. The firmware rebuilds every sample at read time; the generator decodes
+the packed table and asserts it equals the uncompressed chain.
+
   tools/gen_wavetables.py [OUT.h]        default: build/gen/felucca_wt.h
 """
 import math
+import struct
 import sys
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,6 +32,7 @@ import cgen  # noqa: E402
 FRAMES = 16
 BASE_LOG2 = 9
 MIP_LAST_LOG2 = 3
+LEVELS = BASE_LOG2 - MIP_LAST_LOG2 + 1                            # 7: 512 .. 8
 FRAME_SAMPLES = (1 << (BASE_LOG2 + 1)) - (1 << MIP_LAST_LOG2)     # 1016
 TARGET = 0.90 * 32767
 
@@ -168,6 +176,73 @@ def check(name, frames, data):
     assert off == len(data)
 
 
+def fold_mode(d):
+    """0 full, 1 odd-symmetric (store half + 1), 2 odd and half-wave antisymmetric (store quarter + 1)"""
+    n = len(d)
+    if d[0] != 0 or any(d[k] != -d[n - k] for k in range(1, n)):
+        return 0
+    if all(d[k] == -d[k + n // 2] for k in range(n // 2)):
+        return 2
+    return 1
+
+
+def encode(data):
+    """compact the frame-major chain: (pack, levels), a level is (start, shift, fold) a frame per mip level"""
+    pack, levels = [], []
+    off = 0
+    for _ in range(FRAMES):
+        prev = None
+        start, shift, fold = 0, 0, 0
+        for lg in range(BASE_LOG2, MIP_LAST_LOG2 - 1, -1):
+            n = 1 << lg
+            d = data[off:off + n]
+            off += n
+            if lg < BASE_LOG2 and d == prev[::2]:     # the level above, decimated: reuse its stored cycle
+                levels.append((start, shift + 1, fold))
+                shift += 1
+            else:
+                mode = fold_mode(d)
+                start = len(pack)
+                assert start <= 0xFFFF, "pack offset overflows uint16"
+                if mode == 2:
+                    pack.extend(d[:n // 4 + 1])
+                elif mode == 1:
+                    pack.extend(d[:n // 2 + 1])
+                else:
+                    pack.extend(d)
+                levels.append((start, 0, mode))
+                shift, fold = 0, mode
+            prev = d
+    assert off == len(data), "chain length"
+    return pack, levels
+
+
+def decode(pack, levels):
+    """the chain the packed entries rebuild: every frame's levels large to small, sample by sample"""
+    out = []
+    for fi in range(FRAMES):
+        for li in range(LEVELS):
+            start, shift, mode = levels[fi * LEVELS + li]
+            n = 1 << (BASE_LOG2 - li)
+            for k in range(n):
+                kk, sign = k, 1
+                if mode and kk > n // 2:
+                    kk = n - kk
+                    sign = -1
+                if mode == 2 and kk > n // 4:
+                    kk = n // 2 - kk
+                out.append(sign * pack[start + (kk << shift)])
+    return out
+
+
+def verify(name, data, pack, levels):
+    """assert the packed table decodes to the uncompressed chain, naming the first wrong sample"""
+    got = decode(pack, levels)
+    bad = next((i for i, (a, b) in enumerate(zip(got, data)) if a != b), None)
+    assert len(got) == len(data) and bad is None, \
+        f"{name}: decoded {len(got)} of {len(data)} samples, first mismatch at chain index {bad}"
+
+
 def header(tables):
     L = ["/* SPDX-License-Identifier: GPL-3.0-only",
          " * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */",
@@ -180,23 +255,39 @@ def header(tables):
          f"#define WT_FRAMES {FRAMES}",
          f"#define WT_BASE_LOG2 {BASE_LOG2}              /* 512 samples */",
          f"#define WT_MIP_LAST_LOG2 {MIP_LAST_LOG2}          /* the chain ends at 8 samples */",
+         f"#define WT_LEVELS {LEVELS}                  /* WT_BASE_LOG2 - WT_MIP_LAST_LOG2 + 1 */",
          "#define WT_FRAME_SAMPLES ((1u << (WT_BASE_LOG2 + 1u)) - (1u << WT_MIP_LAST_LOG2))  /* 1016 */",
-         '#define WT_NAMES_INIT ' + ", ".join(f'"{n}"' for n, _ in tables),
+         '#define WT_NAMES_INIT ' + ", ".join(f'"{n}"' for n, *_ in tables),
+         "",
+         "typedef struct {",
+         "    uint16_t start;             /* offset into pack */",
+         "    uint8_t shift;              /* sample spacing (a reused finer level), else 0 */",
+         "    uint8_t fold;               /* 0 / 1 / 2 = full / half / quarter stored */",
+         "} wt_level_t;",
          "",
          "typedef struct {",
          "    const char *name;",
-         "    const int16_t *data;            /* frames x WT_FRAME_SAMPLES, frame-major */",
+         "    const int16_t *pack;",
+         "    const wt_level_t *level;    /* frames x WT_LEVELS, frame-major, level 0 = 512 */",
          "    uint16_t frames;",
          "    uint8_t base_log2;",
          "    uint8_t mip_last_log2;",
          "} wt_table_t;",
          ""]
-    for n, d in tables:
-        L.append(f"static const int16_t WT_{n}_DATA[WT_FRAMES * WT_FRAME_SAMPLES] = {{")
-        L.append(cgen.c_rows(d, 16) + ",")
+    for n, _d, pack, levels, _crc in tables:
+        L.append(f"static const int16_t WT_{n}_PACK[] = {{")
+        L.append(cgen.c_rows(pack, 16) + ",")
         L.append("};")
+        L.append(f"static const wt_level_t WT_{n}_LEVEL[WT_FRAMES * WT_LEVELS] = {{")
+        L.append(",\n".join("    " + ", ".join("{%d, %d, %d}" % e for e in levels[i:i + 4])
+                            for i in range(0, len(levels), 4)))
+        L.append("};")
+    L.append("#define WT_REF_CRC32_INIT " + ", ".join(f"0x{t[4]:08X}u" for t in tables) +
+             "   /* zlib CRC-32 of each table's uncompressed chain, for tests/wt_test.c */")
+    L.append("")
     L.append("static const wt_table_t WT_TABLES[WT_NFACTORY] = {")
-    L += [f'    {{"{n}", WT_{n}_DATA, WT_FRAMES, WT_BASE_LOG2, WT_MIP_LAST_LOG2}},' for n, _ in tables]
+    L += [f'    {{"{t[0]}", WT_{t[0]}_PACK, WT_{t[0]}_LEVEL, WT_FRAMES, WT_BASE_LOG2, WT_MIP_LAST_LOG2}},'
+          for t in tables]
     L += ["};", "#endif"]
     return "\n".join(L) + "\n"
 
@@ -207,11 +298,14 @@ def main(argv):
     for name, frames in TABLES:
         data = build(frames)
         check(name, frames, data)
-        tables.append((name, data))
+        pack, levels = encode(data)
+        verify(name, data, pack, levels)
+        crc = zlib.crc32(struct.pack(f"<{len(data)}h", *data))
+        tables.append((name, data, pack, levels, crc))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(header(tables))
-    print(f"wrote {out}: {len(tables)} tables, {FRAMES} frames, {1 << BASE_LOG2} base, "
-          f"{FRAMES * FRAME_SAMPLES * 2} B each")
+    print(f"wrote {out}: {len(tables)} tables, {FRAMES} frames, {1 << BASE_LOG2} base; packed " +
+          ", ".join(f"{t[0]} {len(t[2]) * 2} B" for t in tables))
     return 0
 
 
