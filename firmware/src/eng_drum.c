@@ -376,7 +376,7 @@ static const preset_t DRUM_PRESETS[] = {
     {"66", {64, 64, 64, 64, 64, 0, 0, 0}, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 20)},
     {"55", {64, 64, 64, 64, 64, 0, 0, 0}, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 20)},
     {"77", {64, 64, 64, 64, 64, 0, 0, 0}, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 20)},
-    {"HOUSE", {64, 64, 90, 58, 70, 0, 0, 28}, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 14)},
+    {"HOUSE", {64, 64, 64, 64, 64, 0, 0, 16}, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 20)},
     /* the fitted CR-78 kit (drumx_voice.c DX_KITS): every lane neutral, the kit's own knobs at their middle.
      * core.h: a retired SAMPLE CR78 kit takes this preset and its index (DRUM_P_CR78). */
     [DRUM_P_CR78] = {"CR78", DRUM_CR78_E, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 20)},

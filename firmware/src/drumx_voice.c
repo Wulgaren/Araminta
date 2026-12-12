@@ -988,18 +988,18 @@ static const dx_kit_t DX_KITS[] = {
         },
         {0, 0, 0, 0, 0, 0, 0, 0}, {0, 1, 3, 2, 2, 0, 4, 2},
     },
-    {   /* HOUSE (after the TR-707: a short clicky kick, a bright snare, a tight clap, short metallic hats) */
+    {   /* HOUSE: deep kick, shell snare, three-strike clap and a pair of metal hats */
         {
-            {DX_MODE(DXW_SINE, DXF_LP, 1) | DX_DRIVE, {10, 92, 56, 6, 46}, {15, 110, 64, 12, 68}},   /* KICK */
-            {DX_MODE(DXW_FM, DXF_BP, 0), {42, 34, 48, 104, 110}, {48, 22, 56, 120, 92}},   /* SNARE */
-            {DX_MODE(DXW_SINE, DXF_BP, 0), {60, 0, 44, 127, 90}, {54, 0, 52, 127, 82}},   /* CLAP */
-            {DX_MODE(DXW_METAL, DXF_HP, 0), {110, 0, 10, 92, 126}, {118, 0, 6, 108, 127}},   /* HAT CL */
-            {DX_MODE(DXW_METAL, DXF_HP, 0), {110, 0, 60, 96, 120}, {118, 0, 70, 112, 126}},   /* HAT OP */
-            {DX_MODE(DXW_SINE, DXF_LP, 1), {38, 56, 52, 8, 54}, {44, 76, 60, 14, 74}},   /* TOM */
-            {DX_MODE(DXW_BELL, DXF_HP, 1), {70, 16, 12, 18, 40}, {77, 30, 16, 32, 54}},   /* RIM */
-            {DX_MODE(DXW_METAL, DXF_BP, 1), {78, 0, 44, 24, 4}, {82, 0, 52, 36, 20}},   /* BELL (cowbell) */
+            {DX_MODE(DXW_SINE, DXF_LP, 1), {8, 63, 71, 45, 50}, {12, 97, 63, 72, 81}},   /* KICK */
+            {DX_MODE(DXW_BELL, DXF_BP, 1), {38, 9, 62, 62, 82}, {42, 18, 57, 84, 98}},   /* SNARE */
+            {DX_MODE(DXW_SINE, DXF_BP, 1) | 1 << 5 | DX_DRIVE, {64, 21, 64, 6, 69}, {64, 34, 57, 25, 82}},   /* CLAP */
+            {DX_MODE(DXW_SINE, DXF_BP, 0) | 3 << 5, {41, 12, 29, 42, 105}, {47, 42, 37, 76, 115}},   /* HAT CL */
+            {DX_MODE(DXW_SINE, DXF_BP, 0) | 2 << 5, {41, 5, 65, 42, 104}, {47, 19, 73, 73, 113}},   /* HAT OP */
+            {DX_MODE(DXW_SINE, DXF_BP, 1), {38, 13, 57, 34, 58}, {44, 31, 51, 49, 74}},   /* TOM */
+            {DX_MODE(DXW_FM, DXF_LP, 0) | 2 << 5, {62, 0, 40, 0, 58}, {70, 0, 52, 0, 94}},   /* RIM */
+            {DX_MODE(DXW_METAL, DXF_BP, 1), {66, 0, 42, 22, 22}, {73, 0, 53, 38, 40}},   /* BELL */
         },
-        {0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0},
+        {0, 0, 0, 0, 0, 0, 0, 0}, {0, 1, 3, 2, 2, 0, 4, 0},
     },
     [DRUM_P_CR78] = {   /* CR78: the fitted CR-78 kit (tools/synth/parameters.json, drums.py). Every lane its
          * own table (felucca_synth.h SYN_CR78), every value at its neutral 64 (the fitted pitch, 1x time, the
