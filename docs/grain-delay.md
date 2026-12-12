@@ -36,7 +36,7 @@ instead of a recording.
 
 - The SAMPLE engine (and its CR78 kit) is removed and remade on another branch; this branch only adds
   the grain delay.
-- SRC 0, 1, 4 (PIANO), 3 (SAX) and USR1..3: what each loads once the sets are gone.
+- SRC 0, 1, 4 (PIANO), 3 (SAX) and the retired user sets: what each loads once the sets are gone.
 
 ## The GRAIN presets (to recreate; `eng_grain.c` GRAIN_PRESETS)
 

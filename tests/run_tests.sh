@@ -148,11 +148,12 @@
 #                   operator envelopes (stages, rates, the voice ending), bit-stable notes, a click-free retrigger, no DC /
 #                   clipping over the factory patches, the macros' directions, PTCH, pack / unpack and the SysEx
 #                   layouts, the 6-voice cap, the cost per voice; demos in build/fm6_demo/.
-# WAVETABLE (tests/wt_test.c): the engine (src/eng_wt.c): the two factory tables (16 frames, 512-sample base) and the
+# WAVETABLE (tests/wt_test.c): the engine (src/eng_wt.c): the five factory tables (16 frames, 512-sample base) and the
 #                   mip levels, every preset at C2 / C4, no DC / clipping, a note from silence the same twice, A-POS /
-#                   FDBK / B>A / LEVEL / RATIO, USR1..USR3's sine fallback, the cost per voice; demos in build/wt_demo/.
-# ROBUST (tests/robust_test.c): damaged or crafted stored data and editor requests: a SLICE scan bounded by the slot,
-#                   a slot that fails its check leaves no zone, engine numbers past the last refused, a retained older
+#                   FDBK / B>A / LEVEL / RATIO, WAVE 2..4 (ANALOG, DIGITAL, PRISM) sounding apart, the cost per voice;
+#                   demos in build/wt_demo/.
+# ROBUST (tests/robust_test.c): damaged or crafted stored data and editor requests: an engine number past the last
+#                   refused, a retained older
 #                   RAM project bounded, user preset patterns inside their fields, malformed requests never stop PLAY.
 # SECOND CORE (tests/dualcore_test.c, tests/c1_host.h): fx.c mix_block's second core as a thread (hal/fm1_cpu1.h's
 #                   job), rendering the parts handed to it at the same time as the main thread renders the others:
@@ -658,7 +659,7 @@ if [ -f build/gen/felucca_tables.h ]; then
     MENU_UNIT=$n    # the web tests compare against its menu.json
     u_robust() {
         build "$OUT/robust_test" tests/robust_test.c -w -Ibuild/gen -Ifirmware/src -lm
-        run "robustness: crafted sample slots, engine numbers, retained old projects, preset patterns, malformed requests" \
+        run "robustness: crafted stored data, engine numbers, retained old projects, preset patterns, malformed requests" \
             "$OUT/robust_test"
     }
     unit u_robust
@@ -974,7 +975,7 @@ u_web() { run "$1" node "$2"; }
 if command -v node >/dev/null 2>&1; then
     # the web tests wait for the units above: the mock's tables are checked against their
     # build/host/desc.json and menu.json
-    unit_after "$DESC_UNIT $MENU_UNIT" u_web "web pages: editor protocol + samples, package builder, update protocol" web/test_web.mjs
+    unit_after "$DESC_UNIT $MENU_UNIT" u_web "web pages: editor protocol + librarian, package builder, update protocol" web/test_web.mjs
     unit_after "$DESC_UNIT $MENU_UNIT" u_web "web backup: capture, validation before writes, restore order" web/test_backup.mjs
     for t in test_crc test_info_tags test_installer test_steps_dom test_stock_sha test_projconv; do
         unit_after "$DESC_UNIT $MENU_UNIT" u_web "web: $t" "web/$t.mjs"

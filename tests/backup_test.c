@@ -3,8 +3,6 @@
 /* The editor's full backup (editor_backup.c: LIST / GET / PUT) against simulated NOR flash:
  * CRC before any write, stale runtime copies, USB resets and timeouts, malformed objects, older
  * project formats, settings values and user preset banks kept byte for byte. */
-static unsigned char host_samples[3][0x14000];
-#define SMP_USER_XIP(k) host_samples[k]
 #define main hostsim_main
 #include "hostsim.c"
 #undef main
@@ -57,7 +55,7 @@ static uint32_t ed_unpack7(const uint8_t *a, uint32_t na, uint8_t *out, uint32_t
     }
     return na ? 0u : n;
 }
-static uint8_t ed_smp_buf[512] __attribute__((aligned(4)));
+static uint8_t ed_bk_buf[512] __attribute__((aligned(4)));
 static void fm1_wdt_feed(void) {}
 static int ed_flash_stop(void) { return transport_busy(); }
 #include "../firmware/src/editor_backup.c"
@@ -178,29 +176,9 @@ int main(void)
 
     reset();
     trk[0].step[0] = (step_t){{60}, 1, ST_NOTE, 0, 96, 0, 0};
-    bad += check("LIST captures the runtime: 17 objects (id 8 empty, id 9 FM6 patches, ids 10..13 banks 2..5), runtime 4864 B (FUN21)",
-                 list(0, &len, &crc) == 0 && rep[2] == 17u && len == sizeof(project_store_t) && len == 4864u &&
+    bad += check("LIST captures the runtime: 14 objects (id 8 empty, id 9 FM6 patches, ids 10..13 banks 2..5), runtime 4864 B (FUN21)",
+                 list(0, &len, &crc) == 0 && rep[2] == 14u && len == sizeof(project_store_t) && len == 4864u &&
                  crc == st_crc32(ED_BK_RAW, len));
-    {   /* a wavetable slot (id 34, USR3) is backed up as its 512-byte header + PCM data */
-        smp_wt_hdr_t *w = (smp_wt_hdr_t *)host_samples[2];
-        int ok;
-        memset(host_samples, 0, sizeof host_samples);
-        memset(w, 0, sizeof *w);
-        w->magic = SMP_WT_MAGIC; w->version = SMP_WT_VERSION; w->frames = 2u;
-        w->base_log2 = SMP_WT_BASE_LOG2; w->mip_last_log2 = SMP_WT_MIP_LAST_LOG2;
-        memcpy(w->name, "BACK", 4);
-        w->data_len = w->frames * smp_wt_stride(w) * 2u;
-        memset((uint8_t *)w + SMP_USER_DATA, 0x5A, w->data_len);
-        w->crc = st_crc32((const uint8_t *)w + SMP_USER_DATA, w->data_len);
-        len = crc = 0;
-        list(34u, &len, &crc);
-        ok = len == SMP_USER_DATA + w->data_len && crc == st_crc32(host_samples[2], len);
-        w->magic = 0;
-        len = crc = 0;
-        list(34u, &len, &crc);
-        ok &= len == 0 && crc == 0;
-        bad += check("LIST includes a wavetable slot as raw header+data with its CRC", ok);
-    }
     bad += check("an empty project slot lists as length 0", list(2, &len, &crc) == 0 && len == 0);
     {   /* a slot of earlier firmware holds a shorter record (a FUN20, a 3840 B field image): it lists at its own
          * length, the one its magic goes with (the web checks the pair) */

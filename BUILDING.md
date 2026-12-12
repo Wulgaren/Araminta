@@ -177,7 +177,7 @@ Emscripten compiles it to WebAssembly (`build/emu/felucca.wasm`, with `index.htm
 settings) in the browser, and takes a complete backup from the editor (`Import backup`): every object goes through
 the firmware's own storage code, so the emulator holds what a device would. `Export project` writes the live project
 as a project file for one of the editor's slots. Not emulated: USB (audio,
-MIDI out, the editor, updates), TRS MIDI and the user wavetable slots. A build of it is on the site:
+MIDI out, the editor, updates) and TRS MIDI. A build of it is on the site:
 <https://wulgaren.github.io/Araminta/webapp/try/>.
 
 Every push to `dev` also republishes a preview at <https://wulgaren.github.io/Araminta/preview/dev/>: `dev-preview.yml`

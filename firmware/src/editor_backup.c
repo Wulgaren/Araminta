@@ -2,14 +2,13 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* Complete musical archive: no raw addresses are accepted. Small objects are staged
  * in main-loop RAM and fully validated before the existing A/B commit path writes.
- * Wavetable restore uses SMP_BEGIN/WRITE/END and its existing CRC/header-last commit.
- * A disconnected wavetable restore can lose that table; the exported file is retained.
  * Id 8 (the FM6 patch bank of 1.0..1.0.2) is listed empty since 1.0.3; a PUT of it from an older archive moves its
  * patches into the user presets restored before it (ids 6, 7), as the first boot after the update does (up_fm6.c).
  * Id 9 is the user presets' FM6 patches (up_fm6.c), appended in 1.0.3.
  * Ids 10..13 are user-preset banks 2..5 (OBJ_UPRESET2..5).
+ * Ids 32..34 held the retired wavetable slots: an older archive's objects are skipped on restore.
  */
-static const uint8_t ED_BK_IDS[17] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 32, 33, 34};
+static const uint8_t ED_BK_IDS[14] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
 #define ED_BK_N ((uint32_t)sizeof ED_BK_IDS)
 #define ED_BK_MAX ((uint32_t)sizeof proj_wire_u.raw)
 #define ED_BK_RAW (proj_wire_u.raw)  /* reuse the existing serialized main-loop scratch */
@@ -79,13 +78,6 @@ static const uint8_t *ed_bk_object(uint32_t id, uint32_t *len)
             if (!*len) *len = 0;
         }
         return ED_BK_SCRATCH;
-    }
-    if (id >= 32u && id < 32u + SMP_USER_SLOTS) {
-        uint32_t k = id - 32u;
-        const smp_wt_hdr_t *w = (const smp_wt_hdr_t *)smp_user_xip(k);
-        if (smp_wt_ok(w))
-            *len = SMP_USER_DATA + w->data_len;
-        return smp_user_xip(k);
     }
     return 0;
 }
@@ -220,10 +212,10 @@ static uint32_t ed_bk_write(const uint8_t *a, uint32_t n)
         uint32_t rc = ed_bk_commit(); ed_bk_put = 0; return rc;
     }
     if (n < 9u || a[6] > 15u || ed_bk_r32(a + 2) != ed_bk_pos) return 1;
-    uint32_t count = ed_unpack7(a + 7, n - 7u, ed_smp_buf, 256u);
+    uint32_t count = ed_unpack7(a + 7, n - 7u, ed_bk_buf, 256u);
     if (!count || count > ed_bk_len - ed_bk_pos) return 1;
     if (ed_flash_stop()) return 3;
-    memcpy(ED_BK_RAW + ed_bk_pos, ed_smp_buf, count); ed_bk_pos += count;
+    memcpy(ED_BK_RAW + ed_bk_pos, ed_bk_buf, count); ed_bk_pos += count;
     return 0;
 }
 static int ed_backup_handle(uint32_t cmd, const uint8_t *a, uint32_t n)

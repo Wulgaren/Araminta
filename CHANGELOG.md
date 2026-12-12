@@ -40,6 +40,14 @@ Splash and ABOUT show `v5.0`.
 - **FM6's exponent table is half as long.** 513 points instead of 1,025, still within 0.0004 cents of 2^x. The
   2 KB it frees holds BOWED.
 
+### Wavetables
+
+- **The user wavetable slots are gone.** The three tables they held are now factory tables: ANALOG, DIGITAL
+  and PRISM at WAVE 2..4, the same positions the slots used, so a saved sound keeps its table. The 3 x 80 KiB
+  of flash the slots held (0xA0000..0xDBFFF) is free for the coming sequence bank. Editor commands 11..15 and
+  backup objects 32..34 are retired: older projects, presets and backups still load, with the retired parts
+  skipped.
+
 ## 4.9
 
 The delay's FDBK reaches INF and LOOP, the drum audition leaves the rest of the kit alone, and a note's pitch

@@ -5,8 +5,6 @@
  * Writes the raw FUN21 project_store_t (4864 B) to argv[1]. Regenerate with:
  *   cc -O1 -w -Ibuild/gen -Ifirmware/src tests/emu/busy_project.c -o build/host/busy_project -lm
  *   build/host/busy_project tests/emu/busy_project.bin */
-static unsigned char host_samples[3][0x14000];
-#define SMP_USER_XIP(k) host_samples[k]
 #define main hostsim_main
 #include "../hostsim.c"
 #undef main

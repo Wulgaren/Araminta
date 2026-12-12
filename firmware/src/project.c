@@ -1785,8 +1785,7 @@ static void persist_boot(void)                    /* before settings_init / pane
     irq_restore(f);
     if (!flash_ok)
         return;
-    fl_plain_window_init();                        /* flash above 0x93000 reads as plaintext through XIP
-                                                    * (user wavetable slots for editor / backup) */
+    fl_plain_window_init();                        /* flash above 0x93000 reads as plaintext through XIP */
     {
         int n = st_load(OBJ_SETTINGS, &p, sizeof p);
         if (settings_import(&p, n))

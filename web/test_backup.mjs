@@ -34,24 +34,25 @@ const athrows = async (f) => { try { await f(); return false; } catch { return t
 
 const rnd = (n, seed) => Uint8Array.from({ length: n }, (_, i) => (i * 131 + seed * 17 + (i >> 3)) & 255);
 ok(bkR32(bkU32(0xdeadbeef)) === 0xdeadbeef && bkCrc(new TextEncoder().encode("123456789")) === 0xcbf43926, "backup: numbers and CRC-32");
-ok(BACKUP_MODULE_VERSION === 3.7 && firmwareMismatch({ firmware: "ARAMINTA v3.6" }, "ARAMINTA v3.6") === null &&
+ok(BACKUP_MODULE_VERSION === 3.8 && firmwareMismatch({ firmware: "ARAMINTA v3.6" }, "ARAMINTA v3.6") === null &&
    firmwareMismatch({ firmware: "ARAMINTA v3.5" }, "ARAMINTA v3.6")?.from === "ARAMINTA v3.5" &&
    firmwareMismatch({}, "ARAMINTA v3.6") === null,
    "backup: module version and firmware mismatch check");
-ok(html.includes('import("./fm1backup.js?v=3.7")') && html.includes("m.BACKUP_MODULE_VERSION !== BACKUP_MODULE_VERSION") &&
+ok(html.includes('import("./fm1backup.js?v=3.8")') && html.includes("m.BACKUP_MODULE_VERSION !== BACKUP_MODULE_VERSION") &&
    html.includes("if (backupReloadOnce()) { location.reload();"),
    "backup: the editor checks the module version and reloads a stale page once");
 const b = rnd(1000, 1);
 ok(bkUnpack(bkPack(b), b.length).every((v, i) => v === b[i]), "backup: 7-bit pack / unpack round trip");
 ok(throws(() => bkUnpack([...bkPack(b.subarray(0, 14)), 0], 14)), "backup: trailing bytes refused");
 
-/* a device: objects by id, wavetable slots, the order of writes */
+/* a device: objects by id, the order of writes */
 function device(objs, opt = {}) {
   const d = { objs: new Map(objs), log: [], staged: null };
   d.request = async ([cmd, a]) => {
     if (cmd === BACKUP_CMD.LIST) {
-      const out = [1, 0, BACKUP_IDS.length];
-      for (const id of BACKUP_IDS) { const v = d.objs.get(id) || new Uint8Array(0); out.push(id, ...bkU32(v.length), ...bkU32(v.length ? bkCrc(v) : 0)); }
+      const ids = opt.ids || BACKUP_IDS;
+      const out = [1, 0, ids.length];
+      for (const id of ids) { const v = d.objs.get(id) || new Uint8Array(0); out.push(id, ...bkU32(v.length), ...bkU32(v.length ? bkCrc(v) : 0)); }
       return out;
     }
     if (cmd === BACKUP_CMD.GET) {
@@ -71,7 +72,6 @@ function device(objs, opt = {}) {
       if (op === 2) { const s = Uint8Array.from(d.staged.bytes); const rc = bkCrc(s) === d.staged.crc ? 0 : 2; if (!rc) { d.objs.set(id, s); d.log.push(id); } return [op, id, rc]; }
       if (op === 3) { d.log.push(`abort ${id}`); return [op, id, 0]; }
     }
-    if (cmd === 11 || cmd === 12 || cmd === 13 || cmd === 14) { if (cmd === 13 || cmd === 14) d.log.push(32 + a[0]); return [a[0], 0]; }
     throw new Error(`unexpected ${cmd}`);
   };
   return d;
@@ -81,6 +81,15 @@ const dev = device(objs);
 const file = await captureBackup(dev.request, "TEST");
 ok(file.objects.length === BACKUP_IDS.length && file.objects[0].size === 3388 && file.objects[3].size === 0, "backup: capture lists every object, empty ones as 0");
 ok(readBackup(JSON.stringify(file)).objects[2].bytes.every((v, i) => v === objs[2][1][i]), "backup: capture -> file -> bytes round trip");
+{   /* a device on 4.9 still lists the retired wavetable slots 32..34: capture takes only the 14 current objects */
+  const ids = [...BACKUP_IDS, 32, 33, 34];
+  const legacy = device([...objs, [32, rnd(10, 90)], [33, rnd(10, 91)], [34, rnd(10, 92)]], { ids });
+  const got = [];
+  const lf = await captureBackup(async ([cmd, a]) => { if (cmd === BACKUP_CMD.GET) got.push(a[0]); return legacy.request([cmd, a]); }, "4.9");
+  ok(lf.objects.length === BACKUP_IDS.length && !got.some((id) => id >= 32) &&
+     lf.objects.every((o, i) => o.id === BACKUP_IDS[i]),
+     "backup: a 4.9 device's 17-object manifest captures the 14 current objects");
+}
 {
   /* a FUN10 record named in its last 12 bytes: capture reports it, other objects carry no name */
   const named = (seed, name) => {
@@ -95,40 +104,6 @@ ok(readBackup(JSON.stringify(file)).objects[2].bytes.every((v, i) => v === objs[
 }
 ok(await athrows(() => captureBackup(device(objs.map(([i, v]) => [i, v.slice()]), { changeOnGet: 2 }).request, "TEST")), "backup: a device that changes during capture fails the capture");
 
-{
-  /* a wavetable slot (FWT1) in a backup: 512-byte header + PCM, its own CRC over the data */
-  const data = rnd(8160, 34), wt = new Uint8Array(512 + data.length), wv = new DataView(wt.buffer);
-  wt.set(data, 512);
-  wv.setUint32(0, 0x31545746, true); wv.setUint16(4, 1, true); wv.setUint16(6, 2, true); wt[8] = 10; wt[9] = 3;
-  wv.setUint32(20, data.length, true); wv.setUint32(24, bkCrc(data), true);
-  const wf = await captureBackup(device([...objs, [34, wt]]).request, "TEST");
-  const wo = wf.objects.find((o) => o.id === 34);
-  ok(wo && wo.size === wt.length && !!readBackup(JSON.stringify(wf)).objects.find((o) => o.id === 34),
-    "backup: a wavetable slot (FWT1) is captured and validated");
-  const badWt = JSON.parse(JSON.stringify(wf)), bo = badWt.objects.find((o) => o.id === 34);
-  const bb = Uint8Array.from(wt); bb[700] ^= 1;
-  bo.data = Buffer.from(bb).toString("base64"); bo.crc = bkCrc(bb);
-  ok(throws(() => readBackup(badWt)), "backup: a wavetable whose data CRC is wrong is refused");
-  const wtTarget = device([]);
-  const wr = await restoreBackup(wtTarget.request, wf);
-  ok(wtTarget.log.includes(34) && wr.skipped.length === 0, "backup: a wavetable slot restores");
-}
-{
-  /* an older archive's FSMP sample slot: it reads, but restore skips it (the slots are wavetables now) */
-  const data = rnd(600, 35), smp = new Uint8Array(512 + data.length), sv = new DataView(smp.buffer);
-  smp.set(data, 512);
-  sv.setUint32(0, 0x504d5346, true); sv.setUint16(4, 1, true); smp[6] = 1;
-  sv.setUint32(16, data.length, true); sv.setUint32(20, bkCrc(data), true);
-  const sf = await captureBackup(device([...objs, [33, smp]]).request, "3.6");
-  const rd = readBackup(JSON.stringify(sf));
-  ok(rd.objects.find((o) => o.id === 33).sample === true, "backup: an older archive's FSMP sample slot is recognized");
-  const dst = device([]);
-  const res = await restoreBackup(dst.request, sf);
-  ok(!dst.log.includes(33) && !dst.objs.has(33) && res.skipped.length === 1 &&
-     res.skipped[0].id === 33 && res.skipped[0].kind === "sample" &&
-     dst.objs.get(0).every((v, i) => v === objs[0][1][i]),
-     "backup: restore skips an FSMP sample slot (the slots are wavetables)");
-}
 const bad = JSON.parse(JSON.stringify(file)); bad.objects[2].crc ^= 1;
 ok(throws(() => readBackup(bad)), "backup: a damaged file is refused");
 const noRun = JSON.parse(JSON.stringify(file)); noRun.objects[0] = { ...noRun.objects[0], size: 0, crc: 0, data: "" };
@@ -155,23 +130,33 @@ ok([0, 1, 2, 6].every((id) => target.objs.get(id).every((v, i) => v === objs.fin
   ok(accepted.log.length > 0 && accepted.objs.get(0).every((v, i) => v === objs[0][1][i]),
     "backup: .. an accepted mismatch restores");
 }
-{   /* the FM6 patch bank (id 8) and the archives of firmware before it (11 objects, no id 8) */
-  ok(BACKUP_IDS.length === 17 && file.objects.some((o) => o.id === 8) && file.objects.some((o) => o.id === 9) &&
+{   /* the FM6 patch bank (id 8) and the archives of firmware before it (8 objects, no id 8) */
+  ok(BACKUP_IDS.length === 14 && file.objects.some((o) => o.id === 8) && file.objects.some((o) => o.id === 9) &&
      file.objects.some((o) => o.id === 10) && file.objects.some((o) => o.id === 13),
-    "backup: 17 objects: id 8 (retired FM6 bank), id 9 (FM6 patches), ids 10..13 (banks 2..5)");
-  const v4 = JSON.parse(JSON.stringify(file)); v4.objects = v4.objects.filter((o) => o.id < 10 || o.id >= 32);
-  ok(readBackup(v4).objects.length === 13, "backup: an archive before banks 2..5 (13 objects) still reads");
-  const v2 = JSON.parse(JSON.stringify(file)); v2.objects = v2.objects.filter((o) => o.id !== 9 && (o.id < 10 || o.id >= 32));
-  ok(readBackup(v2).objects.length === 12, "backup: an archive of 1.0..1.0.2 (12 objects, the bank as id 8) still reads");
-  const old = JSON.parse(JSON.stringify(file)); old.objects = old.objects.filter((o) => o.id !== 8 && o.id !== 9 && (o.id < 10 || o.id >= 32));
-  ok(readBackup(old).objects.length === 11, "backup: an archive of the 11 objects before FM6 still reads");
-  const odd = JSON.parse(JSON.stringify(file)); odd.objects = odd.objects.filter((o) => o.id !== 33);
+    "backup: 14 objects: id 8 (retired FM6 bank), id 9 (FM6 patches), ids 10..13 (banks 2..5)");
+  const v4 = JSON.parse(JSON.stringify(file)); v4.objects = v4.objects.filter((o) => o.id < 10);
+  ok(readBackup(v4).objects.length === 10, "backup: an archive before banks 2..5 (10 objects) still reads");
+  const v2 = JSON.parse(JSON.stringify(file)); v2.objects = v2.objects.filter((o) => o.id !== 9 && o.id < 10);
+  ok(readBackup(v2).objects.length === 9, "backup: an archive of 1.0..1.0.2 (9 objects, the bank as id 8) still reads");
+  const old = JSON.parse(JSON.stringify(file)); old.objects = old.objects.filter((o) => o.id !== 8 && o.id !== 9 && o.id < 10);
+  ok(readBackup(old).objects.length === 8, "backup: an archive of the 8 objects before FM6 still reads");
+  const odd = JSON.parse(JSON.stringify(file)); odd.objects = odd.objects.filter((o) => o.id !== 9);
   ok(throws(() => readBackup(odd)), "backup: an archive missing another object is refused");
+  {   /* 4.9 archives carried the retired wavetable slots 32..34: parse, and restore only ids 0..13 */
+    const legacy = JSON.parse(JSON.stringify(file));
+    legacy.objects = [...legacy.objects,
+      { id: 32, size: 0, crc: 0, data: "" }, { id: 33, size: 0, crc: 0, data: "" }, { id: 34, size: 0, crc: 0, data: "" }];
+    const target = device([]);
+    const parsed = readBackup(JSON.stringify(legacy));
+    await restoreBackup(target.request, legacy);
+    ok(parsed.objects.length === BACKUP_IDS.length && !target.log.some((x) => typeof x === "number" && x >= 32) &&
+       target.log.includes(13), "backup: a 17-object archive parses and restores only ids 0..13");
+  }
 }
 {   /* 1.0.3: an old archive with a bank restores its id 8 (after 6, 7); a new archive onto 1.0.2 skips id 9 */
   const bankBytes = rnd(3472, 8), patches = rnd(3728, 9);
   const v2dev = device([...objs, [8, bankBytes]]);
-  const v2file = await captureBackup(async ([cmd, a]) => {   // (a 1.0.2 device: 12 objects)
+  const v2file = await captureBackup(async ([cmd, a]) => {   // (a 1.0.2 device: 9 objects)
     const r = await v2dev.request([cmd, a]);
     if (cmd !== BACKUP_CMD.LIST) return r;
     const n = r[2], keep = [];
@@ -184,7 +169,7 @@ ok([0, 1, 2, 6].every((id) => target.objs.get(id).every((v, i) => v === objs.fin
   const to103 = device([]);
   await restoreBackup(to103.request, v2file);
   const lg = to103.log.filter((x) => typeof x === "number");
-  ok(v2file.objects.length === 12 && lg.indexOf(8) > lg.indexOf(7) && lg.indexOf(7) > lg.indexOf(6) &&
+  ok(v2file.objects.length === 9 && lg.indexOf(8) > lg.indexOf(7) && lg.indexOf(7) > lg.indexOf(6) &&
      to103.objs.get(8).every((v, i) => v === bankBytes[i]), "backup: a 1.0.2 archive (id 8, the bank) restores, its bank after the user presets");
   const newFile = await captureBackup(device([...objs, [9, patches]]).request, "1.0.3");
   const to102 = device([], { maxId: 8 });

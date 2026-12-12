@@ -5,13 +5,12 @@
 //   node web/test_web.mjs
 // - editor.html: the protocol section (between PROTO-BEGIN/END) against its mock device (v1 commands,
 //   the user preset bank / librarian, library files, live pushes, older-firmware fallback, the v3 tracks
-//   and the mixer, the v5 drum grid in steps and user presets), its tab layout and ja/en strings,
-//   and the wavetable pipeline (conversion, upload) byte for byte against tools/wavetableio.py
+//   and the mixer, the v5 drum grid in steps and user presets), its tab layout and ja/en strings
 // - fm1pkg.js: productOf and logicalImage on build/felucca.fwsc (skipped without a build)
 // - fm1ota.js: a full install and an unplug during the write against a simulated FM-1
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
@@ -25,29 +24,22 @@ const eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 /* These tests hand python3 absolute paths. A native parent (node) passes them through unchanged, and MSYS2's
    python then reads "D:\\x" and even "D:/x" as a name relative to the cwd, so the spelling a native python and
    an MSYS one each accept differs. Repo-relative paths are the one spelling both take (and Linux and macOS are
-   unaffected), so the temp dirs live under build/ rather than os.tmpdir(), which can sit on another drive. */
+   unaffected), so the paths handed to python stay repo-relative. */
 const rel = (p) => relative(process.cwd(), p).replace(/\\/g, "/");
-const scratch = (prefix) => {
-    mkdirSync(join(HERE, "..", "build"), { recursive: true });
-    return mkdtempSync(join(HERE, "..", "build", prefix));
-};
 const py = (code, ...args) => execFileSync("python3", ["-c", code, ...args.map(rel)], { maxBuffer: 1 << 26 });
-const pyRun = (...args) => execFileSync("python3", args.map(rel));
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 /* what lives outside web/, each overridable (a web-only checkout passes them, or the checks skip):
    FELUCCA_DESC  the firmware's parameter / protocol table (tests/descdump.c -> build/host/desc.json)
-   FELUCCA_TOOLS the firmware's tools (tools/wavetableio.py, the wavetable conversion's reference)
    FELUCCA_ROOT  the Felucca tree with a ./build.sh build (the package check) */
 const DESC = process.env.FELUCCA_DESC || join(HERE, "../build/host/desc.json");
 const FM4J = process.env.FELUCCA_FM4 || join(HERE, "testdata/fm4.json");
-const TOOLS = process.env.FELUCCA_TOOLS || join(HERE, "../tools");
 const FW_ROOT = process.env.FELUCCA_ROOT || join(HERE, "..");
 
 /* ------------------------------------------------------------ editor protocol --- */
 const html = readFileSync(join(HERE, "editor.html"), "utf8");
 const proto = html.slice(html.indexOf("/*PROTO-BEGIN*/"), html.indexOf("/*PROTO-END*/"));
 const E = vm.runInNewContext(proto + `
-;({ frame, unframe, parse, req, Link, parseWav, resample, makeMockDevice, CMD, SMP, crc32, WT, wtBuild, wtTableCycles, wtMedleyCycles, wtWav, wavFrameSize,
+;({ frame, unframe, parse, req, Link, makeMockDevice, CMD, crc32,
    UP, bank, bankPutRecord, patchFileTarget, firmwareAtLeast, capturePatch, auditionPatch, startWatch, libraryFile, readLibraryFile, paramKeys, upName,
    mixer, parseNotes, parseHits, hitsText, LANE_NOTE, LANE_OF, readDevicePreferences, devicePresetRows, engineOrder, ENGINE_ORDER, aliasOf, fmtValue, FM6, enumShown, F,
    MOTION_PROTO, P_IORD,
@@ -349,27 +341,6 @@ async function editorMock() {
   ok(st.n === 2 && st.notes[1] === 64 && st.vel === 100, "editor: STEP_SET");
   const pj = E.parse[E.CMD.PROJECT](await rq(E.req.project(1, 2), { timeout: 4000, retries: 0 }));
   ok(pj.used === 1, "editor: PROJECT save");
-  /* the USR slots are wavetables only: an FSMP (sample) header is refused and the slot stays empty */
-  const fsmp = new Uint8Array(480), fv = new DataView(fsmp.buffer);
-  fv.setUint32(0, 0x504D5346, true); fv.setUint16(4, 1, true); fsmp[6] = 1;
-  const empty = E.parse[E.CMD.SMP_INFO](await rq(E.req.smpInfo()));
-  ok(!empty.slots[0].wt && empty.slots[0].name === "", "editor: SMP_INFO reports an empty slot");
-  const fsmpEnd = E.parse[E.CMD.SMP_END](await rq(E.req.smpEnd(0, fsmp), { timeout: 2000, retries: 0 }));
-  ok(fsmpEnd.rc === 2, "editor: an FSMP sample header is refused (the slots are wavetables)");
-  /* a wavetable upload shares SMP BEGIN/WRITE/END and the slot: FWT1 header, PCM, CRC, header last */
-  const wtb = E.wtBuild(E.wtTableCycles(wtWavBytes(2048, 4, (i, f) => Math.sin(2 * Math.PI * (i % 2048) / 2048 * (1 + f % 2))), 16), "WTT");
-  let rcw = E.parse[E.CMD.SMP_BEGIN](await rq(E.req.smpBegin(2), { timeout: 1000, retries: 0 })).rc;
-  for (let off = 0; off < wtb.data.length && !rcw; off += 256) {
-    rcw = E.parse[E.CMD.SMP_WRITE](await rq(E.req.smpWrite(2, E.SMP.DATA_OFF + off, wtb.data.subarray(off, off + 256)), { timeout: 1000 })).rc;
-  }
-  rcw = rcw || E.parse[E.CMD.SMP_END](await rq(E.req.smpEnd(2, wtb.hdr), { timeout: 2000, retries: 0 })).rc;
-  const si3 = E.parse[E.CMD.SMP_INFO](await rq(E.req.smpInfo()));
-  ok(rcw === 0 && si3.slots[2].wt && si3.slots[2].name === "WTT" && si3.slots[2].kib === 16,
-    "editor: wavetable upload (FWT1, bit 5, name, KiB)");
-  const wr = E.parse[E.CMD.SMP_WRITE](await rq(E.req.smpWrite(2, E.SMP.DATA_OFF, Uint8Array.of(1)), { timeout: 1000 }));
-  ok(wr.rc === 4, "editor: a published wavetable refuses writes until SMP_BEGIN");
-  const fsmpOver = E.parse[E.CMD.SMP_END](await rq(E.req.smpEnd(2, fsmp), { timeout: 2000, retries: 0 }));
-  ok(fsmpOver.rc === 2, "editor: an FSMP header cannot overwrite a wavetable without SMP_BEGIN");
   /* a device that never answers */
   const dead = new E.Link(() => {}, { timeout: 30 });
   const err = await dead.request(E.req.info(), { retries: 1 }).then(() => null, (e) => e.message);
@@ -1677,9 +1648,9 @@ async function editorSessions() {
        setDevice: d => { dev = d; }, count: () => busy })`, {
     Date, Error,
     $: id => { if (!nodes.has(id)) nodes.set(id, {}); return nodes.get(id); },
-    CMD: { INFO: 1, PROJECT: 2, SMP_INFO: 3, DUMP: 4 },
-    parse: { 1: r => r, 2: () => ({ used: false }), 3: () => ({}), 4: r => r },
-    req: { info: () => "info", project: () => "project", smpInfo: () => "sample", dump: () => "dump" },
+    CMD: { INFO: 1, PROJECT: 2, DUMP: 4 },
+    parse: { 1: r => r, 2: () => ({ used: false }), 4: r => r },
+    req: { info: () => "info", project: () => "project", dump: () => "dump" },
     paramKeys: noop, libAdopt: () => { adoptStarted?.(); return adopted || Promise.resolve(); },
     buildUI: () => { shown++; }, renderPanels: noop, loadSteps: noop,
     startWatch: async () => false, renderLive: noop, renderLib: noop,
@@ -1768,7 +1739,7 @@ function editorTabs() {
   const tabs = [...html.matchAll(/<button role="tab" data-tab="(\w+)"/g)].map((x) => x[1]);
   const panels = [...html.matchAll(/<section class="panel" id="p-(\w+)" data-tab="(\w+)"/g)].map((x) => [x[1], x[2]]);
   const TABS = JSON.parse((/const TABS = (\[[^\]]*\]);/.exec(html) || [])[1] || "[]");
-  ok(tabs.length === 8 && js(tabs) === js(TABS) && js(panels.map((x) => x[1])) === js(TABS) && panels.every(([a, b]) => a === b),
+  ok(tabs.length === 7 && js(tabs) === js(TABS) && js(panels.map((x) => x[1])) === js(TABS) && panels.every(([a, b]) => a === b),
     `editor: ${tabs.length} tabs, one panel each (${tabs.join(" ")})`);
   ok(/localStorage\.setItem\(TAB_KEY/.test(html) && /try \{ localStorage/.test(html) && /history\.replaceState\([^)]*"#" \+ name\)/.test(html)
     && /addEventListener\("hashchange"/.test(html), "editor: last tab in localStorage (try/catch) and in the URL hash");
@@ -1777,7 +1748,7 @@ function editorTabs() {
   const TEXT = vm.runInNewContext(tb.replace("const TEXT =", "(") + ")");
   const ja = new Set(Object.keys(TEXT.ja)), en = new Set(Object.keys(TEXT.en));
   const used = new Set([...html.matchAll(/data-t="(\w+)"|\bt\("(\w+)"\)|sayK\("(\w+)"|hint = "(\w+)"/g)].map((x) => x[1] || x[2] || x[3] || x[4]));
-  for (const k of ["needDevice", "smpNone", "bankConnect", "bankNone", "selectedTrack", "selectTrack", "notesHelp", "live", "polling"]) used.add(k);
+  for (const k of ["needDevice", "bankConnect", "bankNone", "selectedTrack", "selectTrack", "notesHelp", "live", "polling"]) used.add(k);
   const miss = [...used].filter((k) => !ja.has(k) || !en.has(k));
   const odd = [...ja].filter((k) => !en.has(k)).concat([...en].filter((k) => !ja.has(k)));
   ok(!miss.length && !odd.length, `editor: every string in ja and en (${used.size} used${miss.length ? ", missing " + miss : ""}${odd.length ? ", one language only " + odd : ""})`);
@@ -1801,56 +1772,6 @@ function editorIcons() {
   ok(ttf && ttf.readUInt32BE(0) === 0x00010000 && existsSync(join(HERE, "FUKIAI-LICENSE.txt")) && html.includes('href="FUKIAI-LICENSE.txt"'),
     "editor: fukiai.ttf and FUKIAI-LICENSE.txt next to editor.html");
   ok(/html:not\(\.fk\) \.ic \{ display: none; \}/.test(html) && html.includes('classList.add("fk")'), "editor: icons hidden until the font has loaded");
-}
-
-/* wavetable conversion: the FWT1 layout, medley, .wav export, and the JS/Python ports agree */
-function wtWavBytes(fs, frames, f) {
-  const n = fs * frames, data = Buffer.alloc(n * 4);
-  for (let i = 0; i < n; i++) data.writeFloatLE(f(i, Math.floor(i / fs)), i * 4);
-  const fmt = Buffer.alloc(16);
-  fmt.writeUInt16LE(3, 0); fmt.writeUInt16LE(1, 2); fmt.writeUInt32LE(44100, 4);
-  fmt.writeUInt32LE(44100 * 4, 8); fmt.writeUInt16LE(4, 12); fmt.writeUInt16LE(32, 14);
-  const clm = Buffer.from(`<!>${fs} 01000000 wavetable (test)\0`, "latin1");
-  const chunk = (id, b) => Buffer.concat([Buffer.from(id, "latin1"), Buffer.from(Uint32Array.of(b.length).buffer), b,
-    Buffer.alloc(b.length & 1)]);
-  const body = Buffer.concat([Buffer.from("WAVE"), chunk("fmt ", fmt), chunk("clm ", clm), chunk("data", data)]);
-  return Buffer.concat([Buffer.from("RIFF"), Buffer.from(Uint32Array.of(body.length).buffer), body]);
-}
-
-function wavetableMatch() {
-  const dir = scratch("felucca-wt-");
-  const buf = wtWavBytes(2048, 32, (i, f) => {
-    const x = 2 * Math.PI * (i % 2048) / 2048;
-    return 0.8 * Math.sin(x * (1 + f % 3)) + 0.3 * Math.sin(x * 3);
-  });
-  const cycles = E.wtTableCycles(buf, 16);
-  const js = E.wtBuild(cycles, "WT TEST");
-  const dv = new DataView(js.hdr.buffer, js.hdr.byteOffset, js.hdr.byteLength);
-  ok(cycles.length === 16 && dv.getUint32(0, true) === E.WT.MAGIC && dv.getUint16(4, true) === 1 &&
-     dv.getUint16(6, true) === 16 && js.hdr[8] === 10 && js.hdr[9] === 3 && js.data.length === 65280 &&
-     dv.getUint32(20, true) === js.data.length && dv.getUint32(24, true) === E.crc32(js.data),
-    "wavetables: FWT1 header (16 frames, 1024 base, mips, CRC)");
-  let peak = 0, dc = 0;
-  const jv0 = new DataView(js.data.buffer, js.data.byteOffset);
-  for (let i = 0; i < js.data.length / 2; i++) peak = Math.max(peak, Math.abs(jv0.getInt16(i * 2, true)));
-  for (let i = 0; i < 1024; i++) dc += jv0.getInt16(i * 2, true);
-  ok(peak === E.WT.PEAK && Math.abs(dc / 1024) < 100, `wavetables: peak ${peak}, frame 0 DC ${(dc / 1024).toFixed(1)}`);
-  const med = E.wtBuild(E.wtMedleyCycles([buf, buf], 0, 16), "MEDLEY");
-  ok(med.frames === 2 && med.data.length === 8160 && med.name === "MEDLEY", "wavetables: medley = one cycle per file");
-  const out = E.wtWav(cycles);
-  ok(E.wavFrameSize(out) === 2048 && out.length === 12 + 24 + 46 + 8 + 16 * 2048 * 4,
-    "wavetables: .wav export is 16 frames x 2048, clm 2048");
-  if (existsSync(join(TOOLS, "wavetableio.py"))) {
-    writeFileSync(join(dir, "in.wav"), buf);
-    pyRun(join(TOOLS, "wavetableio.py"), "--name", "WT TEST", "--out", join(dir, "py"), join(dir, "in.wav"));
-    const pyHdr = readFileSync(join(dir, "py.hdr")), pyData = readFileSync(join(dir, "py.bin"));
-    let maxd = 0, sameHdr = pyHdr.length === 480 && eq(pyHdr.subarray(0, 32), js.hdr.subarray(0, 32));
-    const jv = new DataView(js.data.buffer, js.data.byteOffset), pv = new DataView(pyData.buffer, pyData.byteOffset);
-    for (let i = 0; i < Math.min(js.data.length, pyData.length) / 2; i++)
-      maxd = Math.max(maxd, Math.abs(jv.getInt16(i * 2, true) - pv.getInt16(i * 2, true)));
-    ok(sameHdr && js.data.length === pyData.length && maxd <= 2,
-      `wavetables: editor == wavetableio.py (${js.data.length} B, max sample diff ${maxd})`);
-  } else console.log("wavetables: editor == wavetableio.py (no FELUCCA_TOOLS)        skip");
 }
 
 /* ------------------------------------------------------- packages: JS == Python --- */
@@ -1985,7 +1906,6 @@ await editorFm4();
 editorLayout();
 editorTabs();
 editorIcons();
-wavetableMatch();
 await packages();
 await updater();
 console.log(failed ? `WEB TESTS FAILED (${failed})` : "web tests passed");

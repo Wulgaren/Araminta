@@ -33,7 +33,6 @@
 #endif
 
 static uint8_t nor[0x100000];            /* the SPI NOR (erased: 0xFF) */
-#define SMP_USER_XIP(k) ((const uint8_t *)nor + SMP_USER_BASE + (k) * SMP_USER_SIZE)   /* eng_wt.c */
 #define main hostsim_main
 #include "../../tests/hostsim.c"
 #undef main
@@ -396,7 +395,7 @@ EXPORT void web_boot(void)
 /* The page passes one backup object through web_bk_buf; the firmware's own commit path stores it, so the
  * emulator ends up with the records a device would have. 0 = ok, 1 = unknown id, 2 = too large,
  * 3 = the flash refused, 4 = a retired object this build will not migrate. */
-static uint8_t web_bk_buf[SMP_USER_SIZE];
+static uint8_t web_bk_buf[ST_PAYLOAD_MAX];
 EXPORT uint32_t web_bk_buf_ptr(void) { return (uint32_t)(uintptr_t)web_bk_buf; }
 EXPORT uint32_t web_bk_buf_size(void) { return sizeof web_bk_buf; }
 EXPORT uint32_t web_bk_import(uint32_t id, uint32_t len)
@@ -420,13 +419,6 @@ EXPORT uint32_t web_bk_import(uint32_t id, uint32_t len)
         return len ? 4u : 0u;                    /* the FM6 bank of 1.0..1.0.2: current backups carry it empty */
     if (id == 9u)
         return st_save(OBJ_UPFM6, web_bk_buf, len) ? 3u : 0u;
-    if (id >= 32u && id < 32u + SMP_USER_SLOTS) {
-        uint32_t off = SMP_USER_BASE + (id - 32u) * SMP_USER_SIZE, o;
-        for (o = 0; o < SMP_USER_SIZE; o += 4096u)
-            if (st_erase(off + o))
-                return 3u;
-        return len && st_prog(off, web_bk_buf, len) ? 3u : 0u;
-    }
     return 1u;
 }
 /* the live project packed as project_store_t (what a project file carries); 0 = it did not pack */

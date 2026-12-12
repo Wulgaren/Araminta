@@ -2,8 +2,6 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* The firmware editor handler, USB framing and UART recovery against RAM flash.
  * Build with the generated tables and the same flags as hostsim.c. */
-static unsigned char host_samples[3][0x14000];
-#define SMP_USER_XIP(k) host_samples[k]
 #define FELUCCA_OTA 1
 #define FELUCCA_FLASH 0
 #define FELUCCA_VERSION "TEST"
@@ -12,7 +10,7 @@ static unsigned char host_samples[3][0x14000];
 #include "hostsim.c"
 #undef main
 
-static uint32_t host_progress = 1, host_erases, host_writes;
+static uint32_t host_progress = 1;
 static uint8_t host_wire[4096];
 static uint32_t host_wire_n;
 static void host_drain(void)
@@ -50,17 +48,6 @@ static void panel_setup(void) {}
 project_store_t proj_slot[4];
 
 static uint32_t flash_ok = 1;
-static void audio_silence(void) {}
-static void fl_inval(uint32_t off, uint32_t n) { (void)off; (void)n; }
-static uint8_t *host_flash_ptr(uint32_t off) { return &host_samples[0][0] + off - SMP_USER_BASE; }
-static int fl_erase4k(uint32_t off, uint32_t *took)
-{
-    memset(host_flash_ptr(off), 0xFF, 4096); *took = 0; host_erases++; return 0;
-}
-static int fl_write(uint32_t off, const void *p, uint32_t n)
-{
-    memcpy(host_flash_ptr(off), p, n); host_writes++; return 0;
-}
 static int st_read(uint32_t off, void *p, uint32_t n) { (void)off; (void)p; (void)n; return -1; }
 static int st_prog(uint32_t off, const void *p, uint32_t n) { (void)off; (void)p; (void)n; return -1; }
 static int st_erase(uint32_t off) { (void)off; return -1; }
@@ -81,7 +68,7 @@ static void reset(void)
     memset(&favorites, 0, sizeof favorites); memset(&settings, 0, sizeof settings); settings_init();
     memset(proj_slot, 0, sizeof proj_slot); memset(up_bank, 0, sizeof up_bank);
     memset(&um, 0, sizeof um);
-    host_progress = 1; host_erases = host_writes = host_wire_n = 0;
+    host_progress = 1; host_wire_n = 0;
     transport_req = panic_req = 0; sx_ready = sx_collect = sx_busy = 0;
     so_r = so_w = mi_r = mi_w = 0; midi_in_overflow = 0; usb.config = 1;
     for (i = 0; i < G_COUNT; i++) song.g[i] = GP[i].def;
@@ -615,162 +602,17 @@ static int steps(void)
     return bad;
 }
 
-static int samples(void)
+/* a flash write the audio ISR cannot be stopped for is refused (the preset commands' STOP path) */
+static int preset_flash_stop(void)
 {
-    uint8_t a[640] = {0}, data[257], short_group[] = {0, 0, 4, 0, 1};
-    uint32_t n, i;
+    uint8_t a[2] = {0, 0};
     int bad = 0;
-    reset(); memset(host_samples, 0, sizeof host_samples);
-    for (i = 0; i < sizeof data; i++) data[i] = (uint8_t)(i * 37u);
+    reset();
     song.playing = 1; host_progress = 0;
-    bad += check("sample erase waits for STOP and refuses a stalled audio ISR",
-                 request(ED_SMP_BEGIN, a, 1) == 8u && host_wire[6] != 0 && !host_erases && song.playing);
-    host_progress = 1;
-    bad += check("sample erase stops transport before touching flash",
-                 request(ED_SMP_BEGIN, a, 1) == 8u && !host_wire[6] && host_erases == 1 && !song.playing);
-    a[0] = 0; a[1] = 0; a[2] = 4; a[3] = 0;
-    n = pack7(data, 257, a + 4) + 4u;
-    bad += check("257 decoded sample bytes are rejected without a truncated write",
-                 request(ED_SMP_WRITE, a, n) == 11u && host_wire[9] == 1 && !host_writes);
-    bad += check("a dangling packed-data mask is rejected",
-                 request(ED_SMP_WRITE, short_group, sizeof short_group) == 11u && host_wire[9] == 1 && !host_writes);
-    n = pack7(data, 256, a + 4) + 4u;
-    transport_req = 1;
-    bad += check("sample writes cancel a pending PLAY before flash access",
-                 request(ED_SMP_WRITE, a, n) == 11u && !host_wire[9] && transport_req != 1u && host_writes == 1);
-    {   /* the slot is wavetable-only now: an FSMP sample header is refused and leaves it empty */
-        uint8_t fh[480] = {0};
-        smp_wt_hdr_t w;
-        memcpy(fh, "FSMP", 4);
-        a[0] = 0; n = pack7(fh, sizeof fh, a + 1) + 1u;
-        bad += check("an FSMP sample header is refused (rc 2), nothing programmed",
-                     request(ED_SMP_END, a, n) == 8u && host_wire[6] == 2u && host_writes == 1);
-        request(ED_SMP_INFO, 0, 0);
-        bad += check("SMP_INFO shows the slot empty after the refusal", host_wire[7] == 0u && host_wire[9] == 0u);
-        /* the 256 B written above are still there: a wavetable to the same slot publishes */
-        memset(&w, 0, sizeof w);
-        w.magic = SMP_WT_MAGIC; w.version = SMP_WT_VERSION; w.frames = 2u;
-        w.base_log2 = 4u; w.mip_last_log2 = 3u;
-        w.data_len = w.frames * smp_wt_stride(&w) * 2u;
-        w.crc = st_crc32(data, w.data_len);
-        memset(fh, 0, sizeof fh); memcpy(fh, &w, sizeof w);
-        a[0] = 0; n = pack7(fh, sizeof fh, a + 1) + 1u;
-        bad += check("a wavetable to the same slot publishes",
-                     request(ED_SMP_END, a, n) == 8u && !host_wire[6] &&
-                     smp_wt_ok((const smp_wt_hdr_t *)host_samples[0]));
-    }
-    song.playing = 1; host_progress = 0; a[0] = 0; a[1] = 0;
     bad += check("user-preset STORE does not mutate RAM when audio cannot stop",
                  request(ED_UP_STORE, a, 2) == 8u && host_wire[6] == 2 && !up_used(0));
     bad += check("user-preset ERASE reports failure when audio cannot stop",
                  request(ED_UP_ERASE, a, 1) == 8u && host_wire[6] == 2);
-    return bad;
-}
-
-/* a wavetable upload shares the sample protocol and slot: FWT1 header, PCM data, CRC, header last */
-static int wavetable_slot(void)
-{
-    enum { WD = 8160 };                                 /* 2 frames x 1024 (+ mips) */
-    uint8_t a[640], hdr[480], data[WD];
-    smp_wt_hdr_t w;
-    uint32_t i, n, off, len;
-    int bad = 0, ok;
-    reset();
-    memset(host_samples, 0, sizeof host_samples);
-    memset(&w, 0, sizeof w);
-    w.magic = SMP_WT_MAGIC; w.version = SMP_WT_VERSION; w.frames = 2u;
-    w.base_log2 = SMP_WT_BASE_LOG2; w.mip_last_log2 = SMP_WT_MIP_LAST_LOG2;
-    memcpy(w.name, "WTEST", 5);
-    w.data_len = w.frames * smp_wt_stride(&w) * 2u;
-    for (i = 0; i < w.data_len; i++) data[i] = (uint8_t)(i * 13u + 7u);
-    w.crc = st_crc32(data, w.data_len);
-    a[0] = 1u;
-    bad += check("wavetable: BEGIN erases the slot", request(ED_SMP_BEGIN, a, 1) == 8u && !host_wire[6]);
-    for (off = 0; off < w.data_len; off += 256u) {
-        len = w.data_len - off > 256u ? 256u : w.data_len - off;
-        a[0] = 1u;                                                     /* slot 1: USR2 */
-        a[1] = (uint8_t)((off + 512u) & 127u);
-        a[2] = (uint8_t)(((off + 512u) >> 7) & 127u);
-        a[3] = (uint8_t)(((off + 512u) >> 14) & 127u);
-        n = pack7(data + off, len, a + 4) + 4u;
-        if (request(ED_SMP_WRITE, a, n) != 11u) break;
-        if (host_wire[9]) break;
-    }
-    bad += check("wavetable: PCM writes pass", off >= w.data_len);
-    memset(hdr, 0, sizeof hdr);
-    memcpy(hdr, &w, sizeof w);
-    a[0] = 1u;
-    n = pack7(hdr, sizeof hdr, a + 1) + 1u;
-    bad += check("wavetable: END validates the data CRC and publishes FWT1",
-                 request(ED_SMP_END, a, n) == 8u && !host_wire[6] &&
-                 smp_wt_ok((const smp_wt_hdr_t *)host_samples[1]));
-    /* SMP_INFO: slot 1 is a wavetable (bit 5), named WTEST, 8 KiB; its low bits are not a zone count */
-    request(ED_SMP_INFO, 0, 0);
-    ok = host_wire[5] == 3u;
-    i = 7;
-    for (int k = 0; k < 3; k++) {
-        uint8_t z = host_wire[i++];
-        char nm[9] = {0};
-        int j;
-        for (j = 0; j < 8 && host_wire[i]; j++) nm[j] = (char)host_wire[i++];
-        i++;                                                           /* the terminating 0 */
-        if (k == 1u)
-            ok &= z == SMP_USR_WT && !strcmp(nm, "WTEST") && host_wire[i] == 8u;
-        else
-            ok &= z == 0u && host_wire[i] == 0u;
-        i++;
-    }
-    bad += check("wavetable: SMP_INFO reports bit 5, the name, 8 KiB (not sample zones)", ok);
-    bad += check("wavetable: repeated identical END does not rewrite",
-                 request(ED_SMP_END, a, n) == 8u && !host_wire[6]);
-    hdr[12] = 'X';
-    n = pack7(hdr, sizeof hdr, a + 1) + 1u;
-    bad += check("wavetable: a published table needs BEGIN before a different header",
-                 request(ED_SMP_END, a, n) == 8u && host_wire[6] == 2u);
-    {   /* a write to a published wavetable is refused like a published sample */
-        uint8_t one[8];
-        one[0] = 1u; one[1] = 0u; one[2] = 4u; one[3] = 0u;
-        n = pack7((const uint8_t *)"Z", 1, one + 4) + 4u;
-        bad += check("wavetable: SMP_WRITE refuses a published slot (rc 4)",
-                     request(ED_SMP_WRITE, one, n) == 11u && host_wire[9] == 4u);
-    }
-    {   /* an FSMP header cannot replace a wavetable without BEGIN */
-        memset(hdr, 0, sizeof hdr);
-        memcpy(hdr, "FSMP", 4);
-        a[0] = 1u;
-        n = pack7(hdr, sizeof hdr, a + 1) + 1u;
-        bad += check("wavetable: a sample header cannot overwrite it without BEGIN",
-                     request(ED_SMP_END, a, n) == 8u && host_wire[6] == 2u);
-    }
-    {   /* the geometry the format allows: 40 x 512 also fits one slot */
-        smp_wt_hdr_t t;
-        memset(&t, 0, sizeof t);
-        t.magic = SMP_WT_MAGIC; t.version = SMP_WT_VERSION; t.frames = 40u;
-        t.base_log2 = 9u; t.mip_last_log2 = 3u;
-        t.data_len = t.frames * smp_wt_stride(&t) * 2u;
-        bad += check("wavetable: a 40 x 512 header fits (81,280 B); a bad length or frame count does not",
-                     smp_wt_ok(&t) && (t.data_len++, !smp_wt_ok(&t)) && (t.data_len--, t.frames = 65, !smp_wt_ok(&t)));
-    }
-    {   /* wrong CRC: BEGIN + data, then END refuses and nothing is published */
-        w.data_len = 2u * smp_wt_stride(&w) * 2u;
-        a[0] = 1u;
-        request(ED_SMP_BEGIN, a, 1);
-        for (off = 0; off < w.data_len; off += 256u) {
-            len = w.data_len - off > 256u ? 256u : w.data_len - off;
-            a[0] = 1u; a[1] = (uint8_t)((off + 512u) & 127u);
-            a[2] = (uint8_t)(((off + 512u) >> 7) & 127u); a[3] = (uint8_t)(((off + 512u) >> 14) & 127u);
-            n = pack7(data + off, len, a + 4) + 4u;
-            request(ED_SMP_WRITE, a, n);
-        }
-        memset(hdr, 0, sizeof hdr);
-        memcpy(hdr, &w, sizeof w);
-        hdr[24] ^= 1u;                                                 /* crc */
-        a[0] = 1u;
-        n = pack7(hdr, sizeof hdr, a + 1) + 1u;
-        bad += check("wavetable: a bad data CRC leaves the slot empty",
-                     request(ED_SMP_END, a, n) == 8u && host_wire[6] == 3u &&
-                     !smp_wt_ok((const smp_wt_hdr_t *)host_samples[1]));
-    }
     return bad;
 }
 
@@ -1587,7 +1429,7 @@ static int alloc_preserves_cgld(void)
 int main(void)
 {
     int bad = preferences() + motion_locks() + dump_order() + slown_descriptor() + pitch_locks() + bend_automation() +
-              matrix_edits_preserve_fx_locks() + editor_fx_order() + framing() + dispatch() + uart_recovery() + steps() + samples() + wavetable_slot() + song_protocol() + malformed_saves() +
+              matrix_edits_preserve_fx_locks() + editor_fx_order() + framing() + dispatch() + uart_recovery() + steps() + preset_flash_stop() + song_protocol() + malformed_saves() +
               fm6_patches() + user_preset_roundtrip() + matrix_protocol() + live_sync() + usb_burst() + menu_protocol() + drum_kit_retired() +
               alloc_preserves_cgld();
     printf("%s\n", bad ? "EDITOR TEST FAILED" : "editor test passed");

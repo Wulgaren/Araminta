@@ -2,8 +2,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only
      Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
      Copyright (C) 2026 Wulgaren -->
-<!-- Wavetable conversion and slot upload.
-     Felucca web editor. One file, no libraries. Protocol: EDITOR_PROTOCOL.md.
+<!-- Felucca web editor. One file, no libraries. Protocol: EDITOR_PROTOCOL.md.
      Add ?mock=1 to the URL to use a built-in simulated device. -->
 <html lang="ja">
 <head>
@@ -72,12 +71,6 @@
     #steps input[type=number] { width: 42px; }
     #steps th, #steps td { padding-right: 3px; }
   }
-  .smp { margin: 0 0 14px; padding: 6px 0 0; border-top: 1px solid var(--line); }
-  .smp.over { outline: 1px solid var(--fg); outline-offset: 2px; }
-  .smp .head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
-  .smp .head b { font-weight: 600; min-width: 40px; }
-  .smp progress { width: 160px; height: 6px; accent-color: var(--fg); }
-  .smp .bad { text-decoration: underline wavy; }
   footer { margin-top: 24px; font-size: 11px; color: var(--dim); }
   .row.pushed .v { font-weight: 600; }
   .row.modrow { grid-template-columns: 16px 1fr 1fr 1fr 52px; }
@@ -175,7 +168,6 @@
       <button role="tab" data-tab="sequencer" data-t="tabSeq" data-ic="symbol_grid"></button>
       <button role="tab" data-tab="tracks" data-t="tabTracks" data-ic="ui_slider_vertical"></button>
       <button role="tab" data-tab="library" data-t="library" data-ic="symbol_books"></button>
-      <button role="tab" data-tab="samples" data-t="samples" data-ic="symbol_waves"></button>
       <button role="tab" data-tab="projects" data-t="projects" data-ic="symbol_folder"></button>
       <button role="tab" data-tab="settings" data-t="tabSettings" data-ic="symbol_cog"></button>
     </nav>
@@ -317,12 +309,6 @@
     </div>
   </section>
 
-  <section class="panel" id="p-samples" data-tab="samples" data-dev hidden>
-    <h2 data-t="samples" data-ic="symbol_waves"></h2>
-    <p class="dim" data-t="smpHelp"></p>
-    <div id="smpslots"></div>
-  </section>
-
   <section class="panel" id="p-projects" data-tab="projects" data-dev hidden>
     <h2 data-t="projects" data-ic="symbol_folder"></h2>
     <p class="dim" data-t="projHelp"></p>
@@ -367,7 +353,6 @@
 /* ---------------------------------------------------------------- protocol --- */
 const HDR = [0x7D, 0x46, 0x4C];
 const CMD = { INFO: 1, GET: 2, SET: 3, DUMP: 4, DESC: 5, STEP_GET: 6, STEP_SET: 7, PRESET: 8, PROJECT: 9, NAMES: 10,
-  SMP_BEGIN: 11, SMP_WRITE: 12, SMP_END: 13, SMP_ERASE: 14, SMP_INFO: 15,
   UP_LIST: 16, UP_GET: 17, UP_PUT: 18, UP_STORE: 19, UP_LOAD: 20, UP_ERASE: 21,
   WATCH: 22, CHANGED: 23, RELOAD: 24, PING: 25, STEP_CHANGED: 26,
   TRACK: 27, TRACK_MIX: 28, TRACK_DUMP: 29, TRACK_STEP: 30,
@@ -467,6 +452,7 @@ const MFX_TSPEED = 41, MFX_TWOW = 42;             /* motion-only TAPE targets re
 const MOTION_LOCK = 0x80;                        /* bit 7 of a record's id byte: a parameter lock */
 const MOTION_PROTO = { MOTION_MAX, MOTION_FILE_MAX, MSEQ_PITCH, MFX_TIME, MFX_DAMP, MFX_TSPEED, MFX_TWOW, MOTION_LOCK };
 const P_IORD = 96;                               /* core.h P_IORD: insert chain order in bits 0..9, SEND flags in 10..15 */
+const parseUpRc = (a) => { const r = new Reader(a); return { slot: r.b(), rc: r.b() }; };   /* UP_PUT / STORE / LOAD / ERASE */
 const parse = {
   [CMD.INFO](a) {
     const r = new Reader(a);
@@ -615,19 +601,6 @@ const parse = {
     try { o.titles.push(r.s(), r.s()); } catch (e) { o.titles = []; }   /* older firmware: no page titles */
     return o;
   },
-  [CMD.SMP_BEGIN](a) { const r = new Reader(a); return { slot: r.b(), rc: r.b() }; },
-  [CMD.SMP_WRITE](a) { const r = new Reader(a); return { slot: r.b(), offset: r.b() | (r.b() << 7) | (r.b() << 14), rc: r.b() }; },
-  [CMD.SMP_END](a) { return parse[CMD.SMP_BEGIN](a); },
-  [CMD.SMP_ERASE](a) { return parse[CMD.SMP_BEGIN](a); },
-  [CMD.SMP_INFO](a) {
-    const r = new Reader(a);
-    const o = { nslots: r.b(), slotKiB: r.b(), slots: [] };
-    for (let i = 0; i < o.nslots; i++) {
-      const wt = !!(r.b() & 0x20);                   /* bit 5: a wavetable; anything else is empty */
-      o.slots.push({ wt, name: r.s(), kib: r.b() });
-    }
-    return o;
-  },
   [CMD.UP_LIST](a) {
     const r = new Reader(a);
     const o = { start: r.b(), count: r.b(), total: r.b(), slots: [] };
@@ -647,10 +620,10 @@ const parse = {
       o.mx = Array.from({ length: 12 }, (_, i) => r.b() - (i % 3 === 2 ? 64 : 0));
     return o;
   },
-  [CMD.UP_PUT](a) { return parse[CMD.SMP_BEGIN](a); },
-  [CMD.UP_STORE](a) { return parse[CMD.SMP_BEGIN](a); },
-  [CMD.UP_LOAD](a) { return parse[CMD.SMP_BEGIN](a); },
-  [CMD.UP_ERASE](a) { return parse[CMD.SMP_BEGIN](a); },
+  [CMD.UP_PUT](a) { return parseUpRc(a); },
+  [CMD.UP_STORE](a) { return parseUpRc(a); },
+  [CMD.UP_LOAD](a) { return parseUpRc(a); },
+  [CMD.UP_ERASE](a) { return parseUpRc(a); },
   [CMD.WATCH](a) { return { on: new Reader(a).b() }; },
   /* MATRIX's reply and push: the track, then its eight slots' SRC, DST, AMT (slot * 3 + field; AMT sent + 64) */
   [CMD.MATRIX](a) {
@@ -744,11 +717,6 @@ const req = {
     return [CMD.MOTION, [track, ...body]];
   },
   names: (e) => [CMD.NAMES, [e & 0x7F]],
-  smpBegin: (s) => [CMD.SMP_BEGIN, [s & 0x7F]],
-  smpWrite: (s, off, bytes) => [CMD.SMP_WRITE, [s & 0x7F, off & 0x7F, (off >> 7) & 0x7F, (off >> 14) & 0x7F, ...fsmpPack7(bytes)]],
-  smpEnd: (s, hdr) => [CMD.SMP_END, [s & 0x7F, ...fsmpPack7(hdr)]],
-  smpErase: (s) => [CMD.SMP_ERASE, [s & 0x7F]],
-  smpInfo: () => [CMD.SMP_INFO, []],
   upList: (start, count) => [CMD.UP_LIST, [start & 0x7F, Math.max(1, Math.min(UP.LIST_MAX, count | 0))]],
   upGet: (s) => [CMD.UP_GET, [s & 0x7F]],
   /* patch: {engine, name, p: P_COUNT values [, cat, mx]}; the 32 pattern bytes are reserved (sent zero) */
@@ -800,9 +768,7 @@ function replyMatches(cmd, args, a) {
     case CMD.FAV_GET: case CMD.FAV_SET:
       return ![0, 3, 4].includes(a[0]) || (a[1] === args[0] && a[2] === args[1] && a[3] === args[2] && a[4] === args[3]);
     case CMD.GET: case CMD.SET: case CMD.DESC: return a[0] === args[0] && a[1] === args[1];
-    case CMD.STEP_GET: case CMD.STEP_SET: case CMD.NAMES:
-    case CMD.SMP_BEGIN: case CMD.SMP_END: case CMD.SMP_ERASE: return a[0] === args[0];
-    case CMD.SMP_WRITE: return a[0] === args[0] && a[1] === args[1] && a[2] === args[2] && a[3] === args[3];
+    case CMD.STEP_GET: case CMD.STEP_SET: case CMD.NAMES: return a[0] === args[0];
     case CMD.SONG: return a[0] === args[0];
     case CMD.FM6_GET: case CMD.FM6_PUT: return a[0] === args[0] && a[1] === args[1];
     case CMD.FM6_ERASE: return a[0] === args[0];
@@ -945,286 +911,12 @@ function fmtValue(d, v) {
   }
 }
 
-/* ---------------------------------------------------------- user slots --- */
-/* The three USR slots hold wavetables (FWT1); the sample format (FSMP) is refused by this firmware. */
-const SMP = { SLOT_SIZE: 0x14000, DATA_OFF: 512 };
-SMP.MAX_DATA = SMP.SLOT_SIZE - SMP.DATA_OFF;
-
-/* groups of up to 7 bytes, each preceded by their top bits: the SMP_WRITE / SMP_END packing (EDITOR_PROTOCOL.md
-   "pack7"). Not fm1ota.js's sysexPack7, which is the update protocol's bit-stream packing. */
-function fsmpPack7(b) {
-  const out = [];
-  for (let i = 0; i < b.length; i += 7) {
-    const g = Array.from(b.slice(i, i + 7));
-    out.push(g.reduce((m, x, j) => m | (((x >> 7) & 1) << j), 0));
-    for (const x of g) out.push(x & 0x7F);
-  }
-  return out;
-}
-function fsmpUnpack7(a) {
-  const out = [];
-  for (let i = 0; i < a.length; i += 8) {
-    const top = a[i];
-    for (let j = 0; j < 7 && i + 1 + j < a.length; j++) out.push(a[i + 1 + j] | (((top >> j) & 1) << 7));
-  }
-  return Uint8Array.from(out);
-}
-
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
   return t;
 })();
 function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
-
-/* WAV: PCM 8/16/24/32 or float, any channel count, mixed to mono -> {sr, x} (wavetableio.read_any_wav) */
-function parseWav(buf) {
-  const d = new Uint8Array(buf), v = new DataView(d.buffer, d.byteOffset, d.byteLength);
-  const id = (i) => String.fromCharCode(d[i], d[i + 1], d[i + 2], d[i + 3]);
-  if (d.length < 12 || id(0) !== "RIFF" || id(8) !== "WAVE") throw new Error("not a WAV file");
-  let i = 12, fmt = null, data = null;
-  while (i + 8 <= d.length) {
-    const cid = id(i), n = v.getUint32(i + 4, true);
-    if (cid === "fmt ") {
-      let tag = v.getUint16(i + 8, true);
-      const ch = v.getUint16(i + 10, true), sr = v.getUint32(i + 12, true), bits = v.getUint16(i + 22, true);
-      if (tag === 0xFFFE) tag = v.getUint16(i + 32, true);
-      fmt = { tag, ch, sr, bits };
-    } else if (cid === "data") {
-      data = [i + 8, Math.min(d.length, i + 8 + n)];
-      break;
-    }
-    i += 8 + n + (n & 1);
-  }
-  if (!fmt || !data) throw new Error("WAV without fmt/data");
-  const { tag, ch, sr, bits } = fmt, bps = bits >> 3, frame = bps * ch;
-  if (!(tag === 1 || tag === 3) || !bps || !ch) throw new Error("unsupported WAV format");
-  const nfr = Math.floor((data[1] - data[0]) / frame), x = new Float64Array(nfr);
-  for (let f = 0; f < nfr; f++) {
-    let acc = 0;
-    for (let c = 0; c < ch; c++) {
-      const o = data[0] + f * frame + c * bps;
-      let s;
-      if (tag === 3) s = bps === 4 ? v.getFloat32(o, true) : v.getFloat64(o, true);
-      else if (bps === 2) s = v.getInt16(o, true) / 32768;
-      else if (bps === 3) s = (((d[o] | (d[o + 1] << 8) | (d[o + 2] << 16)) << 8) >> 8) / 8388608;
-      else if (bps === 4) s = v.getInt32(o, true) / 2147483648;
-      else s = (d[o] - 128) / 128;
-      acc += s;
-    }
-    x[f] = acc / ch;
-  }
-  return { sr, x };
-}
-
-/* wavetableio.resample: moving average over the ratio, then linear interpolation */
-function resample(x, sr, to) {
-  if (sr === to) return Array.from(x);
-  if (sr > to) {
-    const k = Math.max(1, pyRound(sr / to));
-    if (k > 1) {
-      const y = new Array(x.length);
-      for (let i = 0; i < x.length; i++) { let s = 0; for (let j = i; j < Math.min(x.length, i + k); j++) s += x[j]; y[i] = s / k; }
-      x = y;
-    }
-  }
-  const step = sr / to, out = [];
-  let p = 0;
-  while (p < x.length - 1) { const i = Math.floor(p), f = p - i; out.push(x[i] * (1 - f) + x[i + 1] * f); p += step; }
-  return out;
-}
-function pyRound(v) { const f = Math.floor(v), r = v - f; return r > 0.5 ? f + 1 : r < 0.5 ? f : (f % 2 ? f + 1 : f); }
-
-/* ---------------------------------------------------------- wavetables --- */
-/* A Serum wavetable is one WAV: all frames concatenated (usually 2048 samples each), with a `clm`
-   chunk naming the frame size. One USR slot holds one table: 16 frames x 1024 samples + mips, an
-   FWT1 header and int16 PCM (eng_wt.c smp_wt_hdr_t, wt_read). This is the JS port of
-   tools/wavetableio.py; one file -> up to 16 of its frames, or a medley of one cycle per file. */
-const WT = { MAGIC: 0x31545746, HDR_LEN: 32, BASE_LOG2: 10, MIP_LAST_LOG2: 3, MAX_DATA: SMP.MAX_DATA, PEAK: 29490 };
-
-function wavFrameSize(buf) {
-  const d = new Uint8Array(buf), v = new DataView(d.buffer, d.byteOffset, d.byteLength);
-  const id = (i) => String.fromCharCode(d[i], d[i + 1], d[i + 2], d[i + 3]);
-  if (d.length < 12 || id(0) !== "RIFF" || id(8) !== "WAVE") return 0;
-  let i = 12;
-  while (i + 8 <= d.length) {
-    const cid = id(i), n = v.getUint32(i + 4, true);
-    if (cid === "clm ") {
-      const txt = Array.from(d.subarray(i + 8, i + 8 + n), (c) => String.fromCharCode(c)).join("");
-      const m = /<!>\s*(\d+)/.exec(txt);
-      if (m && parseInt(m[1], 10) > 0) return parseInt(m[1], 10);
-    }
-    i += 8 + n + (n & 1);
-  }
-  return 0;
-}
-
-function wtFft(re, im, inverse) {
-  const n = re.length;
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
-  }
-  for (let len = 2; len <= n; len <<= 1) {
-    const ang = 2 * Math.PI / len * (inverse ? 1 : -1);
-    const wr = Math.cos(ang), wi = Math.sin(ang), half = len >> 1;
-    for (let i = 0; i < n; i += len) {
-      let cr = 1, ci = 0;
-      for (let k = 0; k < half; k++) {
-        const ar = re[i + k], ai = im[i + k];
-        const br = re[i + k + half] * cr - im[i + k + half] * ci;
-        const bi = re[i + k + half] * ci + im[i + k + half] * cr;
-        re[i + k] = ar + br; im[i + k] = ai + bi;
-        re[i + k + half] = ar - br; im[i + k + half] = ai - bi;
-        const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr;
-      }
-    }
-  }
-  if (inverse) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
-}
-
-function wtFftResample(x, nOut) {
-  const nIn = x.length;
-  if (nIn === nOut) return Float64Array.from(x);
-  const re = Float64Array.from(x), im = new Float64Array(nIn);
-  wtFft(re, im, false);
-  const or = new Float64Array(nOut), oi = new Float64Array(nOut), scale = nOut / nIn;
-  const keep = Math.min(nIn, nOut) >> 1;
-  or[0] = re[0] * scale; oi[0] = im[0] * scale;
-  for (let k = 1; k < keep; k++) {
-    or[k] = re[k] * scale; oi[k] = im[k] * scale;
-    or[nOut - k] = re[nIn - k] * scale; oi[nOut - k] = im[nIn - k] * scale;
-  }
-  if (nIn < nOut) {
-    const k = nIn >> 1;
-    or[k] = re[k] * scale; oi[k] = im[k] * scale;
-    or[nOut - k] = re[k] * scale; oi[nOut - k] = -im[k] * scale;
-  } else if (nIn === nOut) {
-    or[keep] = re[keep] * scale; oi[keep] = 0;
-  }
-  wtFft(or, oi, true);
-  return or;
-}
-
-function wtCycle(x) {                              /* -> 1024 samples */
-  const n = x.length, base = 1 << WT.BASE_LOG2;
-  if (!n) return new Float64Array(base);
-  if (n === base) return Float64Array.from(x);
-  if ((n & (n - 1)) === 0) return wtFftResample(x, base);
-  let out = resample(Array.from(x), n, base);
-  if (out.length < base) out = out.concat(new Array(base - out.length).fill(0));
-  return Float64Array.from(out.slice(0, base));
-}
-
-function wtPick(count, total) {
-  if (count >= total) return Array.from({ length: total }, (_, i) => i);
-  if (count <= 1) return [0];
-  return Array.from({ length: count }, (_, i) => Math.round(i * (total - 1) / (count - 1)));
-}
-
-/* one table file -> cycles (up to pick frames); a frame is one cycle, 2048 samples in Serum files */
-function wtTableCycles(buf, pick = 16) {
-  const w = parseWav(buf);
-  const fs = wavFrameSize(buf) || (w.x.length >= 2048 && w.x.length % 2048 === 0 ? 2048 : w.x.length);
-  const count = Math.max(1, Math.floor(w.x.length / fs));
-  return wtPick(pick, count).map((j) => Array.from(w.x.subarray(j * fs, (j + 1) * fs)));
-}
-
-/* one cycle (frame `frame`) from each file -> one medley table (up to 16 files) */
-function wtMedleyCycles(bufs, frame = 0, pick = 16) {
-  let list = bufs;
-  if (pick && list.length > pick) list = wtPick(pick, list.length).map((i) => list[i]);
-  return list.slice(0, 16).map((buf) => {
-    const w = parseWav(buf);
-    const fs = wavFrameSize(buf) || (w.x.length >= 2048 && w.x.length % 2048 === 0 ? 2048 : w.x.length);
-    const count = Math.max(1, Math.floor(w.x.length / fs));
-    const j = Math.min(Math.max(0, frame | 0), count - 1);
-    return Array.from(w.x.subarray(j * fs, (j + 1) * fs));
-  });
-}
-
-function wtBuild(cycles, name = "USER") {
-  const base = 1 << WT.BASE_LOG2, levels = WT.BASE_LOG2 - WT.MIP_LAST_LOG2 + 1;
-  const norm = cycles.slice(0, 16).map((c) => {
-    const x = wtCycle(c), m = x.reduce((a, v) => a + v, 0) / x.length;
-    return x.map((v) => v - m);
-  });
-  if (!norm.length) throw new Error("no frames");
-  let peak = 0;
-  for (const x of norm) for (const v of x) peak = Math.max(peak, Math.abs(v));
-  if (!(peak > 0)) throw new Error("silent wavetable");
-  const gain = WT.PEAK / peak, stride = (base << 1) - (1 << WT.MIP_LAST_LOG2);
-  const data = new Uint8Array(norm.length * stride * 2), dv = new DataView(data.buffer);
-  let o = 0;
-  for (const x of norm) {
-    const re = Float64Array.from(x), im = new Float64Array(base);
-    wtFft(re, im, false);
-    let y = x;
-    for (let l = 0; l < levels; l++) {
-      const size = base >> l;
-      if (l) {
-        const or = new Float64Array(base), oi = new Float64Array(base);
-        for (let k = 1; k < size / 2; k++) {
-          or[k] = re[k]; oi[k] = im[k];
-          or[base - k] = re[base - k]; oi[base - k] = im[base - k];
-        }
-        wtFft(or, oi, true);
-        y = new Float64Array(size);
-        for (let i = 0; i < size; i++) y[i] = or[i * (base / size)];
-      }
-      for (const v of y) {
-        dv.setInt16(o, Math.max(-32767, Math.min(32767, pyRound(v * gain))), true);
-        o += 2;
-      }
-    }
-  }
-  if (data.length !== norm.length * stride * 2 || data.length > WT.MAX_DATA)
-    throw new Error("wavetable does not fit a slot");
-  const hdr = new Uint8Array(480), hv = new DataView(hdr.buffer);
-  const nm = String(name).toUpperCase().replace(/[^\x20-\x7E]/g, "").slice(0, 8) || "USER";
-  hv.setUint32(0, WT.MAGIC, true); hv.setUint16(4, 1, true); hv.setUint16(6, norm.length, true);
-  hdr[8] = WT.BASE_LOG2; hdr[9] = WT.MIP_LAST_LOG2;
-  for (let i = 0; i < nm.length; i++) hdr[12 + i] = nm.charCodeAt(i);
-  hv.setUint32(20, data.length, true); hv.setUint32(24, crc32(data), true);
-  return { hdr, data, frames: norm.length, name: nm };
-}
-
-/* the condensed table as a Serum-style float32 .wav (2048 a frame, clm 2048), for reuse elsewhere */
-function wtWav(cycles) {
-  const frames = cycles.map((c) => {
-    const x = wtCycle(c), m = x.reduce((a, v) => a + v, 0) / x.length;
-    return wtFftResample(Float64Array.from(x, (v) => v - m), 2048);
-  });
-  let peak = 0;
-  for (const f of frames) for (const v of f) peak = Math.max(peak, Math.abs(v));
-  if (peak > 0) for (const f of frames) for (let i = 0; i < f.length; i++) f[i] = f[i] / peak * 0.9;
-  const raw = new Uint8Array(frames.length * 2048 * 4), dv = new DataView(raw.buffer);
-  let o = 0;
-  for (const f of frames) for (const v of f) { dv.setFloat32(o, v, true); o += 4; }
-  const fmt = new Uint8Array(16), fv = new DataView(fmt.buffer);
-  fv.setUint16(0, 3, true); fv.setUint16(2, 1, true); fv.setUint32(4, 44100, true);
-  fv.setUint32(8, 44100 * 4, true); fv.setUint16(12, 4, true); fv.setUint16(14, 32, true);
-  const cs = "<!>2048 01000000 wavetable (araminta)\0";
-  const clm = new Uint8Array(cs.length);
-  for (let i = 0; i < cs.length; i++) clm[i] = cs.charCodeAt(i);
-  const chunk = (id, b) => {
-    const out = new Uint8Array(8 + b.length + (b.length & 1));
-    const v = new DataView(out.buffer);
-    for (let i = 0; i < 4; i++) out[i] = id.charCodeAt(i);
-    v.setUint32(4, b.length, true); out.set(b, 8);
-    return out;
-  };
-  const body = [chunk("fmt ", fmt), chunk("clm ", clm), chunk("data", raw)];
-  const n = body.reduce((a, b) => a + b.length, 0) + 4;
-  const out = new Uint8Array(8 + n), ov = new DataView(out.buffer);
-  out.set([82, 73, 70, 70], 0); ov.setUint32(4, n, true);
-  out.set([87, 65, 86, 69], 8);
-  let p = 12;
-  for (const b of body) { out.set(b, p); p += b.length; }
-  return out;
-}
 
 /* -------------------------------------------------------------- librarian --- */
 /* A patch (library entry, user preset):
@@ -2099,11 +1791,11 @@ function makeMockDevice(opt = {}) {
         P("DUBSTEP BASS", [0, 0, 0, 0, 0, 0, 40, 14], [0, 0, 127, 0], 0), P("DUBSTEP RISE", [0, 0, 0, 0, 0, 0, 0, 15], [0, 0, 127, 0], 0)] },
     { name: "-", titles: ["-", "-"], edit: [RETIRE, RETIRE, RETIRE, RETIRE, RETIRE, RETIRE, RETIRE, RETIRE], presets: [] },
     { name: "WAVETABLE", titles: ["OSC A", "OSC B"], edit: [
-        E("WAVE", ["BASIC", "SPECTRAL", "USR1", "USR2", "USR3"], 0),
+        E("WAVE", ["BASIC", "SPECTRAL", "ANALOG", "DIGITAL", "PRISM"], 0),
         D("POS", F.PCT, 0, 127, 0),
         D("FDBK", F.PCT, 0, 127, 0),
         D("B>A", F.PCT, 0, 127, 0),
-        E("WAVE", ["BASIC", "SPECTRAL", "USR1", "USR2", "USR3"], 0),
+        E("WAVE", ["BASIC", "SPECTRAL", "ANALOG", "DIGITAL", "PRISM"], 0),
         D("POS", F.PCT, 0, 127, 0),
         D("LEVEL", F.PCT, 0, 127, 0),
         E("RATIO", ["0.25", "0.5", "0.75", "1", "1.5", "2", "2.5", "3", "4", "5", "6", "8", "12", "16"], 3)],
@@ -2151,7 +1843,6 @@ function makeMockDevice(opt = {}) {
     tracks: [0, 1, 2, 3].map(newTrack), sel: 0, rec: 0,
     g: GP.map((d) => d.def),
     slots: [null, null, null, null], songRows: [], chainPlaying: false, chainRow: 0, chainRemaining: 0,
-    smp: [0, 1, 2].map(() => ({ flash: new Uint8Array(SMP.SLOT_SIZE).fill(0xFF), wt: false, name: "", len: 0, next: SMP.DATA_OFF })),
     bank: new Array(opt.slots || 32).fill(null),     /* user presets: {engine, name, p, fm6 (FM6: its patch)} */
     /* FM6 voice banks 0..3 (homes E7000 / F8000 / F9000 / F4000): valid after first END */
     vbanks: Array.from({ length: 4 }, () => ({ valid: false, name: "", pk: new Array(32).fill(null) })),
@@ -2692,58 +2383,6 @@ function makeMockDevice(opt = {}) {
         b(a[0]); b(ENG[a[0]].presets.length); ENG[a[0]].presets.forEach((p) => s(p.name));
         ENG[a[0]].titles.forEach(s);
         break;
-      /* user wavetable slots: the header is checked like the firmware's ed_smp_end(). An FSMP
-         (sample) header is refused (rc 2): the firmware has no SAMPLE engine or sample slot. */
-      case CMD.SMP_BEGIN: case CMD.SMP_ERASE: {
-        if (a.length < 1 || a[0] >= 3) return null;
-        const u = st.smp[a[0]];
-        if (cmd === CMD.SMP_ERASE) u.flash.fill(0xFF); else u.flash.fill(0xFF, 0, 4096);
-        u.wt = false; u.name = ""; u.len = 0; u.next = SMP.DATA_OFF;
-        b(a[0]); b(0);
-        break;
-      }
-      case CMD.SMP_WRITE: {
-        if (a.length < 5 || a[0] >= 3) return null;
-        const u = st.smp[a[0]], off = a[1] | (a[2] << 7) | (a[3] << 14), dat = fsmpUnpack7(a.slice(4));
-        let rc = 0;
-        if (off < SMP.DATA_OFF || (off & 0xFF) || !dat.length || off + dat.length > SMP.SLOT_SIZE || dat.length > 256) rc = 1;
-        else if (u.wt) rc = 4;                         /* live slot: SMP_BEGIN first (firmware smp_slot_used) */
-        else {
-          if (!(off & 0xFFF)) u.flash.fill(0xFF, off, off + 4096);
-          u.flash.set(dat, off);
-          u.next = off + dat.length;
-        }
-        b(a[0]); b(off); b(off >> 7); b(off >> 14); b(rc);
-        break;
-      }
-      case CMD.SMP_END: {
-        if (a.length < 2 || a[0] >= 3) return null;
-        const u = st.smp[a[0]], hd = fsmpUnpack7(a.slice(1)), dv = new DataView(hd.buffer);
-        let rc = 0;
-        if (hd.length < 480) rc = 2;
-        else if (dv.getUint32(0, true) === WT.MAGIC) {   /* FWT1: a wavetable (eng_wt.c smp_wt_ok) */
-          const frames = dv.getUint16(6, true), base = hd[8], mip = hd[9], len = dv.getUint32(20, true);
-          const stride = base < 32 && mip < base ? (2 ** (base + 1)) - (2 ** mip) : -1;
-          if (!frames || frames > 64 || base < 4 || base > 12 || mip >= base) rc = 2;
-          else if (len !== frames * stride * 2 || len > WT.MAX_DATA) rc = 2;
-          else if (crc32(u.flash.subarray(SMP.DATA_OFF, SMP.DATA_OFF + len)) !== dv.getUint32(24, true)) rc = 3;
-          else {
-            u.flash.set(hd, 0);
-            u.wt = true; u.len = len;
-            u.name = String.fromCharCode(...hd.slice(12, 20)).replace(/\0.*$/, "");
-          }
-        } else rc = 2;                                  /* FSMP or anything else: no sample slots */
-        b(a[0]); b(rc);
-        break;
-      }
-      case CMD.SMP_INFO:
-        b(3); b(SMP.SLOT_SIZE / 1024);
-        st.smp.forEach((u) => {
-          b(u.wt ? 0x20 : 0);
-          s(u.wt ? u.name : "");
-          b(u.wt ? Math.ceil(u.len / 1024) : 0);
-        });
-        break;
       default:
         return null;
     }
@@ -2771,7 +2410,7 @@ function makeMockDevice(opt = {}) {
         const ra = r ? r.slice(5, -1) : [];
         if (r && ((!syncCaps() && ((f.cmd === CMD.SET && f.a[0] === 1 && f.a[1] === G_ENGSEL) || f.cmd === CMD.PRESET))
           || (f.cmd === CMD.PROJECT && f.a[0] === 0 && ra[2]) || (f.cmd === CMD.UP_LOAD && !ra[1]))) reloadPush();
-      }, f.cmd === CMD.SMP_ERASE ? 900 : f.cmd === CMD.SMP_BEGIN ? 120 : flash ? 150 : f.cmd === CMD.SMP_WRITE ? 25 + Math.random() * 10 : 4 + Math.random() * 12);
+      }, flash ? 150 : 4 + Math.random() * 12);
     },
   };
   /* WATCH ends by itself watchMs after the last request */
@@ -3052,9 +2691,9 @@ const TEXT = {
     fm6NeedDevice: "FM-1 を接続すると 6-OP FM の音色を編集してトラックへ送れます。",
     fm6NoFw: "このファームウェアには 6-OP FM（FM6）がありません。Felucca 1.0 以降に更新すると使えます。",
     motion: "オートメーション", motionOn: "再生", motionClear: "オートメーションを消去", motionConfirm: "選択トラックのオートメーションを消しますか？", chance: "確率 %", ratchet: "ラチェット", motionStep: "ステップ", motionParam: "パラメーター", motionValue: "値",
-    backupTitle: "全体バックアップ", backupExport: "バックアップ保存", backupImport: "バックアップ復元", backupHelp: "現在の曲・A〜D・音色バンク・ユーザーサンプル・設定を、このパソコンへ保存。スロットごとの書き出し／読み込みは他のデータを変えません。", backupOld: "全体バックアップには対応版への更新が必要です。", backupConfirm: "全体バックアップを復元しますか？ 現在の曲、保存データとサンプルを置き換えます。USBを抜かないでください。", backupVersion: "このバックアップは {from} のものです。接続中の FM-1 は {to} です。形式が違うとプロジェクトや音色が正しく戻らないことがあります。復元しますか？", backupWorking: "バックアップ処理中 ", backupDone: "バックアップを保存しました", backupRestored: "全体バックアップを復元しました",
+    backupTitle: "全体バックアップ", backupExport: "バックアップ保存", backupImport: "バックアップ復元", backupHelp: "現在の曲・A〜D・音色バンク・設定を、このパソコンへ保存。スロットごとの書き出し／読み込みは他のデータを変えません。", backupOld: "全体バックアップには対応版への更新が必要です。", backupConfirm: "全体バックアップを復元しますか？ 現在の曲と保存データを置き換えます。USBを抜かないでください。", backupVersion: "このバックアップは {from} のものです。接続中の FM-1 は {to} です。形式が違うとプロジェクトや音色が正しく戻らないことがあります。復元しますか？", backupWorking: "バックアップ処理中 ", backupDone: "バックアップを保存しました", backupRestored: "全体バックアップを復元しました",
     projExport: "書き出し", projImport: "読み込み", projExported: "プロジェクトを保存しました: スロット ", projImported: "プロジェクトを読み込みました: スロット ", projConverted: "旧形式・DIGITAL を変換して読み込みました: スロット ",
-    projEmpty: "空のスロットは書き出せません: ", projConfirmImport: "スロット {n} にこのプロジェクトを読み込みますか？ そのスロットだけ置き換えます（他のスロット・バンク・サンプルはそのまま）。",
+    projEmpty: "空のスロットは書き出せません: ", projConfirmImport: "スロット {n} にこのプロジェクトを読み込みますか？ そのスロットだけ置き換えます（他のスロット・バンクはそのまま）。",
     deviceDisplay: "本体の画面",
     deviceDisplayHelp: "FM-1 の画面に反映し、保存します。再生中の変更は停止後に保存されます。",
     devicePresets: "本体のプリセット",
@@ -3096,17 +2735,7 @@ const TEXT = {
     savedSlot: "保存しました: スロット ", loadedSlot: "読み込みました: スロット ", emptySlot: "空のスロットです: ",
     confirmSave: "スロット {n} に上書き保存しますか？", confirmLoad: "スロット {n} を読み込みますか？ 4 トラックすべての音色とシーケンスが置き換わります（元に戻せません）。",
     confirmClear: "シーケンスを全部消しますか？", confirmInit: "音色を初期化しますか？ シーケンスはそのままです（本体の SAVE 長押しで元に戻せます）。",
-    samples: "ウェーブテーブル", smpHelp: "USR1〜3 はそれぞれウェーブテーブル 1 つ。1 ファイルか、フォルダ（最大 16）のメドレー。",
-    smpWavetable: "ウェーブテーブル",
-    smpTableFile: "テーブルファイル…", smpTableFolder: "フォルダ（メドレー）…",
-    erase: "消去", clearList: "リストを消す", remove: "外す",
-    smpUploading: "書き込み中 USR", smpDone: "書き込みました USR",
-    smpFail: "書き込みに失敗しました: ", smpErased: "消去しました USR",
-    wtTitle: "ウェーブテーブル (USR1–3)", wtHelp: "Serum の .wav 1 つが 1 テーブル。1 スロットに 16 フレーム × 1024。フォルダは最大 16 ファイルから 1 周期ずつ（多い場合は均等に選択。ファイル… で指定）。",
-    wtChoose: "テーブルファイル…", wtFolder: "フォルダ（メドレー）…", wtFiles: "メドレー用ファイル…", wtOneTable: "→ 1 テーブル", wtUpload: "テーブルを転送",
-    wtClear: "クリア", wtSaveWav: ".wav を保存", wtFrames: "フレーム", wtInSlot: "テーブル", wtFolderReady: "{n} ファイル → メドレー",
-    wtTable: "テーブル", wtMedleyTo: "メドレー →",
-    confirmErase: "USR{n} を消去しますか？", confirmUpload: "USR{n} に書き込みますか？ 今の内容は消えます。",
+    erase: "消去", remove: "外す",
     layout: "（ファームウェアのパラメーター数が想定と違うため、簡易表示にしています）",
     ctlHelp: "スライダーはクリックしてからホイールか矢印キーで微調整（Shift で 10 ずつ）、ダブルクリックで初期値。",
     live: "● リアルタイム", polling: "○ ポーリング（古いファームウェア）",
@@ -3131,14 +2760,14 @@ const TEXT = {
     badEngine: "このファームウェアにないエンジンです: ", flashFail: "書き込みに失敗しました（rc {rc}）",
     installer: "Araminta インストーラー",
     tabSeq: "シーケンサー", tabTracks: "トラック", tabSettings: "設定",
-    needDevice: "FM-1 を接続すると編集できます。", smpNone: "このファームウェアにはユーザーサンプルのスロットがありません。",
+    needDevice: "FM-1 を接続すると編集できます。",
     bankConnect: "FM-1 を接続すると本体のユーザープリセットも扱えます。", bankNone: "このファームウェアにはユーザープリセットがありません。",
     mixer: "ミキサー", mixHelp: "本体の MIXER ページと同じ 4 トラック。フェーダーはレベル。パンはどのトラックも選択を変えずに書き込みます（0.8 のファームウェアでは一瞬そのトラックを選びます）。REC は本体での録音待機の表示です。",
     level: "レベル", pan: "パン", mute: "ミュート", rec: "REC", selectTrack: "選択", selectedTrack: "選択中",
     projHelp: "プロジェクトは本体の状態をまとめて保存します: 4 トラックの音色とパターン、曲の並び順、選択中のトラック、グローバル設定。",
     slot: "スロット", songTitle: "ソング", songHelp: "保存スロットのパターンと繰り返す回数を順に並べます。音色は現在のまま。並び順を残すには、上のプロジェクトを保存してください。切替はトラック1のパターン終端、曲末で停止します。", songAdd: "行を追加", songRemove: "最後の行を削除", songPlay: "先頭から再生", songStop: "停止", songReps: "回", songEmpty: "行を追加してください", songBusy: "停止してから編集してください", songInvalid: "スロットと回数を確認してください", songPlaying: "再生中の行", songSaved: "並び順を変更しました。プロジェクトを保存すると残せます。",
     system: "システム", firmware: "ファームウェア", sync: "同期", tracksN: "トラック", stepsN: "ステップ数", enginesL: "エンジン",
-    smpSlots: "サンプルスロット", userBank: "ユーザープリセット", none: "なし",
+    userBank: "ユーザープリセット", none: "なし",
   },
   en: {
     tabFm6: "6-OP FM", fm6Help: "Edit the whole patch of the FM6 engine (six operators). The device's knobs are macros on top of it. Import a SysEx file, pick a voice, edit it and send it to a track: it plays at once. A track has one patch: whatever you load becomes it (SLOT shows OWN).",
@@ -3163,9 +2792,9 @@ const TEXT = {
     fm6NeedDevice: "Connect the FM-1 to edit 6-OP FM voices and send them to a track.",
     fm6NoFw: "This firmware has no 6-OP FM (FM6). Update to Felucca 1.0 or later to use it.",
     motion: "Automation", motionOn: "Play automation", motionClear: "Clear automation", motionConfirm: "Clear this track's automation?", chance: "Chance %", ratchet: "Ratchet", motionStep: "Step", motionParam: "Parameter", motionValue: "Value",
-    backupTitle: "Complete backup", backupExport: "Save backup", backupImport: "Restore backup", backupHelp: "Save the current music, A–D, sound banks, user wavetables and settings to this computer. Per-slot export / import leaves the rest alone.", backupOld: "Complete backups need firmware with archive support.", backupConfirm: "Restore this complete backup? Current music, saved data and wavetables will be replaced. Keep USB connected.", backupVersion: "This backup is from {from}; the connected FM-1 is {to}. A different format can restore projects or sounds incorrectly. Restore anyway?", backupWorking: "Backing up / restoring ", backupDone: "Backup saved", backupRestored: "Complete backup restored",
+    backupTitle: "Complete backup", backupExport: "Save backup", backupImport: "Restore backup", backupHelp: "Save the current music, A–D, sound banks and settings to this computer. Per-slot export / import leaves the rest alone.", backupOld: "Complete backups need firmware with archive support.", backupConfirm: "Restore this complete backup? Current music and saved data will be replaced. Keep USB connected.", backupVersion: "This backup is from {from}; the connected FM-1 is {to}. A different format can restore projects or sounds incorrectly. Restore anyway?", backupWorking: "Backing up / restoring ", backupDone: "Backup saved", backupRestored: "Complete backup restored",
     projExport: "Export", projImport: "Import", projExported: "Project saved from slot ", projImported: "Project loaded into slot ", projConverted: "Converted an old / DIGITAL project into slot ",
-    projEmpty: "Empty slot cannot be exported: ", projConfirmImport: "Import this project into slot {n}? Only that slot is replaced (other slots, banks and wavetables stay).",
+    projEmpty: "Empty slot cannot be exported: ", projConfirmImport: "Import this project into slot {n}? Only that slot is replaced (other slots and banks stay).",
     deviceDisplay: "Device display",
     deviceDisplayHelp: "Changes apply to the FM-1 screen and save. Changes made while playing save after STOP.",
     devicePresets: "Device presets",
@@ -3207,17 +2836,7 @@ const TEXT = {
     savedSlot: "Saved to slot ", loadedSlot: "Loaded slot ", emptySlot: "Empty slot: ",
     confirmSave: "Overwrite slot {n}?", confirmLoad: "Load slot {n}? The sounds and sequences of all four tracks are replaced (no undo).",
     confirmClear: "Clear the whole sequence?", confirmInit: "Reset the sound to the engine defaults? The sequence stays (hold SAVE on the device to undo).",
-    samples: "Wavetables", smpHelp: "Each USR slot holds one wavetable: a single table file or a folder medley (up to 16 files).",
-    smpWavetable: "Wavetable",
-    smpTableFile: "Table file…", smpTableFolder: "Folder medley…",
-    erase: "Erase", clearList: "Clear list", remove: "Remove",
-    smpUploading: "Uploading USR", smpDone: "Uploaded USR",
-    smpFail: "Upload failed: ", smpErased: "Erased USR",
-    wtTitle: "Wavetables (USR1–3)", wtHelp: "One Serum .wav is one table; a slot holds 16 frames × 1024. Folder: one cycle from up to 16 files (evenly picked if more; Files… to choose).",
-    wtChoose: "Table file…", wtFolder: "Folder medley…", wtFiles: "Medley files…", wtOneTable: "→ one table", wtUpload: "Upload table",
-    wtClear: "Clear", wtSaveWav: "Save .wav", wtFrames: "frames", wtInSlot: "table", wtFolderReady: "{n} files → one medley",
-    wtTable: "Table", wtMedleyTo: "Medley →",
-    confirmErase: "Erase USR{n}?", confirmUpload: "Write to USR{n}? Its current contents will be replaced.",
+    erase: "Erase", remove: "Remove",
     layout: "(The firmware has a different parameter count; showing a plain list.)",
     ctlHelp: "Sliders: click, then fine-tune with the wheel or arrow keys (Shift: steps of 10); double-click resets.",
     live: "● Live", polling: "○ Polling (older firmware)",
@@ -3242,14 +2861,14 @@ const TEXT = {
     badEngine: "This firmware has no such engine: ", flashFail: "Write failed (rc {rc})",
     installer: "Araminta installer",
     tabSeq: "Sequencer", tabTracks: "Tracks", tabSettings: "Settings",
-    needDevice: "Connect the FM-1 to edit.", smpNone: "This firmware has no user wavetable slots.",
+    needDevice: "Connect the FM-1 to edit.",
     bankConnect: "Connect the FM-1 to see its user presets too.", bankNone: "This firmware has no user presets.",
     mixer: "Mixer", mixHelp: "The four tracks of the device's MIXER page. The fader is the level. Pan is written to any track without changing the selection (firmware 0.8: by selecting it for a moment). REC shows a track armed for live recording on the device.",
     level: "Level", pan: "Pan", mute: "Mute", rec: "REC", selectTrack: "Select", selectedTrack: "Selected",
     projHelp: "A project keeps the sounds and sequences of all four tracks, the song chain, the selected track and the global settings.",
     slot: "Slot", songTitle: "Song", songHelp: "Arrange sequences from saved slots and choose their repeats. The current sounds stay. Save a project above to keep the chain. Rows change at the end of track 1; the song stops at the end.", songAdd: "Add row", songRemove: "Remove last row", songPlay: "Play from start", songStop: "Stop", songReps: "repeats", songEmpty: "Add a row first", songBusy: "Stop before editing", songInvalid: "Check slots and repeats", songPlaying: "Playing row", songSaved: "Chain changed. Save a project to keep it.",
     system: "System", firmware: "Firmware", sync: "Sync", tracksN: "Tracks", stepsN: "Steps", enginesL: "Engines",
-    smpSlots: "Sample slots", userBank: "User presets", none: "none",
+    userBank: "User presets", none: "none",
   },
 };
 let lang = (navigator.language || "en").toLowerCase().startsWith("ja") ? "ja" : "en";
@@ -3268,13 +2887,13 @@ function applyLang() {
   renderBank();
   renderPreferences(true);
   renderPanels();
-  if (dev) { renderSlots(); renderStepHead(); renderSamples(); renderTrackbar(); renderMixer(); renderSysinfo(); renderFm6(); }
+  if (dev) { renderSlots(); renderStepHead(); renderTrackbar(); renderMixer(); renderSysinfo(); renderFm6(); }
 }
 $("lang").addEventListener("click", () => { lang = lang === "ja" ? "en" : "ja"; applyLang(); });
 
 /* ---------------------------------------------------------------- tabs --- */
 /* one panel at a time; the last one is remembered (localStorage) and in the URL hash (#sound ...) */
-const TABS = ["sound", "fm6", "sequencer", "tracks", "library", "samples", "projects", "settings"];
+const TABS = ["sound", "fm6", "sequencer", "tracks", "library", "projects", "settings"];
 const TAB_KEY = "felucca-editor-tab";
 const TRACK_TABS = new Set(["sound", "sequencer", "tracks"]);
 let tab = (() => {
@@ -3312,7 +2931,6 @@ function renderPanels() {
     let show = mine && (!("dev" in p.dataset) || ready);
     if (mine && "dev" in p.dataset && !dev) hint = want === "fm6" ? "fm6NeedDevice" : "needDevice";   /* (while connecting the status line says it) */
     if (show && want === "fm6" && fm6Off) { show = false; hint = "fm6NoFw"; }
-    if (show && want === "samples" && !dev.smp) { show = false; hint = "smpNone"; }
     p.hidden = !show;
   }
   $("hint").hidden = !hint;
@@ -3552,8 +3170,6 @@ async function load(d) {
       try { d.slotUsed[k] = parse[CMD.PROJECT](await sessionRequest(d, req.project(2, k))).used; }
       catch (e) { if (e.message === "closed") throw e; }
     }
-    try { d.smp = parse[CMD.SMP_INFO](await sessionRequest(d, req.smpInfo())); }
-    catch (e) { if (e.message === "closed") throw e; d.smp = null; }   /* older firmware, or no flash */
     d.keys = paramKeys(d.pdesc, d.info.pe0, d.info.pcount);
     await libAdopt(d);
     assertSession(d);
@@ -3612,7 +3228,6 @@ function buildUI() {
   buildGroups();
   updateBrowser();
   renderSlots();
-  renderSamples();
   renderSysinfo();
   fm6List = null;
   fm6Asked = false;
@@ -3647,7 +3262,6 @@ function renderSysinfo() {
   const rows = [
     ["firmware", i.version], ["sync", t(dev.watch ? "live" : "polling")], ["enginesL", i.engines.join(", ")],
     ["tracksN", i.ntrk ? String(i.ntrk) : "1"], ["stepsN", String(i.nstep)],
-    ["smpSlots", dev.smp ? `${dev.smp.nslots} × ${dev.smp.slotKiB} KiB` : t("none")],
     ["userBank", dev.bank ? String(dev.bank.total) : t("none")],
   ];
   box.replaceChildren(...rows.map(([k, v]) => el("tr", {}, el("th", { text: t(k) }), el("td", { text: v }))));
@@ -4002,7 +3616,7 @@ function renderBackup() {
    both numbers with any change to fm1backup.js. The version symbol catches a stale copy that the query did not
    replace (GitHub Pages caches by path, ignoring the query): a page left open across a deploy meets the newer
    module. Such a page reloads itself once; a reload that still comes back stale reports it instead of looping. */
-const BACKUP_MODULE_VERSION = 3.7;
+const BACKUP_MODULE_VERSION = 3.8;
 const BACKUP_RELOAD_KEY = "araminta.backupReload";
 function backupReloadOnce() {
   try {
@@ -4012,7 +3626,7 @@ function backupReloadOnce() {
   } catch (e) { return false; }                  /* no session storage: a reload loop cannot be stopped */
 }
 async function backupModule() {
-  const m = await import("./fm1backup.js?v=3.7");
+  const m = await import("./fm1backup.js?v=3.8");
   if (m.BACKUP_MODULE_VERSION !== BACKUP_MODULE_VERSION) {
     if (backupReloadOnce()) { location.reload(); return new Promise(() => {}); }  /* the reload replaces this page */
     throw new Error(`fm1backup.js ${m.BACKUP_MODULE_VERSION ?? "?"} (need ${BACKUP_MODULE_VERSION}): reload the page`);
@@ -4271,161 +3885,6 @@ $("clearseq").addEventListener("click", async () => {
     sayK("ready");
   } catch (err) { report(err); } finally { releaseBusy(); }
 });
-
-/* ---------------------------------------------------------- samples --- */
-const wtDraft = [0, 1, 2].map(() => ({ built: null, cycles: null, name: "" }));
-let smpBusy = false;
-const SMP_RC = { 1: "size", 2: "header", 3: "data CRC", 4: "flash", 5: "zones" };
-const kib = (n) => (n / 1024).toFixed(1);
-/* the stored 8-byte FWT1 name is editor/backup-only: the FM-1 shows USR1..3 */
-const autoName = (name) => String(name).toUpperCase().replace(/[^\x20-\x7E]/g, "").slice(0, 8) || "USR";
-
-function renderSamples() {
-  const box = $("smpslots");                        /* the tab says when there are no slots (renderPanels) */
-  if (!dev || !dev.smp) { box.replaceChildren(); return; }
-  const cards = dev.smp.slots.map((u, k) => {
-    const wd = wtDraft[k];
-    const status = u.wt ? `${t("smpWavetable")}, ${u.kib} KiB` : t("empty");
-    const bar = el("progress", { max: dev.smp.slotKiB, value: u.kib, title: `${u.kib} / ${dev.smp.slotKiB} KiB` });
-    const prog = el("progress", { max: 1, value: 0, hidden: true });
-    const head = el("div", { class: "head" },
-      el("b", { text: `USR${k + 1}` }), el("span", { text: status }), bar,
-      el("button", { ic: "symbol_trash", disabled: smpBusy || !u.wt, onclick: () => smpErase(k) }, t("erase")));
-    const wfile = el("input", { type: "file", accept: ".wav,audio/wav", hidden: true });
-    wfile.addEventListener("change", () => { const f = wfile.files[0]; wfile.value = ""; if (f) wtPickSlotFile(k, f); });
-    const wfolder = el("input", { type: "file", multiple: true, hidden: true });
-    wfolder.setAttribute("webkitdirectory", "");
-    wfolder.addEventListener("change", () => {
-      const files = [...wfolder.files].filter((f) => /\.wav$/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name));
-      wfolder.value = "";
-      if (files.length) wtPickSlotFolder(k, files);
-    });
-    const info = wd.built ? `${wd.name}, ${wd.built.frames} ${t("wtFrames")}, ${kib(wd.built.data.length)} KiB` : "";
-    const body = el("div", { class: "head" },
-      el("button", { ic: "symbol_folder_open", disabled: smpBusy, onclick: () => wfile.click() }, t("smpTableFile")), wfile,
-      el("button", { ic: "symbol_folder_open", disabled: smpBusy, onclick: () => wfolder.click() }, t("smpTableFolder")), wfolder,
-      el("span", { text: info }),
-      wd.built ? el("button", { ic: "symbol_upload", disabled: smpBusy, onclick: () => wtUpload(k) }, t("wtUpload")) : "",
-      wd.built ? el("button", { text: t("wtSaveWav"), disabled: smpBusy, onclick: () => wtDownload(k) }) : "",
-      wd.built ? el("button", { text: t("clearList"), disabled: smpBusy,
-        onclick: () => { wtDraft[k] = { built: null, cycles: null, name: "" }; renderSamples(); } }) : "",
-      prog);
-    const blk = el("div", { class: "smp", "data-k": k }, head, body);
-    blk.addEventListener("dragover", (e) => { e.preventDefault(); blk.classList.add("over"); });
-    blk.addEventListener("dragleave", () => blk.classList.remove("over"));
-    blk.addEventListener("drop", (e) => {
-      e.preventDefault();
-      blk.classList.remove("over");
-      const files = [...e.dataTransfer.files];
-      if (smpBusy || !files.length) return;
-      if (/\.wav$/i.test(files[0].name)) wtPickSlotFile(k, files[0]);
-    });
-    return blk;
-  });
-  box.replaceChildren(...cards);
-}
-
-async function smpInfo(d = dev) { d.smp = parse[CMD.SMP_INFO](await sessionRequest(d, req.smpInfo())); }
-
-async function smpErase(k) {
-  if (!dev || !confirm(t("confirmErase").replace("{n}", k + 1))) return;
-  const session = dev;
-  const releaseBusy = beginBusy();
-  smpBusy = true;
-  renderSamples();
-  try {
-    const r = parse[CMD.SMP_ERASE](await rq(req.smpErase(k), { timeout: 2500, retries: 0 }));
-    if (r.rc) throw new Error("erase rc " + r.rc);
-    wtDraft[k] = { built: null, cycles: null, name: "" };
-    sayK("smpErased", String(k + 1));
-  } catch (e) {
-    if (e.message !== "closed") sayK("smpFail", e.message);
-  } finally {
-    try { if (session === dev) await smpInfo(session); } catch (e) { /* ignore */ }
-    smpBusy = false;
-    releaseBusy();
-    renderSamples();
-  }
-}
-
-/* ------------------------------------------------------- wavetable UI --- */
-async function wtPickSlotFile(k, file) {
-  try {
-    const cycles = wtTableCycles(await file.arrayBuffer(), 16);
-    const name = autoName(file.name.replace(/\.[^.]*$/, ""));
-    wtDraft[k] = { cycles, name, built: wtBuild(cycles, name) };
-  } catch (e) {
-    wtDraft[k] = { built: null, cycles: null, name: "" };
-    sayK("smpFail", e.message);
-  }
-  renderSamples();
-}
-
-async function wtPickSlotFolder(k, files) {
-  try {
-    const ids = wtPick(16, files.length);                  /* a big folder: 16 evenly spaced, not 567 reads */
-    const bufs = await Promise.all(ids.map((i) => files[i].arrayBuffer()));
-    const first = files[0];
-    const rel = first.webkitRelativePath || first.name;
-    const name = autoName(rel.includes("/") ? rel.split("/")[0] : rel.replace(/\.[^.]*$/, ""));
-    const cycles = wtMedleyCycles(bufs, 0, 16);
-    wtDraft[k] = { cycles, name, built: wtBuild(cycles, name) };
-  } catch (e) {
-    wtDraft[k] = { built: null, cycles: null, name: "" };
-    sayK("smpFail", e.message);
-  }
-  renderSamples();
-}
-
-function wtDownload(k) {
-  const d = wtDraft[k];
-  if (!d || !d.cycles) return;
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([wtWav(d.cycles)], { type: "audio/wav" }));
-  a.download = (d.name || "WAVETABLE").replace(/[^\x20-\x7E]/g, "_") + ".wav";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-
-async function wtUpload(k) {
-  const d = wtDraft[k];
-  if (d && d.built) await wtSend(k, d.built, d.name);
-}
-
-async function wtSend(k, built, label) {
-  if (!dev || !confirm(t("confirmUpload").replace("{n}", k + 1))) return;
-  const session = dev, releaseBusy = beginBusy();
-  smpBusy = true;
-  renderSamples();
-  const prog = $("smpslots").querySelector(`[data-k="${k}"] progress[max="1"]`);
-  if (prog) prog.hidden = false;
-  let ok = false;
-  try {
-    const t0 = performance.now();
-    let r = parse[CMD.SMP_BEGIN](await rq(req.smpBegin(k), { timeout: 1000, retries: 0 }));
-    if (r.rc) throw new Error("begin rc " + r.rc);
-    for (let off = 0; off < built.data.length; off += 256) {
-      const a = SMP.DATA_OFF + off;
-      const w = parse[CMD.SMP_WRITE](await rq(req.smpWrite(k, a, built.data.subarray(off, off + 256)), { timeout: 1000, retries: 1 }));
-      if (w.rc) throw new Error(`write at 0x${a.toString(16)} rc ${w.rc}`);
-      if (prog) prog.value = Math.min(1, (off + 256) / built.data.length);
-      if ((off & 2047) === 0 || off + 256 >= built.data.length)
-        sayK("smpUploading", `${k + 1}  ${kib(Math.min(built.data.length, off + 256))} / ${kib(built.data.length)} KiB`);
-    }
-    r = parse[CMD.SMP_END](await rq(req.smpEnd(k, built.hdr), { timeout: 2000, retries: 0 }));
-    if (r.rc) throw new Error(`end rc ${r.rc} (${SMP_RC[r.rc] || "?"})`);
-    ok = true;
-    sayK("smpDone", `${k + 1}${label ? " " + label : ""}  ${((performance.now() - t0) / 1000).toFixed(1)} s`);
-  } catch (e) {
-    if (e.message !== "closed") sayK("smpFail", e.message);
-  } finally {
-    try { if (session === dev) await smpInfo(session); } catch (e) { /* shown by the next action */ }
-    smpBusy = false;
-    releaseBusy();
-    if (ok) wtDraft[k] = { built: null, cycles: null, name: "" };
-    renderSamples();
-  }
-}
 
 /* ---------------------------------------------------------- mixer (v3) --- */
 /* dev.mix = TRACK reply + pan per track ({sel, ntrk, tracks: [{engine, preset, level, mute, armed, pan}]}).

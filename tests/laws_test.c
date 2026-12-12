@@ -6,9 +6,6 @@
  *   build/host/laws_test
  */
 #include <stdint.h>
-/* empty USR1..3 sample/wavetable slots (wt_test.c): a WT track must not read unmapped XIP */
-static uint8_t host_smp_slots[3][0x14000] __attribute__((aligned(4)));
-#define SMP_USER_XIP(k) (host_smp_slots[(k)])
 #define main hostsim_main
 #include "hostsim.c"
 #undef main

@@ -169,12 +169,11 @@ and factory presets; the SEQ drum grid and lane mutes are shared with DRUM-X. En
 row (the 16 rows are full), so favorite stars are not stored for it; user presets of it are still kept.
 
 **WAVETABLE (engine 14, pages OSC A / OSC B)** is two wavetable oscillators. Its eight engine
-parameters are `E1` WAVE (OSC A table; enum BASIC, SPECTRAL, USR1, USR2, USR3; default BASIC), `E2` POS (OSC A frame;
+parameters are `E1` WAVE (OSC A table; enum BASIC, SPECTRAL, ANALOG, DIGITAL, PRISM; default BASIC), `E2` POS (OSC A frame;
 0..127, default 0), `E3` FDBK (0..127, 0), `E4` B>A (0..127, 0), `E5` WAVE (OSC B table; the same enum,
 default BASIC), `E6` POS (OSC B frame; 0..127, 0), `E7` LEVEL (OSC B level in the mix; 0..127, 0) and `E8` RATIO (enum 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5,
-3, 4, 5, 6, 8, 12, 16; default 1). BASIC and SPECTRAL are factory tables (16 frames × 512 samples);
-USR1..USR3 are user wavetable slots: each holds one complete table, by default 16 frames
-× 1024 samples with a mip chain (the uploader may use any layout that fits, see "User wavetable slot").
+3, 4, 5, 6, 8, 12, 16; default 1). BASIC, SPECTRAL, ANALOG, DIGITAL and PRISM are factory tables (16 frames ×
+512 samples); ANALOG, DIGITAL and PRISM are the tables the retired user slots held (5.0), at the same WAVE positions.
 
 The four FM operator envelopes (the DIGITAL engine's OP1..OP4 ENV and OP LEVEL pages, `eng_digital.c`) are
 twenty track parameters at ids 61..80, five per operator: operator k (1..4) has `ATK`, `DEC`, `SUS`, `REL`,
@@ -250,11 +249,7 @@ at 1..3 and hides 6 5 8: what it sets still plays the right kit, and the device 
 | 8 PRESET | engine, preset | engine, preset (applies the preset's sound to the selected track and sends; the steps and the track's own parameters stay, see "Sound loads and undo"). For another track, select it with `TRACK` first |
 | 9 PROJECT | op (0 load, 1 save, 2 query), slot 0..3 | op, slot, used (1/0). Save writes flash: allow ~2 s; it stops the transport first (see "Saves while playing") |
 | 10 NAMES | engine | engine, count, count preset-name strings, then the two edit-page titles |
-| 11 SMP_BEGIN | slot 0..2 | slot, rc (0 ok). Erases the slot's header sector: the slot is empty from now on |
-| 12 SMP_WRITE | slot, offset (3 × 7 bit, LSB first), pack7 data (≤ 256 bytes) | slot, offset, rc: 0 ok, 1 arguments, 2 erase, 3 write, 4 slot in use (send SMP_BEGIN first). Offset ≥ 512 and a multiple of 256; writes go in increasing order (a write at a 4 KiB boundary erases that sector) |
-| 13 SMP_END | slot, pack7 header (480 bytes) | slot, rc: 0 ok, 1 size, 2 header (an FSMP sample header is refused), 3 data CRC, 4 flash; the header is FWT1 (a wavetable) |
-| 14 SMP_ERASE | slot | slot, rc (erases the whole slot, ~1 s) |
-| 15 SMP_INFO | — | slots, slot KiB, then per slot: type byte (0 = empty; bit 5 = a wavetable, then the name and data KiB follow; any other value is an old sample and reads as empty; 7-bit SysEx), name string, data KiB |
+| 11..15 | — | Retired in 5.0 with the user wavetable slots; the numbers stay unused and the device ignores them like any unknown command |
 | 16 UP_LIST | start, count (1..16) | start, count, total slots, then per slot: used (0/1), engine, name string ("" if unused); 1.2: then one category byte per slot listed (below; 0 if unused) |
 | 17 UP_GET | slot | slot, used, engine, name, P_COUNT × v14, 16 × (note, flags) (reserved, zero), then kind 0; 1.2: then the category; 4.2 (`58 01`): then the matrix's slots 5..8, 12 bytes as MATRIX sends them (SRC, DST, AMT + 64 each). A device before 4.6 may end the pattern with kind 1 and 16 × hi (a drum grid): read and drop them |
 | 18 UP_PUT | slot, engine, name, P_COUNT × v14, 16 × (note, flags) [, kind 0 or 1, 16 × hi [, category (1.2) [, slots 5..8, 12 bytes (4.2, `58 01`)]]] | slot, rc (0 ok, 1 args, 2 flash). Writes flash: allow 1 s. The 32 pattern bytes and the kind are accepted and ignored (reserved). Firmware without `58 01` refuses the 12 bytes (rc 1) |
@@ -286,38 +281,12 @@ at 1..3 and hides 6 5 8: what it sets still plays the right kit, and the device 
 | 66 BACKUP_GET | id, offset u32, count lo, count hi (≤ 256) | id, rc, offset u32, count lo, count hi, pack7 data |
 | 67 BACKUP_PUT | op 0 begin: 0, id, size u32, crc u32; op 1 data: 1, id, offset u32, pack7 data; op 2 commit: 2, id; op 3 abort: 3, id | op, id, rc |
 
-Without flash (no flash part found at boot) `SMP_BEGIN`, `SMP_WRITE`, `SMP_END` and `SMP_ERASE` get no
-reply.
+Without flash (no flash part found at boot) `UP_PUT` and the backup's `PUT` get no reply.
 
 **pack7:** groups of up to 7 bytes, each preceded by one byte holding their top bits
 (bit j = bit 7 of byte j). A mask must have at least one following data byte;
 unused mask bits in the last group must be zero. Oversized or incomplete transfers
-are rejected; SMP_WRITE decodes at most 256 bytes, SMP_END exactly 480 bytes.
-
-**User wavetable slot** (80 KiB each; the WAVETABLE engine's WAVE = USR1..USR3; reference uploader
-`tools/fm1_wavetable_upload.py`, converter `wavetableio.py`; the editor's port is checked against it by
-`web/test_web.mjs`). The slots hold wavetables only: an FSMP sample header is refused (SMP_END rc 2) and
-SMP_INFO reports an old sample slot as empty. A slot holds one table: a 32-byte header at 0 and int16 PCM at 512.
-
-One Serum `.wav` already contains all frames (2048 samples each, named by its `clm` chunk); the uploader
-keeps 16 of them, resamples each cycle to 1024 and adds the mip chain. A folder can instead contribute one
-cycle per file (a medley, up to 16).
-
-| Offset | Field |
-| --- | --- |
-| 0 | magic `"FWT1"` (u32 0x31545746), u16 version 1, u16 frame count 1..64 |
-| 8 | u8 base_log2 (4..12; 10 = 1024-sample base), u8 mip_last_log2 (< base; 3 = down to 8 samples), 2 bytes 0 |
-| 12 | name, 8 ASCII bytes (0-padded) |
-| 20 | u32 data length, u32 CRC-32 (zlib) of the data, 4 bytes 0 |
-
-The data is frame-major: each frame is the base level (`2^base_log2` samples), then its mip levels down to
-`2^mip_last_log2`, exactly the layout `eng_wt.c wt_read` reads. The data length must equal
-`frames × ((2^(base_log2+1)) − 2^mip_last_log2) × 2` and fit 0x13E00 bytes. The default 16 × 1024 table is
-65,280 bytes; 40 × 512 (81,280 bytes) also fits. The device computes the band-limited levels at conversion
-time; uploads are PCM, not ADPCM. SMP_BEGIN / WRITE / END / ERASE are the same; END validates the header and
-the data CRC and writes the header last. A published wavetable blocks WRITE (rc 4) and a different header
-(rc 2) until SMP_BEGIN; SMP_INFO reports bit 5. Backup ids 32..34 carry an FWT1 slot (512-byte header + data);
-an older archive's FSMP sample slot is skipped on restore.
+are rejected; a `BACKUP_PUT` piece decodes at most 256 bytes.
 
 `fmt` values (`firmware/src/core.h`):
 
@@ -502,10 +471,10 @@ grid lives in the steps themselves, so every engine has it:
   for every request, keep-alive `PING` included. The device holds one incoming SysEx frame until the main
   loop has answered it; a frame that arrives before then is dropped whole (no reply). A frame is never
   taken in part: USB delivers every packet (acknowledged, retried), and a dropped frame leaves nothing.
-  Any frame size up to the largest request (a 256-byte `BACKUP_PUT` / `SMP_WRITE` piece: 306 bytes on the
+  Any frame size up to the largest request (a 256-byte `BACKUP_PUT` piece: 306 bytes on the
   wire, 640 bytes of buffer) is safe at full speed; pacing between bytes is not needed. With a second
   request in flight (pipelined, or a keep-alive from another thread) the second is lost: no reply, and a
-  following `BACKUP_PUT` / `SMP_WRITE` piece is then refused (rc 1, the offset). Measured on an FM-1 with
+  following `BACKUP_PUT` piece is then refused (rc 1, the offset). Measured on an FM-1 with
   1.0 over USB: 256-byte pieces one at a time, the next sent from the reply callback, 560 of 560 taken
   (about 10 ms each); with the next piece sent before the reply, every second piece was dropped.
 - **Following the device.** With v2 firmware, `WATCH` and `PING` (above). Older firmware pushes
@@ -549,16 +518,13 @@ grid lives in the steps themselves, so every engine has it:
   copy.
 - **Saves while playing.** A flash erase silences the audio and stalls the sequencer for a moment. The
   device refuses its own saves while the transport plays ("STOP TO SAVE"); `PROJECT` save, `UP_PUT`,
-  `UP_STORE`, `UP_ERASE`, `BACKUP_LIST`, `BACKUP_PUT` and slot BEGIN / WRITE / END / ERASE from the editor stop the transport
+  `UP_STORE`, `UP_ERASE`, `BACKUP_LIST` and `BACKUP_PUT` from the editor stop the transport
   first (`BACKUP_GET` does not: it answers rc 3 while the transport runs). If it does not stop within 100 ms, no flash operation starts: user-preset commands
-  return rc 2, slot commands a nonzero rc, backup commands rc 3. PROJECT retains its existing reply shape
+  return rc 2, backup commands rc 3. PROJECT retains its existing reply shape
   (op, slot, used); a failed PROJECT save gets no reply, allowing the editor to report
   a timeout instead of confirming the previous used slot. The previous slot is kept.
   A pending PLAY or SONG start also prevents a device save.
-- **Published wavetables.** SMP_END repeated with an identical committed header succeeds without
-  another write. A different header is rejected (rc 2) until SMP_BEGIN, so a sounding
-  wavetable voice cannot see its table change.
-- **Safety.** `PROJECT` save, wavetable-slot commands, `UP_PUT` / `UP_STORE` / `UP_ERASE`, and the tagged preference writes below write flash, and only in
+- **Safety.** `PROJECT` save, `UP_PUT` / `UP_STORE` / `UP_ERASE`, and the tagged preference writes below write flash, and only in
   Felucca's own storage; never the app or the update area.
 
 
@@ -594,7 +560,7 @@ also require STOP. Older editors keep working; older firmware gets no SONG
 requests from the new editor.
 
 Projects now write FUN7 (below), the same 3388 bytes in the same A/B sectors. FUN6 has the same size;
-FUN5 (3352 bytes) and FUN1–FUN4 convert with an empty chain, without changing the wavetable-slot layout.
+FUN5 (3352 bytes) and FUN1–FUN4 convert with an empty chain.
 A chain row also plays the motion of its source project (events for an FM operator parameter are skipped
 when the track's engine is not the saved one).
 
@@ -896,20 +862,19 @@ this firmware sends 3. Requests name objects, never flash addresses.
 | 8 | the FM6 patch bank of 1.0..1.0.2 (B1..B27). Since 1.0.3 always listed empty (see below) | 3472, or 0 if empty |
 | 9 | the user presets' FM6 patches (1.0.3; `up_fm6.c`: packed ver-2 image, or legacy 3728) | ≤3840, or 0 if none |
 | 10..13 | user preset banks 2..5 (slots 33..48, 49..64, 65..80, 81..96) | 3080, or 0 if empty |
-| 32..34 | user wavetable slots 1..3: FWT1 header (512 bytes) then int16 PCM (an older archive may hold an FSMP sample: restore skips it) | 512 + data length, or 0 if empty |
+| 32..34 | retired in 5.0 (the user wavetable slots); an older archive's objects are skipped on restore | — |
 
 Reading: `BACKUP_LIST` (no arguments) stops the transport, then takes a snapshot of the runtime object and
-answers `1, rc, count` (17 with six banks, 13 since 1.0.3, 12 with FM6 up to 1.0.2, 11 before) and, per object in the order above, `id, size u32, crc u32` (CRC-32, zlib). The other objects are read as
+answers `1, rc, count` (14 with six banks, 10 since 1.0.3, 9 with FM6 up to 1.0.2, 8 before) and, per object in the order above, `id, size u32, crc u32` (CRC-32, zlib). The other objects are read as
 they are in RAM or flash. Then `BACKUP_GET` reads an object in pieces: `id, offset u32, count lo, count hi`
 (count 1..256, LSB first 7 bit pair) answers `id, rc, offset u32, count lo, count hi` and the data as pack7. Check each object's CRC
 against the list; if it differs the device changed, so start again.
 
-Restoring: `BACKUP_PUT` takes ids 0..13 (firmware before the six banks: 0..9, ids 10..13 answer rc 1 at begin; before 1.0.3: 0..8) (the wavetable slots are written with `SMP_BEGIN` / `SMP_WRITE` / `SMP_END`,
-or `SMP_ERASE` for an empty slot; an FSMP sample slot in an older archive is skipped). Begin: `0, id, size u32, crc u32`: size is 4864 (FUN21), 4096 (FUN20), 3840 (FUN10..FUN19), 3648 (FUN9), 3584 (FUN8) or 3388 (FUN7, FUN6) for id 0,
+Restoring: `BACKUP_PUT` takes ids 0..13 (firmware before the six banks: 0..9, ids 10..13 answer rc 1 at begin; before 1.0.3: 0..8); an older archive's retired ids 32..34 are skipped. Begin: `0, id, size u32, crc u32`: size is 4864 (FUN21), 4096 (FUN20), 3840 (FUN10..FUN19), 3648 (FUN9), 3584 (FUN8) or 3388 (FUN7, FUN6) for id 0,
 the settings record's size for id 1, one of those sizes or 0 (empty the slot) for ids 2..5, the bank's size or 0 for 6, 7 and 10..13,
 3472 or 0 for 8 (the FM6 bank: its magic, layout and every byte below 128 are checked), a packed FM6-patches image (≤3840) or the legacy 3728 or 0 for 9. Every older project becomes FUN21 as it is written (4.3; FUN11 in builds before FUN20; firmware before
 1.2 refuses a 3840-byte project at begin, rc 1; firmware that only knows FUN10 refuses FUNB magic on load).
-An archive without id 8 (written before FM6) still restores; the web editor reads the older kinds (11, 12, 13 objects) and 17.
+An archive without id 8 (written before FM6) still restores; the web editor reads the older kinds (8, 9, 10 objects) and 14.
 Since 1.0.3 an id 8 with data (an archive of 1.0..1.0.2) is not stored: like the first boot after the update, every FM6
 user preset whose stored SLOT is a B slot (8..34) and has no patch yet gets that bank slot's patch, and id 9 is written.
 So restore ids 6 and 7 before 8 (the web editor does); an empty id 8 is taken and ignored (rc 0). Old archives
@@ -919,7 +884,7 @@ and at most 256 decoded bytes (256-byte pieces are fine at full speed, one reque
 the editor"; a piece that gets no reply was not taken: abort and begin the object again). Commit: `2, id`: the device checks the length and the CRC, validates the
 content, and then writes. Abort: `3, id`. Id 0 replaces the music now playing (RAM only, no flash);
 ids 1..13 are written to flash (settings and presets are applied too). Nothing is written before the commit.
-The web editor sends ids 2..7, 10..13 and the wavetable slots first, then 1, then 0 last. A failed restore can leave
+The web editor sends ids 2..7 and 10..13 first, then 1, then 0 last. A failed restore can leave
 earlier objects restored; the file is still the source.
 
 | rc | Meaning |
@@ -938,7 +903,7 @@ A `LIST` replaces the snapshot, and a `PUT` begin ends it: a `GET` after a begin
 archive. It uses the same `BACKUP_LIST` / `BACKUP_GET` / `BACKUP_PUT` commands on object ids 2..5 only (slot
 A..D). The file is JSON `format: "felucca-project"`, `version: 1`, with `slot` (0..3, the source), `size`,
 `crc` and base64 `data` of the FUN10 / FUN9 / FUN8 / FUN7 bytes (3840, 3648, 3584 or 3388). Import runs
-`BACKUP_PUT` begin / data / commit for the chosen destination id alone: other project slots, banks, wavetable slots,
+`BACKUP_PUT` begin / data / commit for the chosen destination id alone: other project slots, banks,
 settings and the current music stay. Needs the same INFO `42 01` caps as a full backup (bit 0 to read, bit 1
 to write). No new command.
 

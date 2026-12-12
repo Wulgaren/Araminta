@@ -8,8 +8,6 @@
 #include <errno.h>
 #include <stdarg.h>
 #include <sys/stat.h>
-static unsigned char host_samples[3][0x14000];
-#define SMP_USER_XIP(k) host_samples[k]
 #define main hostsim_main
 #include "hostsim.c"
 #undef main

@@ -3,10 +3,12 @@
 # Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
 """Factory wavetables for the wavetable oscillator: a C header of band-limited mip chains.
 
-Two 16-frame tables. BASIC is a usable morph: sine -> soft triangle -> triangle -> soft saw ->
+Five 16-frame tables. BASIC is a usable morph: sine -> soft triangle -> triangle -> soft saw ->
 saw -> bright saw -> square -> 25 / 12.5 / 6.25 / 50 % pulse -> double, hollow, bright variants.
 SPECTRAL gives 16 different characters: organ, hollow odd, reed, brass, glass, bell, vowel
-formants (A / E / O), metallic highs, bright and dark spectra.
+formants (A / E / O), metallic highs, bright and dark spectra. ANALOG, DIGITAL and PRISM are
+imported from tools/wavetables/ (mono 16-bit, 16 x 1024 samples): each frame becomes harmonics
+1..256 of its DFT, the rest of the source's spectrum dropped at the 512-sample base's Nyquist.
 
 Each frame is an additive spectrum (harmonic, signed amplitude, phase) synthesised at 512,
 256, 128, 64, 32, 16 and 8 samples, harmonics limited to size / 2, so no mip level aliases.
@@ -23,6 +25,7 @@ the packed table and asserts it equals the uncompressed chain.
 import math
 import struct
 import sys
+import wave
 import zlib
 from pathlib import Path
 
@@ -82,6 +85,88 @@ def formants(peaks, n=32):
             for k in range(1, n + 1)]
 
 
+def _fft(a, inverse):
+    """in-place radix-2 FFT of a complex list (pure Python); inverse includes the 1/N"""
+    n = len(a)
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j |= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    length = 2
+    sign = 1.0 if inverse else -1.0
+    while length <= n:
+        wl = complex(math.cos(sign * 2.0 * math.pi / length), math.sin(sign * 2.0 * math.pi / length))
+        half = length >> 1
+        for i in range(0, n, length):
+            w = 1.0 + 0.0j
+            for k in range(i, i + half):
+                u = a[k]
+                v = a[k + half] * w
+                a[k] = u + v
+                a[k + half] = u - v
+                w *= wl
+        length <<= 1
+    if inverse:
+        inv = 1.0 / n
+        for i in range(n):
+            a[i] *= inv
+
+
+def _corr(a, b):
+    """Pearson correlation of two equal-length sequences"""
+    n = len(a)
+    ma = sum(a) / n
+    mb = sum(b) / n
+    num = sum((x - ma) * (y - mb) for x, y in zip(a, b))
+    da = math.sqrt(sum((x - ma) ** 2 for x in a))
+    db = math.sqrt(sum((y - mb) ** 2 for y in b))
+    return num / (da * db)
+
+
+def read_wav(name):
+    """the source table's 16 frames of 1024 samples, mono 16-bit (struct-unpacked ints)"""
+    path = Path(__file__).resolve().parent / "wavetables" / f"{name.lower()}.wav"
+    if not path.is_file():
+        raise SystemExit(f"gen_wavetables: {path}: missing wavetable source")
+    with wave.open(str(path), "rb") as w:
+        n = w.getnframes()
+        if w.getnchannels() != 1 or w.getsampwidth() != 2:
+            raise SystemExit(f"gen_wavetables: {path}: not mono 16-bit")
+        if n != FRAMES * 1024:
+            raise SystemExit(f"gen_wavetables: {path}: {n} samples, expected {FRAMES} x 1024")
+        raw = w.readframes(n)
+    v = struct.unpack(f"<{n}h", raw)
+    return [list(v[f * 1024:(f + 1) * 1024]) for f in range(FRAMES)]
+
+
+def imported(name):
+    """a source table's frames as harmonics 1..256: c_k = (2/N) sum x[n] e^-2 pi i k n / N,
+    amplitude |c_k|, phase arg(c_k) + pi/2 for synth()'s a*sin(w*i + ph)"""
+    frames = read_wav(name)
+    specs = []
+    for fi, frame in enumerate(frames):
+        if not any(frame):                        # a silent source frame stays an empty spectrum
+            specs.append([])
+            continue
+        a = [complex(x, 0.0) for x in frame]
+        _fft(a, False)
+        spec = []
+        for k in range(1, 257):
+            c = a[k] * (2.0 / len(frame))
+            amp = abs(c)
+            if amp > 1e-9:
+                spec.append((k, amp, math.atan2(c.imag, c.real) + math.pi / 2))
+        r = _corr([float(x) for x in frame], synth(spec, 1024))
+        assert r > 0.98, f"{name} frame {fi + 1}: resynthesis correlation {r:.4f}"
+        specs.append(spec)
+    return specs
+
+
 BASIC = [
     harm([1], 1.0),                                                        # 1 sine
     damp(triangle(31), 14.0),                                              # 2 soft triangle
@@ -128,20 +213,28 @@ SPECTRAL = [
     harm(range(1, 7), lambda k: 1.0 / k ** 1.5),                            # 16 deep
 ]
 
-TABLES = [("BASIC", BASIC), ("SPECTRAL", SPECTRAL)]
-
 
 def synth(spec, size):
-    """one band-limited cycle from (harmonic, amplitude, phase), mean removed"""
-    s = [0.0] * size
+    """one band-limited cycle from (harmonic, amplitude, phase), mean removed: inverse FFT"""
+    x = [0.0 + 0.0j] * size
+    half = size // 2
     for k, a, ph in spec:
-        if k > size // 2:                       # nothing above Nyquist: no mip aliases
+        if k > half:                            # nothing above Nyquist: no mip aliases
             continue
-        w = 2.0 * math.pi * k / size
-        for i in range(size):
-            s[i] += a * math.sin(w * i + ph)
+        if k == half:                           # Nyquist: its pair is itself, so real and sin-only
+            x[k] = complex(size * a * math.sin(ph), 0.0)
+        else:
+            c = -1j * (size / 2.0) * a * complex(math.cos(ph), math.sin(ph))
+            x[k] = c
+            x[size - k] = c.conjugate()
+    _fft(x, True)
+    s = [v.real for v in x]
     mean = sum(s) / size
     return [v - mean for v in s]
+
+
+TABLES = [("BASIC", BASIC), ("SPECTRAL", SPECTRAL),
+          ("ANALOG", imported("ANALOG")), ("DIGITAL", imported("DIGITAL")), ("PRISM", imported("PRISM"))]
 
 
 def build(frames):
@@ -159,19 +252,26 @@ def build(frames):
     return data
 
 
-def check(name, frames, data):
+def check(name, frames, data, strict=True):
     assert len(frames) == FRAMES, f"{name}: {len(frames)} frames"
     assert len(data) == FRAMES * FRAME_SAMPLES, f"{name}: {len(data)} samples"
     assert min(data) >= -32767 and max(data) <= 32767, f"{name}: out of range"
-    assert max(data) >= int(TARGET) - 1, f"{name}: peak {max(data)}"
+    assert max(abs(v) for v in data) >= int(TARGET) - 1, f"{name}: peak {max(abs(v) for v in data)}"
     off = 0
     for fi, spec in enumerate(frames):
-        assert spec and any(a for _, a, _ in spec), f"{name} frame {fi + 1}: empty spectrum"
+        quiet = not any(a for _, a, _ in spec)      # only an all-zero source frame imports this way
+        if not quiet:
+            assert spec, f"{name} frame {fi + 1}: empty spectrum"
         for lg in range(BASE_LOG2, MIP_LAST_LOG2 - 1, -1):
             n = 1 << lg
             blk = data[off:off + n]
             off += n
-            assert max(abs(v) for v in blk) >= 1000, f"{name} frame {fi + 1} mip {n}: silent"
+            if quiet:
+                assert not any(blk), f"{name} frame {fi + 1} mip {n}: silent source not silent"
+            elif strict:
+                assert max(abs(v) for v in blk) >= 1000, f"{name} frame {fi + 1} mip {n}: silent"
+            else:                                   # an imported impulse / blip loses its peak when band-limited
+                assert any(blk), f"{name} frame {fi + 1} mip {n}: silent"
             assert abs(sum(blk) / n) <= 1.0, f"{name} frame {fi + 1} mip {n}: DC"
     assert off == len(data)
 
@@ -295,9 +395,9 @@ def header(tables):
 def main(argv):
     out = Path(argv[1]) if len(argv) > 1 else Path("build/gen/felucca_wt.h")
     tables = []
-    for name, frames in TABLES:
+    for ti, (name, frames) in enumerate(TABLES):
         data = build(frames)
-        check(name, frames, data)
+        check(name, frames, data, strict=ti < 2)
         pack, levels = encode(data)
         verify(name, data, pack, levels)
         crc = zlib.crc32(struct.pack(f"<{len(data)}h", *data))

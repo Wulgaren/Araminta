@@ -24,7 +24,7 @@ stock.
 
 - **From stock firmware:** take a full flash dump first with `tools/fm1_flash_dump.py`. The installer asks for it.
   Stock V15 keeps radio calibration in a flash area that an editor backup does not cover.
-- **From Felucca 1.5 / 1.5.1:** no wipe needed. Projects, presets, settings, user wavetables and the FM6 bank stay. See
+- **From Felucca 1.5 / 1.5.1:** no wipe needed. Projects, presets, settings and the FM6 bank stay. See
   [Coming from Felucca 1.5](#coming-from-felucca-15).
 - **From an older Araminta:** install over it. Your data stays.
 
@@ -80,7 +80,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
 - **USB.** Class-compliant MIDI in and out, and a stereo audio input to the computer at 44.1 or 48 kHz. No driver.
 - **MIDI.** USB and TRS in, channel modes for one or several FM-1s, clock in, Program Change, CCs for the on-screen
   knobs.
-- **Web editor.** Every parameter, a 6-operator FM patch editor, step grid, mixer, preset library, wavetable slots,
+- **Web editor.** Every parameter, a 6-operator FM patch editor, step grid, mixer, preset library,
   settings, full backup and restore.
 
 ## Engines
@@ -89,7 +89,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
 |---|---|
 | ANALOG | Virtual analog. Two oscillators (SYNC, SUB, SUPER modes), noise, drive, LP / BP / HP / COMB filter |
 | FM6 | 6-operator FM (Dexed). 32 algorithms, editable on the device or in the web editor, which imports .syx. SLOT picks F1..F16, the track's own patch, or B1..B128 from the banks you sent |
-| WAVETABLE | Two morphing wavetable oscillators with phase modulation and feedback. BASIC, SPECTRAL, or your own table in USR1..USR3 |
+| WAVETABLE | Two morphing wavetable oscillators with phase modulation and feedback. Five factory tables: BASIC, SPECTRAL, ANALOG, DIGITAL, PRISM |
 | PHASE | Phase distortion (from CrispyZebra) |
 | LOFI | Chiptune: pulse, triangle, saw, noise, 4-bit wave RAM |
 | VOICE | Formant oscillator, sung vowels |

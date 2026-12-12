@@ -2,36 +2,12 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* Robustness against damaged or crafted stored data and editor requests (the 1.0.4 audit's items 5-10): the real
  * C paths of the editor build (editor_test.c is the base: hostsim, stubs, RAM flash).
- *   user slots          a crafted wavetable header is bounded; an old FSMP sample slot reads as empty
  *   projects            an engine number past the last refused (every format, and a RAM restore); a retained
  *                       older-format RAM slot bounded as one from flash
  *   user presets        a bank from flash or a backup: each record's pattern inside its fields
- *   editor              a malformed SMP_END / BACKUP_PUT does not stop the transport */
+ *   editor              a malformed BACKUP_PUT does not stop the transport */
 #define EDITOR_TEST_NO_MAIN 1
 #include "editor_test.c"
-
-static int user_slots(void)
-{
-    int bad = 0;
-    smp_wt_hdr_t *w;
-    reset(); memset(host_samples, 0, sizeof host_samples);
-    /* an old FSMP sample slot is not a wavetable: it reads as empty and the slot is free */
-    memcpy(host_samples[0], "FSMP", 4);
-    bad += check("a crafted FSMP slot reads as empty (no wavetable, slot free)",
-                 !smp_wt_ok((const smp_wt_hdr_t *)host_samples[0]) && !smp_slot_used(0));
-    /* a crafted FWT1 header with an impossible geometry is refused */
-    w = (smp_wt_hdr_t *)host_samples[1];
-    memset(w, 0, sizeof *w);
-    w->magic = SMP_WT_MAGIC; w->version = SMP_WT_VERSION; w->frames = 16u;
-    w->base_log2 = 10u; w->mip_last_log2 = 3u;
-    w->data_len = 1u;                            /* not frames * stride * 2 */
-    bad += check("a crafted FWT1 header with a bad length is refused", !smp_wt_ok(w));
-    w->data_len = w->frames * smp_wt_stride(w) * 2u;
-    bad += check("the same header with the right length is a wavetable", smp_wt_ok(w) && smp_slot_used(1));
-    w->frames = 65u;
-    bad += check("more than 64 frames is refused", !smp_wt_ok(w));
-    return bad;
-}
 
 static int projects(void)
 {
@@ -86,9 +62,6 @@ static int stop_after_checks(void)
     uint8_t a[16] = {0};
     reset();
     song.playing = 1; host_progress = 1;                    /* the transport runs and could be stopped */
-    a[0] = 0; a[1] = 1; a[2] = 2;
-    request(ED_SMP_END, a, 3);                              /* a header far too short */
-    bad += check("a malformed SMP_END is refused without stopping the transport", host_wire[6] == 1 && song.playing);
     a[0] = 0; a[1] = 2;
     request(ED_BACKUP_PUT, a, 2);                           /* BEGIN without its arguments */
     bad += check("a malformed BACKUP_PUT is refused without stopping the transport", host_wire[7] == 1 && song.playing);
@@ -101,7 +74,7 @@ static int stop_after_checks(void)
 
 int main(void)
 {
-    int bad = user_slots() + projects() + user_presets() + stop_after_checks();
+    int bad = projects() + user_presets() + stop_after_checks();
     printf("%s\n", bad ? "ROBUSTNESS TEST FAILED" : "robustness test passed");
     return bad != 0;
 }

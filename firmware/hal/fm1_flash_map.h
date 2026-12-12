@@ -9,7 +9,8 @@
  *   0x093000..0x097000  the gap: four sectors between the app and the store. Autosave B takes the first two
  *                       (0x93000..0x94FFF); 0x95000..0x96FFF hold user-preset bank 5 (A/B). Readable through
  *                       the plaintext window (fl_plain_window_init), Felucca's since 3.10
- *   0x097000..0x0E0000  the main store: projects, user samples (80 KiB x 3), user presets
+ *   0x097000..0x0E0000  the main store: projects, user presets; 0xA0000..0xDBFFF is free (reserved for the
+ *                       sequence bank)
  *   0x0E0000..0x0E5000  the update loader's staging (ota.c), never a storage object
  *   0x0E5000..0x0E7000  autosave A (two sectors); 0x0E7000..0x0E8000 the FM6 voice bank
  *   0x0E8000..0x0F4000  stock V15 (VM / BTIF / USR voices start): never Araminta's to erase
@@ -43,7 +44,8 @@
  * the 1 MiB part ignores the high address bits, so a wrapped range lands low. */
 #define FL_IN(off, n, lo, hi) ((uint32_t)(off) >= (lo) && (uint32_t)(off) <= (hi) && \
                                (uint32_t)(n) <= (hi) - (uint32_t)(off))
-/* Felucca's own store (projects, user samples; settings; the autosave and the FM6 voice bank: one range), the
+/* Felucca's own store (projects, user presets, the free 0xA0000..0xDBFFF band; settings; the autosave and the
+ * FM6 voice bank: one range), the
  * four sectors the app area leaves free below it, and the reclaim band stock V15 leaves alone (F4000..F9FFF).
  *
  * The gap's sectors hold an update record in their last 256 B while the SPL scans them ("4K boundary - 256",

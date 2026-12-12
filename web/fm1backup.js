@@ -4,16 +4,19 @@
 import { convertProject, needsConversion } from "./projconv.js";
 // editor.html's cache-busted import checks this: a module still in the browser's module map from before a
 // deploy must not bypass the converters below. Bump it with any change to what this module accepts.
-export const BACKUP_MODULE_VERSION = 3.7;
+export const BACKUP_MODULE_VERSION = 3.8;
 // 8: the FM6 patch bank of 1.0..1.0.2 (listed empty since 1.0.3: a restore of an older archive's bank moves its patches
 // into the user presets restored before it); 9: the user presets' FM6 patches (1.0.3);
-// 10..13: user-preset banks 2..5 (F5000..F7000 + gap)
-export const BACKUP_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 32, 33, 34];
-const BACKUP_IDS_V4 = BACKUP_IDS.filter((id) => id < 10 || id >= 32);   // before banks 2..5 (no 10..13)
-const BACKUP_IDS_V3 = BACKUP_IDS_V4;                                   // alias: 13 objects
+// 10..13: user-preset banks 2..5 (F5000..F7000 + gap). 32..34 were the retired wavetable slots.
+export const BACKUP_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+const BACKUP_IDS_V4 = BACKUP_IDS.filter((id) => id < 10);   // before banks 2..5 (no 10..13)
+const BACKUP_IDS_V3 = BACKUP_IDS_V4;                                   // alias: 10 objects
 const BACKUP_IDS_V2 = BACKUP_IDS_V4.filter((id) => id !== 9);           // 1.0..1.0.2, and their archives
 const BACKUP_IDS_V1 = BACKUP_IDS_V2.filter((id) => id !== 8);           // firmware before FM6, and its archives
-const idsOf = (n) => [BACKUP_IDS, BACKUP_IDS_V4, BACKUP_IDS_V2, BACKUP_IDS_V1].find((ids) => ids.length === n) || null;
+/* 4.9 and older still LIST the retired wavetable slots; capture drops them, their archives carry only 0..13 */
+const BACKUP_IDS_LEGACY = [...BACKUP_IDS, 32, 33, 34];
+const idsOf = (n) => [BACKUP_IDS_LEGACY, BACKUP_IDS, BACKUP_IDS_V4, BACKUP_IDS_V2, BACKUP_IDS_V1]
+  .find((ids) => ids.length === n) || null;
 export const BACKUP_CMD = { LIST: 65, GET: 66, PUT: 67 };
 const BACKUP_CHUNK = 256;
 export const bkU32 = (n) => Array.from({ length: 5 }, (_, i) => (n >>> (i * 7)) & (i === 4 ? 15 : 127));
@@ -42,7 +45,7 @@ export function bkUnpack(a, size) {
   if (i !== a.length) throw new Error("Trailing archive bytes");
   return out;
 }
-/* the backup archives' CRC-32. Table-driven, like editor.html's crc32 (the wavetable header's), which the editor's
+/* the backup archives' CRC-32. Table-driven, like editor.html's crc32, which the editor's
    protocol block cannot import: web/test_web.mjs evaluates that block on its own. web/test_crc.mjs checks the two
    agree, so the pairs below stay one checksum. */
 const CRC_TABLE = (() => {
@@ -67,7 +70,7 @@ export function bkManifest(a) {
     const p = 3 + i * 11;
     if (a[p] !== id) throw new Error("Unexpected archive object");
     const size = bkR32(a, p + 1), crc = bkR32(a, p + 6);
-    if (size > (id >= 32 ? 81920 : BK_OBJ_MAX) || (!size && crc)) throw new Error("Archive object too large");
+    if (size > BK_OBJ_MAX || (!size && crc)) throw new Error("Archive object too large");
     return { id, size, crc };
   });
 }
@@ -76,16 +79,19 @@ const isProjectId = (id) => id >= 2 && id <= 5;
 /* the sizes the device's archive accepts (editor_backup.c proj_store_len): FUN7..FUN21. Older FUN1..FUN6
    objects are converted to FUN19 before they are written, so they turn into one of these too. */
 const DEVICE_PROJECT_SIZES = [4864, 4096, 3840, 3648, 3584, 3388];
-/* the largest object but a wavetable slot: a FUN21 project (project.c PROJ_STORE_SIZE) */
+/* the largest object: a FUN21 project (project.c PROJ_STORE_SIZE) */
 const BK_OBJ_MAX = 4864;
-/* Every object checked, no conversion: capture keeps the bytes the device holds; restore converts them. */
+/* Every object checked, no conversion: capture keeps the bytes the device holds; restore converts them.
+   An older archive's retired wavetable slots (ids 32..34) are dropped, so the rest still restores. */
 function parseBackup(file) {
   if (typeof file === "string") file = JSON.parse(file);
+  if (file && Array.isArray(file.objects))
+    file = { ...file, objects: file.objects.filter((o) => !o || !(o.id >= 32 && o.id <= 34)) };
   const ids = file && Array.isArray(file.objects) ? idsOf(file.objects.length) : null;
   if (!file || file.format !== "felucca-backup" || file.version !== 1 || !ids)
     throw new Error("Not a complete Felucca backup");
   const objects = file.objects.map((o, i) => {
-    if (!o || o.id !== ids[i] || !Number.isInteger(o.size) || o.size < 0 || o.size > (o.id >= 32 ? 81920 : BK_OBJ_MAX) ||
+    if (!o || o.id !== ids[i] || !Number.isInteger(o.size) || o.size < 0 || o.size > BK_OBJ_MAX ||
         !Number.isInteger(o.crc) || o.crc < 0 || o.crc > 0xffffffff || typeof o.data !== "string" ||
         o.data.length !== 4 * Math.ceil(o.size / 3) || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(o.data))
       throw new Error("Invalid backup object");
@@ -98,21 +104,7 @@ function parseBackup(file) {
           `(${bytes.length} B, magic 0x${magic.toString(16).padStart(8, "0")})`);
       if (!needsConversion(project) && !DEVICE_PROJECT_SIZES.includes(project.length)) throw new Error("Unexpected project size");
     }
-    let sample = false;
-    if (o.id >= 32 && o.size) {
-      if (o.size < 512) throw new Error("Short slot backup");
-      const view = new DataView(bytes.buffer);
-      const magic = view.getUint32(0, true);
-      if (magic === 0x31545746) {                    /* FWT1: a wavetable */
-        const frames = view.getUint16(6, true), base = bytes[8], mip = bytes[9], length = view.getUint32(20, true);
-        const stride = base >= 4 && base <= 12 && mip < base ? (2 ** (base + 1)) - (2 ** mip) : -1;
-        if (!frames || frames > 64 || stride < 0 || length !== frames * stride * 2 || length !== o.size - 512 ||
-            bkCrc(bytes.subarray(512)) !== view.getUint32(24, true)) throw new Error("Invalid wavetable backup");
-      } else if (magic === 0x504d5346)               /* FSMP: an older archive's sample slot; restore skips it */
-        sample = true;
-      else throw new Error("Invalid slot backup");
-    }
-    return sample ? { ...o, bytes, sample } : { ...o, bytes };
+    return { ...o, bytes };
   });
   if (!objects[0].size || !objects[1].size) throw new Error("Backup is missing the current music or settings");
   return { ...file, objects };
@@ -141,7 +133,9 @@ export function firmwareMismatch(archive, firmware) {
   return from && to && from !== to ? { from, to } : null;
 }
 export async function captureBackup(request, firmware, onProgress = () => {}) {
-  const manifest = bkManifest(await request([BACKUP_CMD.LIST, []], { timeout: 3000, retries: 0 }));
+  /* A device on 4.9 or older also lists the retired wavetable slots (32..34): skip them, never GET them. */
+  const manifest = bkManifest(await request([BACKUP_CMD.LIST, []], { timeout: 3000, retries: 0 }))
+    .filter((o) => o.id < 32);
   const objects = [], total = manifest.reduce((n, o) => n + o.size, 0); let done = 0;
   for (const o of manifest) {
     const bytes = new Uint8Array(o.size);
@@ -169,48 +163,25 @@ export async function restoreBackup(request, file, onProgress = () => {}, digita
   const mismatch = firmwareMismatch(archive, opts.firmware);
   if (mismatch && !(opts.confirmMismatch && opts.confirmMismatch(mismatch))) return null;
   const total = archive.objects.reduce((n, o) => n + o.size, 0); let done = 0;
-  const skipped = [];
   const ask = async (r, o = {}) => request(r, { timeout: 4000, retries: 0, ...o });
   const put = async (args) => { const a = await ask([BACKUP_CMD.PUT, args]); bkCheck(a[2]); return a; };
   // Restore live music last. Other objects commit individually; a disconnect can leave a partial restore.
   for (const o of [...archive.objects.slice(2), archive.objects[1], archive.objects[0]]) {
-    if (o.id >= 32) {
-      if (o.sample) {                                  /* FSMP: the slots hold wavetables now; the device refuses it */
-        skipped.push({ id: o.id, kind: "sample" });
-        done += o.size; onProgress(done, total);
-        continue;
+    if (o.id === 9 || (o.id >= 10 && o.id <= 13)) { // older firmware: id 9 (before 1.0.3) or 10..13 (before six banks)
+      const a = await ask([BACKUP_CMD.PUT, [0, o.id, ...bkU32(o.size), ...bkU32(o.crc)]]);
+      if (a[2] === 1) { done += o.size; onProgress(done, total); continue; }
+      bkCheck(a[2]);
+    } else await put([0, o.id, ...bkU32(o.size), ...bkU32(o.crc)]);
+    try {
+      for (let off = 0; off < o.size; off += BACKUP_CHUNK) {
+        const chunk = o.bytes.subarray(off, off + BACKUP_CHUNK);
+        await put([1, o.id, ...bkU32(off), ...bkPack(chunk)]);
+        done += chunk.length; onProgress(done, total);
       }
-      const slot = o.id - 32;
-      const check = (a) => { if (a[0] !== slot) throw new Error("Unexpected slot reply"); bkCheck(a.at(-1)); };
-      if (!o.size) check(await ask([14, [slot]]));
-      else {
-        if (o.size < 512) throw new Error("Short slot backup");
-        check(await ask([11, [slot]]));
-        for (let off = 512; off < o.size; off += BACKUP_CHUNK) {
-          const chunk = o.bytes.subarray(off, off + BACKUP_CHUNK);
-          check(await ask([12, [slot, off & 127, off >>> 7 & 127, off >>> 14 & 127, ...bkPack(chunk)]]));
-          done += chunk.length; onProgress(done, total);
-        }
-        check(await ask([13, [slot, ...bkPack(o.bytes.subarray(0, 480))]]));
-        done += 512; onProgress(done, total);
-      }
-    } else {
-      if (o.id === 9 || (o.id >= 10 && o.id <= 13)) { // older firmware: id 9 (before 1.0.3) or 10..13 (before six banks)
-        const a = await ask([BACKUP_CMD.PUT, [0, o.id, ...bkU32(o.size), ...bkU32(o.crc)]]);
-        if (a[2] === 1) { done += o.size; onProgress(done, total); continue; }
-        bkCheck(a[2]);
-      } else await put([0, o.id, ...bkU32(o.size), ...bkU32(o.crc)]);
-      try {
-        for (let off = 0; off < o.size; off += BACKUP_CHUNK) {
-          const chunk = o.bytes.subarray(off, off + BACKUP_CHUNK);
-          await put([1, o.id, ...bkU32(off), ...bkPack(chunk)]);
-          done += chunk.length; onProgress(done, total);
-        }
-        await put([2, o.id]);
-      } catch (e) { await put([3, o.id]).catch(() => {}); throw e; }
-    }
+      await put([2, o.id]);
+    } catch (e) { await put([3, o.id]).catch(() => {}); throw e; }
   }
-  return { ...archive, skipped };
+  return { ...archive, skipped: [] };
 }
 
 /* One PROJECT slot (backup ids 2..5) as its own file. Uses LIST/GET/PUT only; other slots stay. */
