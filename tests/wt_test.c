@@ -4,9 +4,10 @@
  *   build/host/wt_test [DEMODIR]          (run_tests.sh: build/wt_demo)
  * 1. the engine: index 14 (ENGI_WT), WAVETABLE, pages OSC A / OSC B, 8 parameters, 10 presets, the knob row
  *    (POS, FDBK, B>A, LEVEL).
- * 2. the tables (build/gen/felucca_wt.h): two factory tables, 16 frames each, a 512-sample base (1016 a frame),
- *    every stored sample in range, every frame's base level non-zero; the mip helper (wt_mip_level) for a
- *    9-bit base: 0 at no or a very low increment, non-decreasing, 6 at a high one, clamped.
+ * 2. the tables (build/gen/felucca_wt.h) through the firmware path (wt_cycle / wt_at): two factory tables, 16
+ *    frames each, a 512-sample base; every decoded sample in range, every frame's base level non-zero, and a
+ *    CRC-32 of every decoded sample equal to the generator's uncompressed chain; the mip helper (wt_mip_level)
+ *    for a 9-bit base: 0 at no or a very low increment, non-decreasing, 6 at a high one, clamped.
  * 3. presets: each of the 10 at C2 and C4 sounds; no DC (the mix's |mean| after its master DC blockers settle,
  *    below 1 % of VOICE_FS), no clipping (a voice below 2 x VOICE_FS, the mix below full scale).
  * 4. a note from silence renders bit-identically twice (every preset: the phases reset at note-on).
@@ -23,6 +24,11 @@ static uint8_t host_wt_slots[3][0x14000] __attribute__((aligned(4)));   /* USR1.
 #define main hostsim_main
 #include "hostsim.c"
 #undef main
+/* storage.c's st_crc32_add for the tables' reference CRC (its flash hooks are unused here) */
+static int st_read(uint32_t off, void *dst, uint32_t n) { (void)off; (void)dst; (void)n; return -1; }
+static int st_erase(uint32_t off) { (void)off; return -1; }
+static int st_prog(uint32_t off, const void *src, uint32_t n) { (void)off; (void)src; (void)n; return -1; }
+#include "../firmware/src/storage.c"
 #ifdef __APPLE__
 #include <libproc.h>
 #include <sys/resource.h>
@@ -180,23 +186,36 @@ static void engine(void)
 /* ---------------------------------------------------------- tables --- */
 static void tables(void)
 {
-    uint32_t t, f, i, meta = 1, range = 1, base = 1;
+    static const uint32_t REF_CRC[WT_NFACTORY] = {WT_REF_CRC32_INIT};
+    uint32_t t, f, l, k, meta = 1, range = 1, base = 1, crc_ok = 1;
     for (t = 0; t < WT_NFACTORY; t++) {
         const wt_table_t *tb = &WT_TABLES[t];
-        meta &= tb->data != 0 && tb->frames == 16u && tb->base_log2 == 9u && tb->mip_last_log2 == 3u;
+        wt_view_t v;
+        uint32_t crc = 0xFFFFFFFFu;
+        meta &= tb->pack != 0 && tb->level != 0 && tb->frames == 16u && tb->base_log2 == 9u && tb->mip_last_log2 == 3u;
+        wt_resolve((int32_t)t, &v);
         for (f = 0; f < tb->frames; f++) {
-            uint32_t nonzero = 0;
-            for (i = 0; i < WT_FRAME_SAMPLES; i++) {
-                int32_t s = tb->data[f * WT_FRAME_SAMPLES + i];
-                range &= s >= -32767 && s <= 32767;
-                if (i < (1u << tb->base_log2) && s)
-                    nonzero = 1;
+            for (l = 0; l < WT_LEVELS; l++) {
+                wt_cycle_t c;
+                uint32_t nonzero = 0;
+                wt_cycle(&v, f, l, &c);
+                for (k = 0; k < (1u << c.sl2); k++) {
+                    int32_t s = wt_at(&c, k);
+                    int16_t s16 = (int16_t)s;
+                    range &= s >= -32767 && s <= 32767;
+                    if (!l && s)
+                        nonzero = 1;
+                    crc = st_crc32_add(crc, &s16, 2);
+                }
+                if (!l)
+                    base &= nonzero;
             }
-            base &= nonzero;
         }
+        crc_ok &= ~crc == REF_CRC[t];
     }
-    check("tables: two factory tables, 16 frames, base 2^9 (1016 samples a frame)", WT_NFACTORY == 2u && meta);
-    check("tables: every frame's base level non-zero, every stored sample in [-32767, 32767]", base && range);
+    check("tables: two factory tables, 16 frames, base 2^9 (WT_LEVELS levels a frame)", WT_NFACTORY == 2u && meta);
+    check("tables: every frame's base level non-zero, every decoded sample in [-32767, 32767]", base && range);
+    check("tables: every factory sample decodes to the generator's uncompressed value (CRC-32)", crc_ok);
 }
 
 static void mips(void)

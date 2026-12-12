@@ -621,6 +621,18 @@ static uint64_t instr_now(void)
     return 0;
 }
 
+/* cost's PHYS parts rebuild their modal coefficients every block: the caches (phys_dsp.c px_modal_t) would hold
+ * them without the slots and miss with an LFO on CUT or TONE, charging the rebuild to the matrix */
+static void modal_uncache(const uint8_t parts[NPART][3])
+{
+    uint32_t p, i;
+    for (p = 0; p < NPART; p++)
+        for (i = 0; parts[p][0] == ENGI_PHYS && i < PHYS_POLY; i++) {
+            px_modal_t *m = &phys_slot_of(&trk[p], &trk[p].v[i])->u.m;
+            m->cvalid = m->avalid = m->fvalid = m->qvalid = 0;
+        }
+}
+
 /* instructions per sample: parts[k] = {engine, preset, notes}; on: every slot of every sounding part active
  * (LFO -> CUT, VEL -> AMP, MODW -> VIB, LFO -> E3: per voice and per block) */
 static double cost(const uint8_t parts[NPART][3], int on)
@@ -649,7 +661,10 @@ static double cost(const uint8_t parts[NPART][3], int on)
     for (rep = 0; rep < 3u; rep++) {
         uint64_t i0 = instr_now();
         double ipc;
-        blocks(FS / CTL);
+        for (i = 0; i < FS / CTL; i++) {
+            modal_uncache(parts);
+            blocks(1);
+        }
         ipc = (double)(instr_now() - i0) / FS;
         best = ipc < best ? ipc : best;
     }
