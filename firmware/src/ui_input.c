@@ -1178,7 +1178,8 @@ static void edit_param(uint32_t slot, int32_t steps)
         dx_knob(pg, slot, steps);
         return;
     }
-    if (dly_page(pg) && (slot == 0u || slot == 3u)) {     /* TIME: division or free ms; MODE: RATE / TIME */
+    /* DELAY K1 outside GRAIN: a division or free ms. K4: MODE, GRAIN / RATE / TIME */
+    if (dly_page(pg) && ((slot == 0u && !song.g[G_DGRAIN]) || slot == 3u)) {
         dly_knob(slot, steps);
         return;
     }
@@ -1304,25 +1305,30 @@ static void edit_param(uint32_t slot, int32_t steps)
     }
 }
 
-/* DLY: K4 turned left is TIME (free milliseconds), turned right RATE (divisions, triplets and dotted).
- * Switching reloads K1. The division last used is remembered, so TIME and back lands on the same
- * note value. */
+/* DLY: K4 is MODE, three positions GRAIN, RATE (default), TIME. One turn moves one position in its direction,
+ * clamped at the ends: RATE -> GRAIN (G_DGRAIN on, G_DTIME untouched) / RATE -> TIME (free milliseconds). TIME ->
+ * RATE loads the division last used, so TIME and back lands on the same note value. */
 static uint8_t dly_div = 1;
 static void dly_knob(uint32_t slot, int32_t steps)
 {
     if (!steps)
         return;
     if (slot == 3u) {
-        int to_ms = steps < 0;
-        if (to_ms == dtime_free())
+        int32_t pos = song.g[G_DGRAIN] ? 0 : dtime_free() ? 2 : 1;
+        int32_t next = clamp(pos + (steps < 0 ? -1 : 1), 0, 2);
+        if (next == pos)
             return;
-        if (to_ms) {
+        if (pos == 1 && next == 0) {
+            song.g[G_DGRAIN] = 1;
+        } else if (pos == 0 && next == 1) {
+            song.g[G_DGRAIN] = 0;                     /* G_DTIME is still the division it was */
+        } else if (pos == 1 && next == 2) {
             uint32_t ms;
             if (song.g[G_DTIME] >= 0 && song.g[G_DTIME] <= GP[G_DTIME].max)
                 dly_div = (uint8_t)song.g[G_DTIME];
             ms = (delay_samples() * 1000u + (uint32_t)FS / 2u) / (uint32_t)FS;
             dtime_set_ms(ms);
-        } else {
+        } else if (pos == 2 && next == 1) {
             song.g[G_DTIME] = dly_div <= GP[G_DTIME].max ? (int16_t)dly_div : GP[G_DTIME].def;
         }
         ui.force = 1;
@@ -1836,7 +1842,7 @@ static void knob_turn(uint32_t k, int32_t s)
     if (!dim && (ui.home || pg->scope == SC_STEP || pg->scope == SC_TRK || page_desc(pg, k, &hv) ||
         ((pg->graph == GR_USER || pg->graph == GR_MOD) && k == 0u)
         || pg->graph == GR_SONG || pg->graph == GR_IORD || pg->graph == GR_DXSND || pg->graph == GR_GENERATION ||
-        (dly_page(pg) && k == 3u) || fop_page(pg->graph))) {   /* (not an empty column; DLY K4 is RATE / TIME) */
+        (dly_page(pg) && k == 3u) || fop_page(pg->graph))) {   /* (not an empty column; DLY K4 is GRAIN / RATE / TIME) */
         ui.hot_col = (uint8_t)k;
         ui.hot_t = 40;
     }

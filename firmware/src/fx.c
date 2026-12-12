@@ -1659,6 +1659,133 @@ static __attribute__((noinline)) void rev_switch(const int32_t *rev_in, int32_t 
     R->rtype = (uint8_t)rt;
 }
 
+/* The delay's GRAIN mode (song.g[G_DGRAIN], dly_process_late's top): the line is written as the echo path writes it,
+ * without feedback, and a pool of grains plays back what it holds. SIZE is the grain's length (10 .. 392 ms), DENS how
+ * often one starts (1 .. 98 /s), SPRD the spread of the read point around 300 ms behind the head; the tone is fixed
+ * (COLR 50 %), there is no TIME and no feedback, so the line only ever holds the last 1.49 s of input. A grain reads
+ * at a fixed integer distance for its whole life, at rate 1, through a parabola window, scaled by 1 / sqrt(overlap).
+ * The FX_GATE zero run drops silent blocks (only the head moves). Leaving the mode leaves dly_free 0, so the echo
+ * path snaps its tap on the first block back. Nothing here comes from the GRAIN engine (eng_grain.c). */
+#define DG_NG 12                                /* grains in the pool */
+#define DG_CENTRE 13230                         /* the read distance's centre, samples (300 ms) */
+static const uint16_t DG_NORM[13] = {32767, 32767, 23170, 18918, 16384, 14654, 13377,
+                                     12385, 11585, 10922, 10362, 9880, 9459};   /* 1 / sqrt(overlap), Q15 */
+typedef struct {
+    uint16_t d;                                 /* the read distance behind the head, samples */
+    int16_t gain;                               /* Q15, 1 / sqrt(overlap) */
+    uint32_t wsc;                               /* the window's scale, 32768 * 256 / len */
+    uint32_t age, len;                          /* samples played, its length (0: free) */
+} dg_grain_t;
+static dg_grain_t dg_g[DG_NG];
+static int32_t dg_next;                         /* samples until the next grain starts */
+static uint32_t dg_rng;                         /* its own LCG (1664525, 1013904223) */
+static uint8_t dg_on;                           /* 1: the last block ran GRAIN (else the pool starts empty) */
+static inline uint32_t dg_rnd(void)
+{
+    dg_rng = dg_rng * 1664525u + 1013904223u;
+    return dg_rng;
+}
+/* no grains, the next one on the next block: a GRAIN block after dg_on 0 (fx_boot, a delay clear, an echo block)
+ * and the zero-run gate */
+static AUDIO_RAM void dly_grain_clear(void)
+{
+    uint32_t k;
+    for (k = 0; k < DG_NG; k++)
+        dg_g[k].len = 0;
+    dg_next = 0;
+}
+static AUDIO_RAM __attribute__((noinline)) void dly_grain(const int32_t *in, int32_t *out, uint32_t n,
+                                                          int32_t wet_q15, uint32_t late)
+{
+    int32_t col = 2000 + 64 * 240;                  /* COLR 50 %: GRAIN's tone is fixed */
+    uint32_t i, k;
+#if FX_GATE
+    int32_t wz = 0;                                 /* OR of this block's input and head writes */
+#endif
+    dly_free = 0;                                   /* the echo path snaps its tap when it takes over */
+    if (!dg_on)
+        dly_grain_clear();
+    dg_on = 1;
+#if FX_GATE
+    if (dly_zrun >= DLY_LEN && bus_in_all_zero(in, n)) {
+        for (i = 0; i < n; i++)
+            out[i] = 0;
+        fx.dly_w += n;
+        dly_grain_clear();
+        dly_gate_blocks++;
+        return;
+    }
+#endif
+    /* one grain at most, at the block's start */
+    dg_next -= (int32_t)n;
+    if (dg_next <= 0) {
+        uint32_t s = (uint32_t)clamp(song.g[G_DGSIZE], 0, 127);
+        uint32_t dens = (uint32_t)clamp(song.g[G_DGDENS], 0, 127);
+        int32_t sprd = clamp(song.g[G_DGSPRD], 0, 127);
+        int32_t j = (((int32_t)(dg_rnd() & 0xFFFFu) - 32768) * sprd) / 254;   /* +-SPRD / 2, Q15 */
+        uint32_t iv = (44100u * AUDIO_FAR(exp2_neg)(dens * 10u * 65536u / 192u)) >> 15;    /* 1 .. 98 /s */
+        uint32_t len = (17290u * AUDIO_FAR(exp2_neg)((127u - s) * 65536u / 24u)) >> 15;    /* 441 * 2^(s / 24) */
+        dg_next += (int32_t)iv + mulq15((int32_t)iv, j);
+        if (dg_next < 0)
+            dg_next = 0;
+        if (iv < 1u)
+            iv = 1u;
+        if (len < 64u)
+            len = 64u;
+        for (k = 0; k < DG_NG && dg_g[k].len; k++) {}
+        if (k < DG_NG) {
+            uint32_t r2 = dg_rnd(), ov = len / iv;
+            uint32_t sp = (uint32_t)sprd * 2u * DG_CENTRE / 127u;
+            int32_t d = DG_CENTRE + (int32_t)(r2 % (sp + 1u)) - (int32_t)(sp / 2u);
+            ov = ov < 1u ? 1u : ov > DG_NG ? DG_NG : ov;
+            dg_g[k].d = (uint16_t)clamp(d, (int32_t)late + 2, (int32_t)DLY_LEN - 1u);
+            dg_g[k].wsc = 32768u * 256u / len;
+            dg_g[k].gain = (int16_t)DG_NORM[ov];
+            dg_g[k].age = 0;
+            dg_g[k].len = len;
+        }
+    }
+    for (i = 0; i < n; i++) {
+        int32_t x = 0, e;
+        for (k = 0; k < DG_NG; k++) {
+            dg_grain_t *g = &dg_g[k];
+            uint32_t a;
+            int32_t q, w, s;
+            if (!g->len)
+                continue;
+            a = g->age;
+            q = (int32_t)((a * g->wsc) >> 8);               /* a / len, Q15 */
+            w = (4 * q * (32768 - q)) >> 15;                /* 4a(L-a)/L^2, Q15: zero at both ends */
+            s = dly_buf[(fx.dly_w - g->d) & (DLY_LEN - 1u)];
+            x += (s * ((w * g->gain) >> 15)) >> 15;
+            if (++g->age >= g->len)
+                g->len = 0;
+        }
+        x = clamp(x, -32767, 32767);                        /* the line's range: the overlaps may pass it */
+        e = (x - fx.dly_lp) * col + fx.dly_le;
+        fx.dly_le = e & 32767;
+        fx.dly_lp += e >> 15;
+        if (!late) {
+            int16_t v = (int16_t)clamp(in[i] >> 1, -32768, 32767);
+            dly_buf[fx.dly_w & (DLY_LEN - 1u)] = v;
+#if FX_GATE
+            wz |= v | in[i];
+#endif
+        } else {
+            int16_t *p = &dly_buf[(fx.dly_w - late) & (DLY_LEN - 1u)];
+            dly_buf[fx.dly_w & (DLY_LEN - 1u)] = 0;
+#if FX_GATE
+            wz |= in[i];
+#endif
+            *p = (int16_t)clamp(*p + (in[i] >> 1), -32768, 32767);
+        }
+        fx.dly_w++;
+        out[i] = mulq15(fx.dly_lp * 2, wet_q15);
+    }
+#if FX_GATE
+    dly_zrun = !wz ? (dly_zrun < DLY_LEN ? dly_zrun + n : DLY_LEN) : 0;
+#endif
+}
 /* Shared delay line: write `in`, read into `out` (may alias). Used as SEND bus or insert CHAIN.
  * `late`: the samples its output reaches the mix late (the SEND bus: one block, n; CHAIN and MASTER: 0).
  * The input goes into the line `late` samples behind the write head, so the first echo and every repeat
@@ -1668,6 +1795,10 @@ static __attribute__((noinline)) void rev_switch(const int32_t *rev_in, int32_t 
 static AUDIO_RAM __attribute__((noinline)) void dly_process_late(const int32_t *in, int32_t *out, uint32_t n,
                                                                 int32_t wet_q15, uint32_t late)
 {
+    if (song.g[G_DGRAIN]) {
+        AUDIO_FAR(dly_grain)(in, out, n, wet_q15, late);
+        return;
+    }
     uint32_t i, dl = AUDIO_FAR(delay_samples)();
     int32_t fbv = song.g[G_DFDBK];
     int fblp = fbv >= DFDBK_FBLP;
@@ -1679,6 +1810,7 @@ static AUDIO_RAM __attribute__((noinline)) void dly_process_late(const int32_t *
 #endif
     uint32_t tgt = free_ms ? AUDIO_FAR(dtime_q8)() : (dl << 8);
     int snap = !dly_free || mode != dly_rate || (!free_ms && song.g[G_DTIME] != dly_rate_div);
+    dg_on = 0;                                      /* an echo block: the next GRAIN starts with no grains */
     /* Snap on the first block, a mode change or a division change. A tempo / tape speed change holds the
      * tap until the target settles, then fades out, moves and fades back in: the echo keeps its pitch,
      * so the feedback loop does not turn into a cluster of detuned copies. */
@@ -1951,6 +2083,7 @@ static void fx_master_reset_stage(uint32_t st)
         memset(&fx, 0, sizeof fx);
         dly_q8 = 0;
         dly_free = 0;
+        dg_on = 0;                                  /* the next GRAIN block starts with no grains */
     } else if (st == INS_REV) {
         R = &rev_tank[0];
         rev_clear();
@@ -2015,6 +2148,7 @@ static void fx_boot(void)
     memset(&fx, 0, sizeof fx);
     dly_q8 = 0;
     dly_free = 0;
+    dg_on = 0;
     memset(ins_st, 0, sizeof ins_st);
     memset(ins_ctx, 0, sizeof ins_ctx);
     memset(ins_lines, 0, sizeof ins_lines);

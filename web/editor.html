@@ -2105,6 +2105,7 @@ function makeMockDevice(opt = {}) {
     D("SIZE", F.PCT, 0, 127, 90), D("DAMP", F.PCT, 0, 127, 60),
     D("SLOWN", F.INT, 0, 15, 0), /* G_SLOWN: 0 and 5..15 are the mask (0 = all SEND); 1..4 are legacy owner values */
     E("TEMPO", NONOFF, 1), /* G_TTEMPO: ON = SPEED slows the source clock; OFF = pitch only */
+    E("GRAIN", NONOFF, 0), D("SIZE", F.PCT, 0, 127, 80), D("DENS", F.PCT, 0, 127, 80), D("SPRD", F.PCT, 0, 127, 30), /* G_DGRAIN..: the delay's GRAIN mode */
   ];
   const NONE = D("-", F.INT, 0, 0, 0);
   const RETIRE = D("-", F.INT, -64, 127, 0);   /* eng_retire.c RETIRE_EDIT: wide range until remap */
@@ -2268,7 +2269,7 @@ function makeMockDevice(opt = {}) {
     D("RATE", F.LFOHZ, 0, 127, 64), D("DEPTH", F.PCT, 0, 127, 96), D("MIX", F.PCT, 0, 127, 0),
     D("RATE", F.LFOHZ, 0, 127, 64), D("DEPTH", F.PCT, 0, 127, 96), D("MIX", F.PCT, 0, 127, 0),
     E("TYPE", ["LP", "BP", "HP", "COMB"], 0), E("SYNC", ["OFF", "ON"], 0));    /* ANALOG TYPE (117), ENV SYNC (118) */
-  const P_COUNT = 127, G_COUNT = 32, NSTEP = 64, P_E0 = 119, G_ENGSEL = 20, P_SLCR = 45;
+  const P_COUNT = 127, G_COUNT = 36, NSTEP = 64, P_E0 = 119, G_ENGSEL = 20, P_SLCR = 45;
   const P_MORPH = 71, P_DRIFT = 73, P_WAVE2 = 66;   /* core.h: ANALOG's OSC pages keep their values in FM slots */
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const enumOrig = (d, v) => d.fmt === F.ENUM && d.names ? aliasOf(d.names, v - d.min) + d.min : v;   /* params.c enum_orig */
@@ -3529,10 +3530,11 @@ function selfLoad(sound = false) {
 const stepEdit = new Map(); /* index -> time of the last edit */
 
 /* parameter ids (firmware/src/core.h); used only when P_COUNT / G_COUNT match */
-const EXPECT = { pcount: 127, gcount: 32, pe0: 119 };   /* the 4.x layout; the page table below follows it */
-/* older firmware still connects: before the insert chain (99/91 DRUM lanes, 91/83 chord keys), without the FM
-   operator ENVs (89/81) or with the matrix only (69/61, 57/49) */
-const knownLayout = (info) => (info.gcount === EXPECT.gcount && info.pcount === EXPECT.pcount && info.pe0 === EXPECT.pe0) ||
+const EXPECT = { pcount: 127, gcount: 36, pe0: 119 };   /* the 4.x layout; the page table below follows it */
+/* older firmware still connects: 5.0 and before without the delay GRAIN globals (gcount 32), before the insert
+   chain (99/91 DRUM lanes, 91/83 chord keys), without the FM operator ENVs (89/81) or with the matrix only (69/61, 57/49) */
+const knownLayout = (info) => (info.pcount === EXPECT.pcount && info.pe0 === EXPECT.pe0 &&
+  (info.gcount === EXPECT.gcount || info.gcount === 32)) ||
   (info.gcount === 30 && [[99, 91], [91, 83], [89, 81], [69, 61], [57, 49]].some(([c, e]) => info.pcount === c && info.pe0 === e));
 const P = { LEVEL: 0, SLEN: 29 };
 const isCur = (pe0) => pe0 >= 119;   /* the 127-parameter layout: pages as firmware/src/params.c PAGES */

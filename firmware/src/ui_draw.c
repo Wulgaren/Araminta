@@ -1268,24 +1268,29 @@ static void draw_columns(void)
                     global ? ICON_NONE : param_icon(d, mixv));
         return;
     }
-    if (dly_page(cur_page())) {                         /* K1 division or free ms; K4 RATE / TIME reloads K1 */
+    if (dly_page(cur_page())) {                         /* K1 division or free ms (echo); K4 GRAIN / RATE / TIME */
         int16_t *vp;
         const param_desc_t *d;
-        if (dtime_free()) {
-            int32_t ms = (int32_t)dtime_ms();
-            fmt_int(val, ms);
-            draw_column(0, "TIME", val, "ms", VAL(0u), ms * 1000 / (int32_t)DTIME_MS_MAX, ICON_AUTO);
-        } else {
-            d = page_desc(cur_page(), 0, &vp);
-            param_format(d, *vp, val, &unit);
-            draw_column(0, "DIV", val, unit, VAL(0u), RATIO(d, enum_rank(d, *vp)), param_icon(d, *vp));
+        uint32_t c0 = 0;
+        if (!song.g[G_DGRAIN]) {                        /* GRAIN: K1..K3 are SIZE / DENS / SPRD (page_desc) */
+            if (dtime_free()) {
+                int32_t ms = (int32_t)dtime_ms();
+                fmt_int(val, ms);
+                draw_column(0, "TIME", val, "ms", VAL(0u), ms * 1000 / (int32_t)DTIME_MS_MAX, ICON_AUTO);
+            } else {
+                d = page_desc(cur_page(), 0, &vp);
+                param_format(d, *vp, val, &unit);
+                draw_column(0, "DIV", val, unit, VAL(0u), RATIO(d, enum_rank(d, *vp)), param_icon(d, *vp));
+            }
+            c0 = 1;
         }
-        for (c = 1; c < 3u; c++) {
+        for (c = c0; c < 3u; c++) {
             d = page_desc(cur_page(), c, &vp);
             param_format(d, *vp, val, &unit);
             draw_column(c, d->label, val, unit, VAL(c), RATIO(d, *vp), param_icon(d, *vp));
         }
-        draw_column(3, "MODE", dtime_free() ? "TIME" : "RATE", "", VAL(3u), -1, ICON_AUTO);
+        draw_column(3, "MODE", song.g[G_DGRAIN] ? "GRAIN" : dtime_free() ? "TIME" : "RATE", "", VAL(3u), -1,
+                    ICON_AUTO);
         return;
     }
     int ott = cur_page()->id[0] == P_IDMODE && *fx_target_ptr(TSEL, P_IDMODE) == IDM_OTT;

@@ -261,6 +261,7 @@ static uint32_t proj_lane20(const uint8_t *l, uint32_t s)
 #define PROJ_LANE_OFF PROJ_TAIL_OFF                                       /* 4080: 64 x u32 (little-endian) */
 #define PROJ_LANE_SIZE 256u
 #define PROJ_MOTION_TAIL_OFF (PROJ_LANE_OFF + PROJ_LANE_SIZE)              /* 4336: records 149..255 */
+#define PROJ_DGRAIN_OFF (PROJ_MOTION_TAIL_OFF + MOTION_FILE_TAIL_SIZE)      /* 4657: GRAIN, SIZE, DENS, SPRD */
 #define PROJ_NAME_OFF (PROJ_STORE_SIZE - 4u - PROJ_NAME_LEN)              /* 4848 */
 #define PROJ_DX_SIZE 96u                       /* kit 88 + mute 2 + marker 1 + X-MOD 4 + 1 pad (JIANT FUNA) */
 #define PROJ_DX_OFF 3216u                      /* frozen: same as FUN11..FUN19 */
@@ -280,7 +281,8 @@ static uint32_t proj_lane20(const uint8_t *l, uint32_t s)
 #define PROJ_SL_SEND_OFF (PROJ_DX_OFF + PROJ_DX_SIZE - 1u) /* SLICER SEND mask | 0x10 mark */
 typedef union { uint32_t align; uint8_t raw[PROJ_STORE_SIZE]; } project_store_t;
 _Static_assert(PROJ_NG_WIRE == 27u && G_COUNT >= PROJ_NG_WIRE, "FUN7 wire globals keep IDs 0..26");
-_Static_assert(G_COUNT == 32u, "CHAIN reverb + G_SLOWN + TAPE TEMPO appended");
+_Static_assert(G_COUNT == 36u, "CHAIN reverb + G_SLOWN + TAPE TEMPO + the delay GRAIN globals appended");
+_Static_assert(PROJ_DGRAIN_OFF + 4u <= PROJ_NAME_OFF, "delay GRAIN globals in the spare before the name");
 _Static_assert(sizeof(project_store_t) == 4864u && PROJ_STORE_V7 == 3388u, "FUN21 / FUN7 sizes");
 _Static_assert(PROJ_CRV_OFF + 2u <= PROJ_DX_OFF, "CHAIN reverb bytes before DX kit");
 _Static_assert(sizeof(dx_lane_t[8]) == 88u && PROJ_DX_OFF == 3216u, "FUN11 kit place, frozen in 3.10");
@@ -695,13 +697,20 @@ static int proj_pack_st(project_store_t *out, const project_t *q, uint32_t st)
     memcpy(b + 8, q->g, PROJ_NG_WIRE * sizeof(int16_t));
     b[62] = q->sel; b[63] = q->parts; b[64] = q->phys; b[66] = P_COUNT;
     b[65] = (uint8_t)clamp(q->g[G_CRTYPE], 0, 4);       /* CHAIN tank TYPE/SIZE/DAMP (spare; not in wire g[]) */
-    b[67] = (uint8_t)(1u | (clamp(q->g[G_TTEMPO], 0, 1) << 7) | 2u | 4u | 8u | 16u);   /* bit 0: CHAIN tanks;
+    b[67] = (uint8_t)(1u | (clamp(q->g[G_TTEMPO], 0, 1) << 7) | 2u | 4u | 8u | 16u | 32u);   /* bit 0: CHAIN tanks;
                                                             * bit 1: OSC 2 (INT / MORPH / DRIFT); bit 2: VIB;
                                                             * bit 3: LFO SYNC ON / OFF; bit 4: written by a
                                                             * BEND-aware build (id 61 is a bend, not FM ATK);
+                                                            * bit 5: the delay GRAIN globals at 4657;
                                                             * bit 7: TAPE TEMPO */
     b[PROJ_CRV_OFF] = (uint8_t)clamp(q->g[G_CRSIZE], 0, 127);
     b[PROJ_CRV_OFF + 1u] = (uint8_t)clamp(q->g[G_CRDAMP], 0, 127);
+    if (full) {                                         /* the tail exists only in FUN21 */
+        b[PROJ_DGRAIN_OFF] = (uint8_t)clamp(q->g[G_DGRAIN], GP[G_DGRAIN].min, GP[G_DGRAIN].max);
+        b[PROJ_DGRAIN_OFF + 1u] = (uint8_t)clamp(q->g[G_DGSIZE], GP[G_DGSIZE].min, GP[G_DGSIZE].max);
+        b[PROJ_DGRAIN_OFF + 2u] = (uint8_t)clamp(q->g[G_DGDENS], GP[G_DGDENS].min, GP[G_DGDENS].max);
+        b[PROJ_DGRAIN_OFF + 3u] = (uint8_t)clamp(q->g[G_DGSPRD], GP[G_DGSPRD].min, GP[G_DGSPRD].max);
+    }
     for (t = 0; t < NTRK; t++) {
         for (i = 0; i < P_COUNT; i++) {
             uint32_t k;
@@ -1018,6 +1027,12 @@ static int proj_unpack(project_t *q, const uint8_t *b, uint32_t st)
     }
     if (v19)                                              /* FUN19: TEMPO bit; older formats keep the ON default */
         q->g[G_TTEMPO] = (b[67] & 0x80u) ? 1 : 0;
+    if (v21 && st == PROJ_STORE_SIZE && (b[67] & 0x20u)) {    /* FUN21: the delay's GRAIN globals in the spare tail */
+        q->g[G_DGRAIN] = (int16_t)clamp(b[PROJ_DGRAIN_OFF], GP[G_DGRAIN].min, GP[G_DGRAIN].max);
+        q->g[G_DGSIZE] = (int16_t)clamp(b[PROJ_DGRAIN_OFF + 1u], GP[G_DGSIZE].min, GP[G_DGSIZE].max);
+        q->g[G_DGDENS] = (int16_t)clamp(b[PROJ_DGRAIN_OFF + 2u], GP[G_DGDENS].min, GP[G_DGDENS].max);
+        q->g[G_DGSPRD] = (int16_t)clamp(b[PROJ_DGRAIN_OFF + 3u], GP[G_DGSPRD].min, GP[G_DGSPRD].max);
+    }
     for (t = 0; t < NTRK; t++) {
         int16_t values[P_COUNT], def[P_COUNT];
         q->t[t].generation = GENERATION_DEFAULT;

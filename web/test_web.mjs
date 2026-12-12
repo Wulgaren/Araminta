@@ -333,16 +333,16 @@ async function editorMock() {
     const rd = E.parse[E.CMD.DESC](await rq(E.req.desc(1, 14)));
     const r1 = E.parse[E.CMD.SET](await rq(E.req.set(1, 14, 5)));
     const r0 = E.parse[E.CMD.SET](await rq(E.req.set(1, 14, 0)));
-    ok(rd.label === "ROUT" && rd.def === 1 && eq(rd.names, ["CH1-4", "SEL", "CH5-8", "CH9-12", "CH13-16"]) && r1.value === 4 && r0.value === 0 && info.gcount === 32,
+    ok(rd.label === "ROUT" && rd.def === 1 && eq(rd.names, ["CH1-4", "SEL", "CH5-8", "CH9-12", "CH13-16"]) && r1.value === 4 && r0.value === 0 && info.gcount === 36,
       "editor: MIDI IN routing (ROUT CH1-4 / SEL / CH5-8 / CH9-12 / CH13-16, global id 14)");
   }
   {
-    /* FX > REVERB TYPE (G_RTYPE 24): ROOM / SPRING / HALL / SHIMR / CLOUD; CHAIN tank + G_SLOWN + TAPE TEMPO (G_COUNT 32) */
+    /* FX > REVERB TYPE (G_RTYPE 24): ROOM / SPRING / HALL / SHIMR / CLOUD; CHAIN tank + G_SLOWN + TAPE TEMPO + delay GRAIN (G_COUNT 36) */
     const rd = E.parse[E.CMD.DESC](await rq(E.req.desc(1, 24)));
     const r1 = E.parse[E.CMD.SET](await rq(E.req.set(1, 24, 10)));
     const r0 = E.parse[E.CMD.SET](await rq(E.req.set(1, 24, 0)));
     ok(rd.label === "TYPE" && rd.def === 2 && eq(rd.names, ["ROOM", "SPRING", "HALL", "SHIMR", "CLOUD"]) &&
-       r1.value === 4 && r0.value === 0 && info.gcount === 32,
+       r1.value === 4 && r0.value === 0 && info.gcount === 36,
       "editor: REVERB TYPE (ROOM / SPRING / HALL / SHIMR / CLOUD, global id 24)");
   }
   const st = E.parse[E.CMD.STEP_SET](await rq(E.req.stepSet(5, { n: 2, notes: [60, 64], time: 0, flags: 1, vel: 100 })));
@@ -1797,9 +1797,10 @@ function editorLayout() {
       ? [["MOD", 0, Array.from({ length: 12 }, (_, i) => g.mod + i)]] : []))
     .filter((p) => p[1] === s).flatMap((p) => p[2]);
   const env = (l) => l.find((g) => g.t === "ENV").pages.find((p) => p[0] === "ENV DEST")[2];
-  ok(L.knownLayout({ pcount: 127, gcount: 32, pe0: 119 }) && L.knownLayout({ pcount: 91, gcount: 30, pe0: 83 }) &&
-     !L.knownLayout({ pcount: 127, gcount: 30, pe0: 119 }) && !L.knownLayout({ pcount: 91, gcount: 32, pe0: 83 }),
-     "editor layout: grouped pages for the 4.x layout and the older ones, not a mixed INFO");
+  ok(L.knownLayout({ pcount: 127, gcount: 32, pe0: 119 }) && L.knownLayout({ pcount: 127, gcount: 36, pe0: 119 }) &&
+     L.knownLayout({ pcount: 91, gcount: 30, pe0: 83 }) &&
+     !L.knownLayout({ pcount: 127, gcount: 30, pe0: 119 }) && !L.knownLayout({ pcount: 91, gcount: 36, pe0: 83 }),
+     "editor layout: grouped pages for the 4.x layout (5.0's 32 globals and the 36 with delay GRAIN) and the older ones, not a mixed INFO");
   ok(JSON.stringify(env(L.LAYOUT(119))) === "[6,5,7,118]", "editor layout: ENV DEST cards PIT FLT SHP SYNC, as LFO DEST");
   ok(JSON.stringify(env(L.LAYOUT(83))) === "[5,6,7,8]", "editor layout: older firmware keeps its ENV DEST cards");
   const t = ids(L.LAYOUT(119), 0), miss = [];

@@ -1174,6 +1174,8 @@ static int test_clear_fx(void)
     fx_master_set(INS_DLY, 1);
     fx_bus_trk.p[P_IDMIX] = 99;
     song.g[G_RSIZE] = 0;
+    song.g[G_DGRAIN] = 1;
+    song.g[G_DGSPRD] = 127;
     memset(fx_order_tbl[0], 0xAA, FX_LIST_N);
     frame();
     key_down(white(7)); frame(); key_up(white(7)); frame();   /* F4 FX ALL */
@@ -1181,7 +1183,8 @@ static int test_clear_fx(void)
     bad += check("CLEAR F4 FXS asks once for every track", ui.confirm == CF_CLEAR_ALL_FX && str_eq(a, "CLEAR ALL FX?"));
     press(B_OCTUP);
     ok = msg_is("ALL FX CLEARED") && !fx_master_on(INS_DLY) && fx_bus_trk.p[P_IDMIX] == TP[P_IDMIX].def &&
-         song.g[G_RSIZE] == GP[G_RSIZE].def && !fx_order_tbl[0][0] && !fx_order_tbl[1][0] &&
+         song.g[G_RSIZE] == GP[G_RSIZE].def && !song.g[G_DGRAIN] && song.g[G_DGSPRD] == GP[G_DGSPRD].def &&
+         !fx_order_tbl[0][0] && !fx_order_tbl[1][0] &&
          trk[0].p[P_REV] == 0 && t->p[P_REV] == 0;
     bad += check("FX ALL clears every track, MASTER, the SEND knobs and the global FX", ok);
 
@@ -9905,15 +9908,39 @@ static int test_fx_sections(void)
 
     ui_power_on();
     go_title("DELAY");
-    ok = song.g[G_DTIME] == 1 && !dtime_free();          /* 1/8, RATE */
+    frame();
+    ok = song.g[G_DTIME] == 1 && !dtime_free() && !song.g[G_DGRAIN];   /* 1/8, RATE */
+    ok &= !strncmp(ui.col[3], "MODE|RATE|", 10u);
     turn(EN_K1, -1);                                     /* 1/8D, still a division (triplets and dotted stay) */
     ok &= song.g[G_DTIME] == 10 && !dtime_free();
-    turn(EN_K4, 1);                                      /* right: still RATE */
-    ok &= !dtime_free() && song.g[G_DTIME] == 10;
-    turn(EN_K4, -1);                                     /* left: TIME, free ms, the view's first knob */
+    turn(EN_K4, -1);                                     /* left: GRAIN, G_DTIME untouched */
+    ok &= song.g[G_DGRAIN] == 1 && song.g[G_DTIME] == 10;
+    ok &= !strncmp(ui.col[3], "MODE|GRAIN|", 11u);
+    turn(EN_K4, -1);                                     /* left again: clamped at the end, stays GRAIN */
+    ok &= song.g[G_DGRAIN] == 1 && song.g[G_DTIME] == 10;
+    turn(EN_K1, 1);                                      /* GRAIN: K1 SIZE, not G_DTIME */
+    ok &= song.g[G_DGSIZE] != GP[G_DGSIZE].def && song.g[G_DTIME] == 10;
+    turn(EN_K2, 1);                                      /* K2 DENS */
+    ok &= song.g[G_DGDENS] != GP[G_DGDENS].def;
+    turn(EN_K3, 1);                                      /* K3 SPRD */
+    ok &= song.g[G_DGSPRD] != GP[G_DGSPRD].def;
+    {   /* GRAIN on: no parameter lock id on the DELAY page */
+        uint32_t pi, k;
+        for (pi = 0; pi < NPAGES && !str_eq(PAGES[pi].title, "DELAY"); pi++) ;
+        ok &= pi < NPAGES;
+        ui.plk_src = (uint8_t)(pi + 1u);
+        for (k = 0; k < 4u; k++)
+            ok &= lock_id(k) == 0xFFu;
+        ui.plk_src = 0;
+    }
+    turn(EN_K4, 1);                                      /* right: RATE, G_DTIME the division it was */
+    ok &= !song.g[G_DGRAIN] && !dtime_free() && song.g[G_DTIME] == 10;
+    ok &= !strncmp(ui.col[3], "MODE|RATE|", 10u);
+    turn(EN_K4, 1);                                      /* right: TIME, free ms */
     {
         uint32_t ms = dtime_ms();
         ok &= dtime_free() && ms >= 1u && ms <= DTIME_MS_MAX;
+        ok &= !strncmp(ui.col[3], "MODE|TIME|", 10u);
         turn(EN_K1, 1);                                  /* one detent is one millisecond */
         ok &= dtime_ms() == ms + 1u;
         fm1_ms += 60u - 16u; frame();                   /* a real turn: slower than a detent a frame */
@@ -9941,10 +9968,13 @@ static int test_fx_sections(void)
             }
             ok &= dtime_ms() >= ms0 + 100u;
         }
-        turn(EN_K4, 1);                                  /* right: RATE again, the division we left */
+        turn(EN_K4, 1);                                  /* right at TIME: clamped, still TIME */
+        ok &= dtime_free() && !strncmp(ui.col[3], "MODE|TIME|", 10u);
+        turn(EN_K4, -1);                                 /* left: RATE, the division we left */
         ok &= !dtime_free() && song.g[G_DTIME] == 10;
+        ok &= !strncmp(ui.col[3], "MODE|RATE|", 10u);
     }
-    bad += check("DLY: K4 left TIME / right RATE reloads K1; divisions keep dotted; free ms steps by 1", ok);
+    bad += check("DLY: K4 GRAIN / RATE / TIME; GRAIN's K1..K3 are SIZE DENS SPRD with no locks", ok);
 
     ui_power_on();
     go_title("CRUSH");

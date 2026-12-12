@@ -502,7 +502,7 @@ static void chain_play_ui(void)
 
 
 /* EFFECTS KNOB 4: the chosen stage's mix (dry/wet in the chain, or the send amount). */
-/* DLY: knob 1 is G_DTIME (a division, or free ms above it). Knob 4 is not a parameter (ui_input.c) */
+/* DLY: knob 1 is G_DTIME (a division, or free ms above it) outside GRAIN mode. Knob 4 is not a parameter (ui_input.c) */
 static int dly_page(const page_t *pg)
 {
     return pg->scope == SC_GLOBAL && pg->id[0] == G_DTIME;
@@ -549,6 +549,8 @@ static uint32_t lock_id(uint32_t k)
     uint32_t id;
     if (ui.plk_src && lock_page_ok(ui.plk_src - 1u) && PAGES[ui.plk_src - 1u].scope == SC_GLOBAL) {
         const page_t *pg = &PAGES[ui.plk_src - 1u];
+        if (pg->id[0] == G_DTIME && song.g[G_DGRAIN])
+            return 0xFFu;                             /* DELAY in GRAIN: no parameter locks */
         id = pg->id[0] == G_DTIME ? (k < 3u ? MFX_TIME + k : 0xFFu)
                                  : pg->id[0] == G_TSPEED ? (k == 0u ? MFX_TSPEED : k == 1u ? MFX_TWOW : 0xFFu)
                                  : (k == 1u || k == 2u ? MFX_SIZE + k - 1u : 0xFFu);
@@ -1568,7 +1570,7 @@ static void clear_fx_all(void)
     for (i = G_DTIME; i <= G_DREL; i++)
         song.g[i] = GP[i].def;
     song.g[G_TDROP] = GP[G_TDROP].def;
-    for (i = G_CLIP; i <= G_TTEMPO; i++)
+    for (i = G_CLIP; i <= G_DGSPRD; i++)
         song.g[i] = GP[i].def;
     for (k = 0; k < NTRK; k++)
         clear_fx_track(&trk[k]);
