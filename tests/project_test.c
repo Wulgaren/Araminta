@@ -146,6 +146,46 @@ static int fx_motion_wire(void)
     }
     return bad;
 }
+/* the delay's GRAIN globals (fx.c): FUN21's spare tail at PROJ_DGRAIN_OFF, marked by header bit 5 */
+static int delay_grain_wire(void)
+{
+    project_t a, c; project_store_t st;
+    uint32_t i, sum;
+    int bad = 0, ok;
+    memset(&a, 0, sizeof a);
+    a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
+    chain_defaults(&a.chain); memcpy(a.dx, DX_KIT_DEF, sizeof a.dx);
+    for (i = 0; i < G_COUNT; i++)
+        a.g[i] = GP[i].def;
+    a.g[G_DGRAIN] = 1; a.g[G_DGSIZE] = 5; a.g[G_DGDENS] = 100; a.g[G_DGSPRD] = 127;
+    ok = proj_pack(&st, &a) && (st.raw[67] & 0x20u) && st.raw[PROJ_DGRAIN_OFF] == 1u &&
+         st.raw[PROJ_DGRAIN_OFF + 1u] == 5u && st.raw[PROJ_DGRAIN_OFF + 2u] == 100u &&
+         st.raw[PROJ_DGRAIN_OFF + 3u] == 127u && proj_import(&c, &st, sizeof st) &&
+         c.g[G_DGRAIN] == 1 && c.g[G_DGSIZE] == 5 && c.g[G_DGDENS] == 100 && c.g[G_DGSPRD] == 127;
+    bad += check("FUN21: the delay GRAIN globals round trip in the spare tail", ok);
+    st.raw[67] &= (uint8_t)~0x20u;                     /* a store without the mark */
+    sum = proj_hash(st.raw, PROJ_STORE_SIZE - 4u);
+    memcpy(st.raw + PROJ_STORE_SIZE - 4u, &sum, 4);
+    ok = proj_import(&c, &st, sizeof st);
+    bad += check("FUN21 without the GRAIN mark: OFF and the engine defaults", ok &&
+        c.g[G_DGRAIN] == GP[G_DGRAIN].def && c.g[G_DGSIZE] == GP[G_DGSIZE].def &&
+        c.g[G_DGDENS] == GP[G_DGDENS].def && c.g[G_DGSPRD] == GP[G_DGSPRD].def);
+    ok = proj_pack(&st, &a);
+    store_v20(&st, PROJ_MAGIC_V20);                    /* a 4096 B FUN20: no tail, defaults */
+    bad += check("FUN20 (4096 B) has no GRAIN bytes: the defaults", ok && proj_import(&c, &st, sizeof st) &&
+        c.g[G_DGRAIN] == GP[G_DGRAIN].def && c.g[G_DGSIZE] == GP[G_DGSIZE].def &&
+        c.g[G_DGDENS] == GP[G_DGDENS].def && c.g[G_DGSPRD] == GP[G_DGSPRD].def);
+    ok = proj_pack(&st, &a);                           /* out-of-range bytes clamp */
+    st.raw[PROJ_DGRAIN_OFF] = 200u; st.raw[PROJ_DGRAIN_OFF + 1u] = 200u;
+    st.raw[PROJ_DGRAIN_OFF + 2u] = 200u; st.raw[PROJ_DGRAIN_OFF + 3u] = 200u;
+    sum = proj_hash(st.raw, PROJ_STORE_SIZE - 4u);
+    memcpy(st.raw + PROJ_STORE_SIZE - 4u, &sum, 4);
+    ok = ok && proj_import(&c, &st, sizeof st) && c.g[G_DGRAIN] == GP[G_DGRAIN].max &&
+         c.g[G_DGSIZE] == GP[G_DGSIZE].max && c.g[G_DGDENS] == GP[G_DGDENS].max &&
+         c.g[G_DGSPRD] == GP[G_DGSPRD].max;
+    bad += check("FUN21: out-of-range GRAIN bytes clamp to the GP ranges", ok);
+    return bad;
+}
 static int chord_mode_wire(void)
 {
     project_t saved, loaded;
@@ -812,7 +852,8 @@ static void grain_map(uint32_t src, uint32_t *eng, uint32_t *pi)
     *pi = src == 2 ? PHYS_P_FLUTE : src == 3 ? PHYS_P_SAX : PHYS_P_PIANO;
 }
 /* every SAMPLE SET and GRAIN SRC: the engine and the target preset's E values, steps / LEVEL kept, EDIT motion
- * dropped; a GRAIN track's chain has DELAY at 100 % mix; CR78 -> DRUM with the CR78 kit (or the existing kit).
+ * dropped; a GRAIN track's chain has DELAY at 100 % mix in GRAIN mode, with its SIZE / DENS / SPRD; CR78 -> DRUM
+ * with the CR78 kit (or the existing kit).
  * Idempotent on a second load */
 static int sample_grain_sets(void)
 {
@@ -836,6 +877,11 @@ static int sample_grain_sets(void)
         }
         a.t[0].engine = grain ? ENGI_GRAIN : ENGI_SAMPLE;
         a.t[0].p[P_E0] = (int16_t)v;
+        if (grain) {                                /* GRAIN SIZE / DENS / SPRD -> the delay's GRAIN mode */
+            a.t[0].p[P_E2] = 64;
+            a.t[0].p[P_E3] = 100;
+            a.t[0].p[P_E5] = 17;
+        }
         a.t[0].preset = 3;                          /* a stored preset: the migration picks the target */
         a.t[0].p[P_LEVEL] = 91;
         a.t[0].step[0] = (step_t){{60, 64, 0, 0}, 2, ST_NOTE, SF_ACCENT, 100, 0, 0};
@@ -855,6 +901,7 @@ static int sample_grain_sets(void)
              c.motion.count == 1u && c.motion.event[0].param == P_REV && proj_ok(&c);
         if (grain)
             ok = ok && c.t[0].p[P_DLY] == 127 && c.g[G_DLYOWN] == 1 &&
+                 c.g[G_DGRAIN] == 1 && c.g[G_DGSIZE] == 64 && c.g[G_DGDENS] == 100 && c.g[G_DGSPRD] == 17 &&
                  fx_order_has(c.t[0].fx_order, INS_DLY);
         if (!grain && v == SMP_SET_CR78) {
             dx_lane_t want[8];
@@ -862,7 +909,7 @@ static int sample_grain_sets(void)
             ok = ok && !memcmp(c.dx, want, sizeof want);
         }
         ok = ok && proj_import(&d, &c, sizeof c) && !memcmp(&d, &c, sizeof d);
-        bad += check(grain ? "GRAIN -> PHYS PIANO / FLUTE / SAX, delay 100 %, steps kept" :
+        bad += check(grain ? "GRAIN -> PHYS PIANO / FLUTE / SAX, delay GRAIN 100 %, its SIZE / DENS / SPRD, steps kept" :
                              "SAMPLE -> PHYS PIANO / FLUTE / SAX / DRUM CR78, steps kept", ok);
     }
     {   /* SAMPLE CR78 beside a DRUM-X track: the project's kit stays (one kit a project) */
@@ -893,7 +940,7 @@ int main(void)
 {
     static project_t q, q2, buf;
     uint32_t i, t;
-    int bad = fx_motion_wire() + tape_wire() + osc2_migration() + sample_grain_sets(), ok;
+    int bad = fx_motion_wire() + tape_wire() + osc2_migration() + sample_grain_sets() + delay_grain_wire(), ok;
 
     bad += check("layout: SLICER after DETUNE, then the matrix just before P_E0",
                  P_SLCR == P_DETUNE + 1 && P_SLDEPTH + 1 == P_M1SRC && P_M4AMT + 1 == P_FM1_ATK && P_FM4_LEVEL + 1 == P_CHRD && P_VOIC + 1 == P_LN0 &&

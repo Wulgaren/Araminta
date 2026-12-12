@@ -168,6 +168,8 @@ enum {                          /* global parameters */
                                    * Legacy 0 = all SEND, 1..4 = one CHAIN owner (others USED); sanitized to a mask. */
     G_TTEMPO,                     /* TAPE tempo: ON keeps the transport and voices at the song tempo and
                                    * leaves SPEED as the head's pitch; OFF slows the source clock with SPEED. */
+    G_DGRAIN, G_DGSIZE, G_DGDENS, G_DGSPRD,   /* the delay's GRAIN mode (fx.c): 0 echoes as today, 1 GRAIN;
+                                               * SIZE / DENS / SPRD 0..127 */
     G_COUNT
 };
 #define DFDBK_INF 121                   /* G_DFDBK: unity feedback, the line holds for ever */

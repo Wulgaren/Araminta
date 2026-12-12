@@ -258,6 +258,10 @@ static const param_desc_t GP[G_COUNT] = {
     [G_SLOWN] = PD("SLOWN", F_INT, 0, 15, 0),   /* 0 and 5..15 are the current mask (0 = all SEND); 1..4 remain
                                                  * accepted legacy owner values */
     [G_TTEMPO] = PE("TEMPO", N_ONOFF, 1),       /* TAPE: ON = transport keeps time, OFF = SPEED slows the source clock */
+    [G_DGRAIN] = PE("GRAIN", N_ONOFF, 0),       /* the delay's GRAIN mode (fx.c): OFF echoes as today */
+    [G_DGSIZE] = PD("SIZE", F_PCT, 0, 127, 80), /* SIZE / DENS / SPRD follow the GRAIN engine (eng_grain.c) */
+    [G_DGDENS] = PD("DENS", F_PCT, 0, 127, 80),
+    [G_DGSPRD] = PD("SPRD", F_PCT, 0, 127, 30),
 };
 
 static const param_desc_t INS_BITS = {"BITS", F_INT, 0, 127, 64, N_IBITS, 0};
@@ -428,7 +432,7 @@ static const uint8_t SLDIV_ORDER[6] = {0, 3, 1, 4, 2, 5};              /* 1/8 8T
 static const uint8_t DTIME_ORDER[10] = {6, 12, 0, 10, 1, 11, 4, 2, 5, 3}; /* 1/2 1/4D 1/4 1/8D 1/8 1/16D 8T 1/16 16T 1/32 */
 static const uint8_t PLAY_ORDER[3] = {1, 0, 2};                    /* OFF, ON, SOLO (stored PLAY_OFF, PLAY_ON, PLAY_SOLO) */
 static const uint8_t LTRIG_ORDER[2] = {1, 0};                      /* FREE, NOTE: left from NOTE is FREE, as DELAY K4
-                                                                    * left is RATE -> TIME (stored NOTE = 0, FREE = 1) */
+                                                                    * left from RATE is GRAIN (stored NOTE = 0, FREE = 1) */
 static const uint8_t QUANT_ORDER[5] = {0, 4, 1, 2, 3};             /* OFF ALL CURR KBD SEQ (stored 0 1 2 3 4) */
 static const uint8_t *enum_order(const param_desc_t *d)
 {
@@ -628,7 +632,7 @@ static const page_t PAGES[] = {
     {"MOD", FAM_LFO, SC_TRACK, GR_MOD, LFO_SEC_MOD, {0xFF, P_M1SRC, P_M1DST, P_M1AMT}},   /* its own section: LFO button cycles here */
     /* FX: Effects → Punch-in. SLICER is an EFFECTS page (open from the list / SELECT).
      * SELECT order follows the EFFECTS list (fx_list), not this table order. Each stage's mix
-     * lives on EFFECTS (K4). K3 is USE AS: CHAIN, SEND or MASTER (TAPE). DELAY knob 4: left TIME, right RATE. */
+     * lives on EFFECTS (K4). K3 is USE AS: CHAIN, SEND or MASTER (TAPE). DELAY knob 4: GRAIN, RATE, TIME. */
     {"EFFECTS", FAM_FX, SC_TRACK, GR_IORD, FX_SEC_INS, {0xFF, 0xFF, 0xFF, 0xFF}},
     {"REVERB", FAM_FX, SC_GLOBAL, GR_NONE, FX_SEC_INS, {G_RTYPE, G_RSIZE, G_RDAMP, 0xFF}},
     {"DELAY", FAM_FX, SC_GLOBAL, GR_NONE, FX_SEC_INS, {G_DTIME, G_DFDBK, G_DCOLOR, 0xFF}},
@@ -822,6 +826,11 @@ static const param_desc_t *page_desc(const page_t *pg, uint32_t slot, int16_t **
         return 0;
     }
     if (pg->scope == SC_GLOBAL) {
+        /* DELAY: in GRAIN mode KNOB 1..3 are SIZE / DENS / SPRD, the grain engine's globals. */
+        if (pg->id[0] == G_DTIME && song.g[G_DGRAIN] && slot < 3u) {
+            static const uint8_t GR[3] = {G_DGSIZE, G_DGDENS, G_DGSPRD};
+            id = GR[slot];
+        }
         /* REVERB: selected track owns CHAIN → edit CHAIN tank globals; else SEND. */
         if (pg->id[0] == G_RTYPE && slot < 3u) {
             int32_t own = song.g[G_REVOWN];

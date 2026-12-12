@@ -684,6 +684,12 @@ if [ -f build/gen/felucca_tables.h ]; then
         run "DELAY: tails reach exact zeros at any FDBK and COLR (no offset held by rounding)" "$OUT/dly_decay_test"
     }
     unit u_dly_decay
+    u_dly_grain() {
+        build "$OUT/dly_grain_test" tests/dly_grain_test.c -O2 -w -Ibuild/gen -Ifirmware/src -lm
+        run "DELAY: GRAIN mode reads the line back in grains (SIZE / DENS / SPRD, no feedback, bounded, echo returns)" \
+            "$OUT/dly_grain_test"
+    }
+    unit u_dly_grain
     u_sound14() {
         build "$OUT/sound14_test" tests/sound14_test.c -O2 -w -Ibuild/gen -Ifirmware/src -lm
         mkdir -p build/sound14_demo
