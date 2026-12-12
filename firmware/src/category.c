@@ -19,7 +19,7 @@ static uint32_t cat_of_engine(uint32_t e) { return e == 10u || e == 13u ? CAT_DR
  * engine's (cat_of_engine). tests/ui_test.c checks every string against its engine's preset count. A preset's
  * category is a hint for browsing: nothing else reads it */
 static const char *const PRESET_CAT[17] = {
-    "LPBPBKLBULLPLLPLP",         /* 0 ANALOG: … SUPER SAW, SYNC LEAD, AIR PAD, FILTER SWP, SUB DRONE */
+    "LPBPBKLBULLPLLPLPB",        /* 0 ANALOG: … SYNC LEAD, AIR PAD, FILTER SWP, SUB DRONE, 303 */
     "",                          /* 1 DIGITAL (retired) */
     "LKPLUUK",                   /* 2 PHASE: … WIRE, GLASS */
     "LBLLLL",                    /* 3 LOFI: … STEP LEAD, TRI LD */
