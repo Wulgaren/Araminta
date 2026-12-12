@@ -242,26 +242,22 @@ static int head_is_hint(const char *s)
         ;
     return i && s[i] == ' ' && kc_tag(s + i + 1u, &n) >= 0;
 }
-/* a message / a layer's label at x, or centred on x 120 (x < 0), at most maxw px with its
- * icon (ui.c MSG_NOFILE: the accent's) and a locked layer's lock. A message in M (as the panel's titles), a key hint
- * (a layer's label, "[SAVE] HOLD TO UNDO") in S as every keycap's word; a message M cannot hold in maxw (right of the
- * BPM; a long name) in S, ellipsised there if it must be */
+/* a message / a layer's label at x, or centred on x 120 (x < 0), at most maxw px with a locked layer's lock.
+ * A message in M (as the panel's titles), a key hint (a layer's label, "[SAVE] HOLD TO UNDO") in S as every keycap's
+ * word; a message M cannot hold in maxw (right of the BPM; a long name) in S, ellipsised there if it must be */
 static void head_msg(int32_t x, int32_t maxw)
 {
     const char *m = ui.msg_t ? ui.msg : layer_head();
     int lock = !ui.msg_t && layer_locked();   /* #83: locked open (a double tap): the lock after its name */
-    int icon = m[0] == MSG_NOFILE[0];
-    int32_t lw = lock ? 15 : 0, iw = icon ? 16 + KH_GAP : 0;   /* the lock: its cell 6 px on, its ink to 15 */
-    int big = !head_is_hint(m + icon) && text_w(&AF_M, m + icon) <= maxw - lw - iw;
+    int32_t lw = lock ? 15 : 0;               /* the lock: its cell 6 px on, its ink to 15 */
+    int big = !head_is_hint(m) && text_w(&AF_M, m) <= maxw - lw;
     if (x < 0)
-        x = 120 - HALF_UP(iw + (big ? text_w(&AF_M, m + icon) : head_hint_w(m + icon, maxw - lw - iw)) + lw);
-    if (icon)
-        x += cv_icon_mid(x, H_HEAD / 2, 16, ICON_X_NOFILE, T_ACCENT, T_BG) + KH_GAP;
+        x = 120 - HALF_UP((big ? text_w(&AF_M, m) : head_hint_w(m, maxw - lw)) + lw);
     if (big) {
         GFX_HOOK_ALIGN(0, 0, 0, H_HEAD, AL_V, "header text on its middle");
-        x = cv_text(x, HEAD_MY, &AF_M, m + icon, T_TEXT);
+        x = cv_text(x, HEAD_MY, &AF_M, m, T_TEXT);
     } else {
-        x = cv_free_hint(x, HEAD_SY, m + icon, T_TEXT, T_BG, maxw - lw - iw);   /* (may start with a keycap) */
+        x = cv_free_hint(x, HEAD_SY, m, T_TEXT, T_BG, maxw - lw);   /* (may start with a keycap) */
     }
     if (lock)
         cv_icon_mid(x + 6, H_HEAD / 2, 16, ICON_X_LOCK, T_THEME, T_BG);

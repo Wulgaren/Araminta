@@ -301,20 +301,19 @@ PLAY OFF bypasses its playback.
 - Files: `core.h` (comments and migration), `params.c` (`TONE`, DISTORT page), `fx.c` (`ins_run_dist`,
   `fx_target_stage`), `ui_tech.c`, `ui_events.c` (`FX_DST`), `project.c` / `upreset.c` (`ins_migrate`).
 
-### Reserved engine indices and SAMPLE SET 4
+### Reserved engine indices and retired SAMPLE / GRAIN
 
-- The engine table is append-only; `NENGINES` is 15. Index 1 is `ENGI_DIGITAL`: retired, never selectable,
+- The engine table is append-only; `NENGINES` is 16. Index 1 is `ENGI_DIGITAL`: retired, never selectable,
   and stored DIGITAL sounds load as FM6 (the DSP was removed in 3.6; `fm4_convert.c` keeps the conversion).
   Index 13 is `ENGI_SLICE`: always retired, never selectable, stored SLICE sounds load as DRUM
-  with the default kit. `NENG_SHOWN` and `ENGINE_ORDER` hide both reserved indices as appropriate.
-- `SAMPLE` is engine index 4; do not confuse it with the SAMPLE **set** index 4. Set 4 was `PERC` (the GM
-  kit), retired after 1.0.2: a stored SAMPLE sound with set 4 loads as the DRUM engine with the default
-  kit (`drum_from_perc`); the SAMPLE / GRAIN source alias for set 4 displays as PIANO (`SMP_SET_ORIG[4] =
-  0`), and choosing SAMPLE preset 4 switches the track to DRUM. Favourites map it too.
-- Never renumber an engine or a sample set; append new ones, and teach every loader (`eng_ok`,
+  with the default kit. `NENG_SHOWN` and `ENGINE_ORDER` hide the reserved indices as appropriate.
+- `SAMPLE` is engine 4 and `GRAIN` is engine 8: both retired, never selectable. A stored SAMPLE / GRAIN sound
+  loads as PHYS (PIANO / FLUTE / SAX); SAMPLE SET 4 (PERC, the GM kit, retired after 1.0.2) still loads as the
+  DRUM engine with the default kit (`drum_from_perc`), and SAMPLE SET 8 (CR78) as DRUM with CR78 DRUMS.
+- Never renumber an engine; append new ones, and teach every loader (`eng_ok`,
   `eng_play_as`, `eng_retired`, `retire_remap_params`, `drum_from_perc`, `drum_from_phys`) before storing.
-- Files: `core.h`, `engines.c`, `eng_retire.c`, `fm4_convert.c`, `eng_sample.c`, `params.c`,
-  `project.c`, `upreset.c`, `settings_persist.c`, `ui.c`, `tools/gen_samples.py`.
+- Files: `core.h`, `engines.c`, `eng_retire.c`, `fm4_convert.c`, `params.c`,
+  `project.c`, `upreset.c`, `settings_persist.c`, `ui.c`.
 
 ## 4. Adding a parameter or lock
 
@@ -395,8 +394,7 @@ now resolved; no product question from this contract remains.
    restore `P_TRANS`, `motion_capture()` and `tests/motion_test.c` must change together.
 2. **Resolved: kits ignore PITCH.** Capture and `MOTION` op 5 / SCL K4 refuse a PITCH lock on a kit; a stored
    kit lock is inert. Note events and lane hits play as stored; TRN is ignored too. Existing projects still
-   load. The kit test is the sequencer's `e->keys` opt-out; SAMPLE drum-grid slots that are not key-mapped are
-   not included.
+   load. The kit test is the sequencer's `e->keys` opt-out.
 3. **Resolved: `GP[G_SLOWN]` is 0..15.** The descriptor now matches the mask; `0` and `5..15` are mask values,
    `1..4` are accepted legacy owner values and are sanitized on load/toggle. No page edits it today.
 4. **Resolved: `DUMP` exposes the `P_IORD` order.** `GET` / `SET`, `TRACK_DUMP`, `CHANGED` and `DUMP` all

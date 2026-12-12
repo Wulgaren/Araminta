@@ -489,42 +489,18 @@ static int test_sound_loads(void)
     project_load(1);
     bad += check("a project load drops the copy and takes none", undo.trk == 0 && undo_depth == 0);
     ui_power_on();
-    {   /* TRANH (SET 1, preset 1) is gone: both are PIANO aliases, kept for old data, never offered */
-        const param_desc_t *sd = &ENGINES[4]->edit[0];
-        uint32_t all, pos, k, e, pos0, shown = 0;
-        set_engine_of(TSEL, 4);
-        pos0 = preset_all_pos(&all);
-        TSEL->preset = 1;
-        TSEL->p[P_E0] = 1;
-        pos = preset_all_pos(&all);
-        for (k = 0; k < all; k++)
-            if (preset_all_at(k, &e) == 4u)
-                shown++;
-        e = preset_all_at(pos0 + 1u, &k);
-        apply_preset_to(TSEL, 1);
-        bad += check("SAMPLE: old SET 1 / preset 1 (TRANH) play PIANO; browsing and knobs skip them",
-                     SMP_SETS[1].z0 == SMP_SETS[0].z0 && SMP_SETS[1].nz == SMP_SETS[0].nz && pos == pos0 &&
-                     shown == 4u && e == 4u && k == 2u && TSEL->preset == 0u && TSEL->p[P_E0] == 0 &&
-                     str_eq(sd->names[1], "PIANO") && enum_step(sd, 0, 1) == 2 && enum_step(sd, 2, 1) == 0 &&
-                     enum_step(sd, 1, 2) == 2 && enum_orig(sd, 1) == 0 && enum_orig(sd, 5) == 5 &&
-                     enum_orig(&ENGINES[8]->edit[0], 1) == 0);
-        bad += check("SAMPLE / GRAIN SET 4 (PERC, retired): a PIANO alias, knobs skip it, USR1..3 stay 5..7",
-                     str_eq(sd->names[SMP_SET_PERC], "PIANO") && enum_orig(sd, SMP_SET_PERC) == 0 &&
-                     enum_step(sd, 3, 4) == 5 && enum_step(sd, 5, 4) == 3 && str_eq(sd->names[5], "USR1") &&
-                     str_eq(sd->names[7], "USR3") && str_eq(sd->names[8], "CR78") && sd->max == 8 &&
-                     enum_orig(&ENGINES[8]->edit[0], SMP_SET_PERC) == 0 && SMP_SETS[SMP_SET_PERC].z0 == SMP_SETS[0].z0);
+    {   /* SAMPLE / GRAIN retired: their engines land on PHYS; SLICE on DRUM; only NOISE is live */
         set_engine_of(TSEL, ENGI_SAMPLE);
-        TSEL->p[P_E0] = SMP_CR78_INDEX;
-        bad += check("CR78: SET 8 is a factory drum kit (SEQ grid)", drum_track(TSEL) &&
-                     str_eq(SMP_ALL_NAMES[SMP_CR78_INDEX], "CR78"));
-        apply_preset_to(TSEL, 5);
-        bad += check("SAMPLE preset 5 (CR78) selects the factory kit", TSEL->preset == 5u &&
-                     TSEL->p[P_E0] == SMP_CR78_INDEX);
+        bad += check("SAMPLE retired: set_engine lands on PHYS", TSEL->eng_req == ENGI_PHYS);
         set_engine_of(TSEL, ENGI_SLICE);
         bad += check("SLICE retired: set_engine lands on DRUM", TSEL->eng_req == ENGI_DRUM);
-        bad += check("SLICE not eng_ok / SAMPLE GRAIN NOISE live",
-                     !eng_ok(ENGI_SLICE) && eng_ok(ENGI_SAMPLE) && eng_ok(ENGI_GRAIN) && eng_ok(ENGI_NOISE) &&
-                     str_eq(ENGINES[ENGI_SAMPLE]->name, "SAMPLE") && str_eq(ENGINES[ENGI_SLICE]->name, "-"));
+        set_engine_of(TSEL, ENGI_DRUM);
+        apply_preset_to(TSEL, DRUM_P_CR78);
+        bad += check("DRUM preset CR78 DRUMS: a drum track on the CR78 kit",
+                     drum_track(TSEL) && TSEL->preset == DRUM_P_CR78);
+        bad += check("SLICE SAMPLE GRAIN not eng_ok / NOISE live",
+                     !eng_ok(ENGI_SLICE) && !eng_ok(ENGI_SAMPLE) && !eng_ok(ENGI_GRAIN) && eng_ok(ENGI_NOISE) &&
+                     str_eq(ENGINES[ENGI_SAMPLE]->name, "-") && str_eq(ENGINES[ENGI_GRAIN]->name, "-"));
     }
     host_legacy_sample_perc(t);                /* SAMPLE PERC (SET 4, retired after 1.0.2): every load gives DRUM */
     t->preset = 4;                             /* a project written before the factory removal */
@@ -564,10 +540,6 @@ static int test_sound_loads(void)
     set_engine_of(t, 0);
     apply_preset_to(t, SMP_SET_PERC);             /* (engine 0: an ANALOG preset 4, not PERC) */
     bad += check("factory preset 4 of another engine stays that engine's", t->eng_req == 0u && t->preset == 4u);
-    t->eng_req = ENGI_SAMPLE;                     /* as a stored SAMPLE PERC would arrive before remap */
-    apply_preset_to(t, SMP_SET_PERC);
-    bad += check("SAMPLE preset 4 (once PERC): DRUM's kit", t->eng_req == ENGI_DRUM && t->preset == 0u && perc_kit(t) &&
-                 gm_hits_play(t));
     ui_power_on();
     host_legacy_sample_perc(&trk[3]);
     my_steps(&trk[3]);
@@ -1556,7 +1528,7 @@ static int test_categories(void)
     turn(EN_K4, 1);
     pos = preset_pos(&total);
     for (n = 0, e = 0; e < NENGINES; e++)
-        for (k = 0; eng_ok(e) && k < preset_shown(e); k++)
+        for (k = 0; eng_ok(e) && k < ENGINES[e]->npresets; k++)
             n += preset_cat(e, k) == CAT_BASS;
     bad += check("  KNOB 4: ALL, FAV, then BASS: the list holds the factory basses only, the sound not loaded",
                  list_mode() == 2u && str_eq(list_name(list_mode()), "BASS") && !favorites.filter && ui_lcat == CAT_BASS &&
@@ -3192,24 +3164,6 @@ static int test_product_ux(void)
         ok &= changed;
     }
     bad += check("all palettes: active column is subtle, stable-size, no zoom over graph", ok);
-    ui_power_on(); set_engine_of(TSEL, 4); open_family(FAM_EDIT);
-    memset(&sample_wave, 0, sizeof sample_wave); last_note = 60;
-    voice_t voices[NVOICE]; memcpy(voices, TSEL->v, sizeof voices);
-    ok = 1;
-    for (i = 0; i < 2000u && !sample_wave.ready; i++) {
-        uint32_t oldw = sample_wave.pos; sample_wave_tick(TSEL);
-        ok &= sample_wave.pos - oldw <= 512u;
-    }
-    ok &= sample_wave.ready && !memcmp(voices, TSEL->v, sizeof voices);
-    int16_t lo[SAMPLE_WAVE_COLS] = {0}, hi[SAMPLE_WAVE_COLS] = {0};
-    voice_t probe = {0}; const smp_zone_t *zone = sample_wave.zone;
-    if (zone) for (i = 0; i < zone->n; i++) {
-        int32_t v = sample_next(zone, &probe, 0); uint32_t col = i * SAMPLE_WAVE_COLS / zone->n;
-        if (v < lo[col]) lo[col] = (int16_t)v;
-        if (v > hi[col]) hi[col] = (int16_t)v;
-    }
-    ok &= !memcmp(lo, sample_wave.lo, sizeof lo) && !memcmp(hi, sample_wave.hi, sizeof hi);
-    bad += check("sample waveform is bounded, matches audio IMA decode and leaves voices intact", ok);
     ui_power_on(); return bad;
 }
 
@@ -3810,7 +3764,7 @@ static int test_edit_cycle(void)
     press(B_EDIT); frame();                           /* Kit → Sound (Voice hidden on DRUM; LANES is gone) */
     ok &= cur_page()->sec == EDIT_SEC_SND;
     bad += check("EDIT on DRUM: Sound → Kit (SOUND TONE MOVEMENT) → Sound; Voice skipped; no LANES section", ok);
-    {   /* the lane volumes moved to the MIXER: 2/3 and 3/3, only on DRUM-X (not CR78 / a USR drumkit) */
+    {   /* the lane volumes moved to the MIXER: 2/3 and 3/3 on a DRUM track */
         char ti[20];
         ui_power_on(); set_engine_of(TSEL, ENGI_DRUM); TSEL->engine = TSEL->eng_req;
         go_home(); frame(); home_tap(); frame();
@@ -3829,77 +3783,8 @@ static int test_edit_cycle(void)
         ok &= str_eq(ti, "MIXER 3/3") && cur_page()->id[0] == P_LN4;
         turn(EN_SELECT, 1); frame();                  /* the section's last page: SELECT stops */
         ok &= str_eq(cur_page()->title, "MIXER") && cur_page()->id[0] == P_LN4;
-        set_engine_of(TSEL, ENGI_SAMPLE);
-        TSEL->p[P_E0] = (int16_t)SMP_CR78_INDEX;
-        TSEL->engine = TSEL->eng_req;
-        frame();                                       /* a CR78 track: the lane pages are not there */
-        ok &= cur_page()->graph == GR_TRK && cur_page()->sec == TRK_SEC_MIX;
-        turn(EN_SELECT, 1); frame();
-        ok &= cur_page()->graph == GR_TRK && str_eq(cur_page()->title, "MIXER");
-        bad += check("MIXER on DRUM-X: SELECT walks MIXER 1/3, 2/3 (KICK..HATCL), 3/3 (HATOP..BELL); CR78 has no lane pages", ok);
+        bad += check("MIXER on DRUM-X: SELECT walks MIXER 1/3, 2/3 (KICK..HATCL), 3/3 (HATOP..BELL)", ok);
     }
-    return bad;
-}
-
-/* a missing sample (an empty user slot; a set this build lacks): it plays a sine (eng_sample.c smp_sine) and the UI
- * says NO SAMPLE, led by the no-file icon (ui.c MSG_NO_SAMPLE), once per track and source (ui_input.c
- * sample_notice): when it is chosen, not on its notes; again for another source; after a project load (behind
- * LOADED); the icon and the words fit the header */
-static int test_sample_alert(void)
-{
-    const char *nf = MSG_NO_SAMPLE;
-    int bad = 0, ok, seen;
-    uint32_t i;
-    char b[48];
-    ui_power_on();
-    frames(100);
-    bad += check("missing sample: the power-on sounds have their samples (no alert)", !snd_missing(&trk[0], &i) &&
-                 !snd_missing(&trk[1], &i) && !snd_missing(&trk[2], &i) && !snd_missing(&trk[3], &i) &&
-                 !str_eq(ui.msg, nf));
-    set_engine_of(TSEL, ENGI_SAMPLE);
-    TSEL->p[P_E0] = (int16_t)(SMP_NSETS + 1u);      /* SET USR2: empty */
-    frame();
-    ok = msg_is(nf);
-    frames(1500);
-    trk_note_on(TSEL, 60, 100);
-    frames(100);
-    trk_note_off(TSEL, 60);
-    frames(100);
-    ok &= !ui.msg_t;
-    bad += check("SAMPLE on an empty USR2: NO SAMPLE once (not again on a note)", ok);
-    TSEL->p[P_E0] = (int16_t)(SMP_NSETS + 2u);      /* USR3: said for it */
-    frame();
-    ok = msg_is(nf);
-    TSEL->p[P_E0] = 0;                              /* PIANO: nothing; then USR3 again: said again */
-    frames(1500);
-    ok &= !ui.msg_t;
-    TSEL->p[P_E0] = (int16_t)(SMP_NSETS + 2u);
-    frame();
-    ok &= msg_is(nf);
-    bad += check("SAMPLE: another empty slot is said; back to it after a sample: said again", ok);
-    frames(1500);
-    set_engine_of(TSEL, 8u);                         /* GRAIN, SRC USR2 */
-    TSEL->p[P_E0] = (int16_t)(SMP_NSETS + 1u);
-    frame();
-    bad += check("GRAIN on an empty USR2: said", msg_is(nf));
-    frames(1500);
-    /* a project with an empty slot: said after LOADED */
-    set_engine_of(TSEL, ENGI_SAMPLE);
-    TSEL->p[P_E0] = (int16_t)(SMP_NSETS + 1u);
-    frames(1500);
-    project_save(2);
-    frames(1500);
-    project_load(2);
-    frame();
-    ok = msg_is("LOADED") && str_eq(ui.msg2, nf);
-    for (seen = 0, i = 0; i < 200u && !seen; i++) {
-        frame();
-        seen = msg_is(nf);
-    }
-    bad += check("a project load with an empty slot: LOADED, then NO SAMPLE", ok && seen);
-    bad += check("missing sample: the icon and NO SAMPLE fit the header",
-                 nf[0] == MSG_NOFILE[0] && !text_fit(b, sizeof b, nf + 1, &AF_S, 236 - 106 - 16 - KH_GAP));
-    ui_power_on();
     return bad;
 }
 
@@ -5005,7 +4890,7 @@ static int test_fm4_retired(void)
         if (e < NENGINES)
             seen |= 1u << e;
     }
-    bad += check("PRESETS: the list holds every engine's presets but DIGITAL's", seen == all && NENG_SHOWN == 13u);   /* (DRUMS retired) */
+    bad += check("PRESETS: the list holds every engine's presets but DIGITAL's", seen == all && NENG_SHOWN == 11u);   /* (DRUMS, SAMPLE, GRAIN retired) */
     go_page(GR_BROWSE);
     set_engine_of(TSEL, 0);
     for (i = 0, seen = 0; i < NENG_SHOWN; i++) {
@@ -5017,7 +4902,7 @@ static int test_fm4_retired(void)
                  eng_step(ENGI_FM6, -1) == 0u && eng_step(ENGI_WT, 1) == 2u && eng_step(0, -1) == ENGI_DRUM);
     {   /* the display order (engines.c ENGINE_ORDER): every engine one can pick once; the PRESETS list follows it */
         static const char *const ORDER[] = {"ANALOG", "FM6", "WAVETABLE", "PHASE", "LOFI", "VOICE", "TRIO", "WHEEL",
-                                            "PHYS", "NOISE", "GRAIN", "SAMPLE", "DRUM-X"};
+                                            "PHYS", "NOISE", "DRUM-X"};
         uint32_t last = 0xFFu, r = 0, n = 0;
         ok = NENG_SHOWN == NELEM(ORDER);
         for (i = 0; ok && i < NENG_SHOWN; i++)
@@ -7572,25 +7457,6 @@ static int test_sound_dice(void)
     return bad;
 }
 
-/* OCT+ + PRESETS on SAMPLE: a random preset among those browsing shows, never the retired PERC alias (which loads as
- * DRUM-X) */
-static int test_sample_dice(void)
-{
-    uint32_t n, drum = 0;
-    ui_power_on(); frame();
-    go_title("ENV"); frame();
-    for (n = 0; n < 60u; n++) {
-        set_engine_of(TSEL, ENGI_SAMPLE);
-        fm1_ms += 1200u;
-        btn_down(B_OCTUP); frame();
-        turn(EN_PRESET, 1);
-        btn_up(B_OCTUP); frame();
-        drum += TSEL->eng_req != ENGI_SAMPLE;
-    }
-    ui_power_on(); frame();
-    return check("SAMPLE dice keeps the track on SAMPLE", drum == 0u);
-}
-
 /* OCT+ + PRESETS on DRUM-X: a random factory kit with its own LAYERs, each sound's numbers near that kit's, any of the
  * four waves and any MODEL; SAVE held takes the last dice back */
 static int test_kit_dice(void)
@@ -7908,10 +7774,10 @@ static int32_t head_span2(int32_t a, int32_t b, int32_t *x0, int32_t *x1)
     return *x1 < 0 ? 0 : *x0 + *x1 + 1;
 }
 enum { HS_STOPPED, HS_PLAY_REC, HS_SONG, HS_MSG, HS_OCT, HS_USB, HS_KEYCAP, HS_REC_OTHER, HS_BPM_TURN, HS_BPM_LOCK,
-       HS_NOFILE, HS_LAYER_LOCK, HS_GLO_TURN, HS_MSG2, HS_BEAT2, HS_COUNTIN, HS_BATT1, HS_BATT0, HS_BPM90,
+       HS_LAYER_LOCK, HS_GLO_TURN, HS_MSG2, HS_BEAT2, HS_COUNTIN, HS_BATT1, HS_BATT0, HS_BPM90,
        HS_N };
 static const char *const HS_NAME[HS_N] = {"stopped", "play+REC", "song", "message", "OCT", "USB", "keycap", "REC other",
-    "BPM turn", "BPM LOCK", "NO SAMPLE", "EDIT lock", "GLO turn", "msg2", "beat 2", "count-in", "battery 1",
+    "BPM turn", "BPM LOCK", "EDIT lock", "GLO turn", "msg2", "beat 2", "count-in", "battery 1",
     "battery 0", "BPM 90"};
 static void head_state(uint32_t s)
 {
@@ -7927,7 +7793,6 @@ static void head_state(uint32_t s)
     if (s == HS_KEYCAP) ui_message("[OCT+] SAVE");
     if (s == HS_BPM_TURN || s == HS_GLO_TURN) ui.bpm_t = 40;
     if (s == HS_BPM_LOCK || s == HS_GLO_TURN) ui_prefs |= PREF_BPM_LOCK;
-    if (s == HS_NOFILE) ui_message(MSG_NO_SAMPLE);
     if (s == HS_LAYER_LOCK) ui.layer = ui.lock = LAYER_EDIT;
     if (s == HS_GLO_TURN) ui.layer = LAYER_GLO;
     if (s == HS_COUNTIN) { cin_total = 4; cin_left = 3; }
@@ -7946,7 +7811,7 @@ static int test_head_centres(void)
     for (st = ST_FLAT; st <= ST_LINE; st++)
         for (p = 0; p < NPALETTES; p++)
             for (s = 0; s < HS_N; s++) {
-                int32_t a, b, c2, msg = s == HS_MSG || s == HS_KEYCAP || s == HS_NOFILE ||
+                int32_t a, b, c2, msg = s == HS_MSG || s == HS_KEYCAP ||
                                         s == HS_LAYER_LOCK || s == HS_MSG2;
                 int pr = !st && !p, okp;
                 ui_power_on();
@@ -9155,37 +9020,32 @@ static int test_edit_quick_actions(void)
 }
 
 
-/* A generation gesture owns one lane; undo restores its steps and its density.
- * The same on every drum kit: DRUM-X and CR78. */
+/* A generation gesture owns one lane; undo restores its steps and its density. */
 static int test_generation_density_undo(void)
 {
     step_t before[NSTEP];
-    static const uint32_t ENG[2] = {ENGI_DRUM, ENGI_SAMPLE};
     int ok = 1;
-    uint32_t e, i;
-    for (e = 0; e < 2u; e++) {
-        ui_power_on();
-        set_engine_of(TSEL, ENG[e]); TSEL->engine = TSEL->eng_req;
-        if (ENG[e] == ENGI_SAMPLE) TSEL->p[P_E0] = SMP_CR78_INDEX;
-        TSEL->p[P_SLEN] = 16;
-        grid_hit(TSEL, 0, DV_KICK, 1);
-        grid_hit(TSEL, 4, DV_SNARE, 1);
-        grid_hit(TSEL, 2, DV_HATC, 1);
-        grid_hit(TSEL, 7, DV_TOM, 1);
-        memcpy(before, TSEL->step, sizeof before);
-        press(B_SEQ); press(B_SEQ); turn(EN_SELECT, 1);   /* step group → SEQ TOOLS → GENERATION */
-        frames(300);                                      /* the tools map's knobs are quiet as it closes */
-        turn(EN_K2, -100);
-        for (i = 0; i < 16; i++) {
-            ok &= !(step_lanes(&TSEL->step[i]) & (1u << DV_KICK));
-            ok &= (step_lanes(&TSEL->step[i]) & ~(1u << DV_KICK)) ==
-                  (step_lanes(&before[i]) & ~(1u << DV_KICK));
-        }
-        ok &= TSEL->generation.density[0] == 0 && TSEL->p[P_SLEN] == 16;
-        hold(B_SAVE);
-        ok &= !memcmp(before, TSEL->step, sizeof before) && TSEL->generation.density[0] == 50;
+    uint32_t i;
+    ui_power_on();
+    set_engine_of(TSEL, ENGI_DRUM); TSEL->engine = TSEL->eng_req;
+    TSEL->p[P_SLEN] = 16;
+    grid_hit(TSEL, 0, DV_KICK, 1);
+    grid_hit(TSEL, 4, DV_SNARE, 1);
+    grid_hit(TSEL, 2, DV_HATC, 1);
+    grid_hit(TSEL, 7, DV_TOM, 1);
+    memcpy(before, TSEL->step, sizeof before);
+    press(B_SEQ); press(B_SEQ); turn(EN_SELECT, 1);   /* step group → SEQ TOOLS → GENERATION */
+    frames(300);                                      /* the tools map's knobs are quiet as it closes */
+    turn(EN_K2, -100);
+    for (i = 0; i < 16; i++) {
+        ok &= !(step_lanes(&TSEL->step[i]) & (1u << DV_KICK));
+        ok &= (step_lanes(&TSEL->step[i]) & ~(1u << DV_KICK)) ==
+              (step_lanes(&before[i]) & ~(1u << DV_KICK));
     }
-    return check("GENERATION on DRUM-X and CR78: kick density clears only kicks; SAVE undo restores beat and density", ok);
+    ok &= TSEL->generation.density[0] == 0 && TSEL->p[P_SLEN] == 16;
+    hold(B_SAVE);
+    ok &= !memcmp(before, TSEL->step, sizeof before) && TSEL->generation.density[0] == 50;
+    return check("GENERATION on DRUM-X: kick density clears only kicks; SAVE undo restores beat and density", ok);
 }
 
 static int test_generation_navigation(void)
@@ -9209,14 +9069,14 @@ static int test_generation_navigation(void)
     press(B_SEQ);
     ok &= str_eq(cur_page()->title, "STEP");
 
-    ui_power_on();                                  /* CR78: SAMPLE's factory drum kit */
-    set_engine_of(TSEL, ENGI_SAMPLE); TSEL->engine = TSEL->eng_req;
-    TSEL->p[P_E0] = SMP_CR78_INDEX;
+    ui_power_on();                                  /* CR78 DRUMS: a DRUM kit */
+    set_engine_of(TSEL, ENGI_DRUM); TSEL->engine = TSEL->eng_req;
+    apply_preset_to(TSEL, DRUM_P_CR78);
     press(B_SEQ);
     press(B_SEQ);
     turn(EN_SELECT, 1);
     ok &= str_eq(cur_page()->title, "GENERATION") && !ui.lock;
-    return check("DRUM-X, DRUMS and CR78 SEQ: GENERATION follows SEQ TOOLS in the tools section", ok);
+    return check("DRUM-X and CR78 DRUMS SEQ: GENERATION follows SEQ TOOLS in the tools section", ok);
 }
 
 static int test_generation_map_display(void)
@@ -9432,26 +9292,19 @@ static int test_kit_keybed(void)
                      !dx_keys_on() && lit_keys(fm1_led_mid) == pads && lit_keys(fm1_led) == 0u);
     }
 
-    /* a SAMPLE drum kit (CR78) plays the same keybed; a melodic set keeps the chromatic map */
+    /* a melodic PHYS sound keeps the chromatic map */
     ui_power_on();
-    set_engine_of(TSEL, ENGI_SAMPLE);
+    set_engine_of(TSEL, ENGI_PHYS);
     TSEL->engine = TSEL->eng_req;
-    TSEL->p[P_E0] = SMP_CR78_INDEX;
+    apply_preset_to(TSEL, PHYS_P_PIANO);
     go_title("EDIT 1");
     frame();
-    ok = drum_track(TSEL) && kit_track(TSEL);
+    ok = !drum_track(TSEL) && !kit_track(TSEL);
     key_down(white(0));
     frame();
-    ok &= kb_note[white(0)] == 36u;
+    ok &= kb_note[white(0)] == 53u;
     key_up(white(0));
-    bad += check("a SAMPLE drum kit (CR78) plays the kit keybed", ok);
-    TSEL->p[P_E0] = 0;                                  /* PIANO: not a kit */
-    frame();
-    key_down(white(0));
-    frame();
-    ok = !drum_track(TSEL) && kb_note[white(0)] == 53u;
-    key_up(white(0));
-    bad += check("a melodic SAMPLE set keeps the chromatic keys", ok);
+    bad += check("a melodic PHYS sound keeps the chromatic keys", ok);
 
     /* EDIT > SOUND: F# A, G# the kit's MRPH, A# B, on the edited sound; the LANE knob's side; leaving the page */
     ui_power_on();
@@ -10296,14 +10149,12 @@ int main(void)
     bad += test_select_pages();
     bad += test_sound_dice();
     bad += test_kit_dice();
-    bad += test_sample_dice();
     bad += test_large();
     bad += test_browse_no_pattern();
     bad += test_name();
     bad += test_px_probe(); bad += test_edit_cycle();
     /* test_slices: SLICE retired, stub returns 0 */
     bad += test_slices();
-    bad += test_sample_alert();
     bad += test_quick_layers();
     bad += test_chord_page();
     bad += test_scale_lock();

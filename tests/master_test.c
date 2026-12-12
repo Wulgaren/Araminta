@@ -92,9 +92,8 @@ static uint64_t kit_render(uint32_t eng, uint32_t set0, int punch, int duck)
     MOD_W_CLEAR();
     host_tracks_init();
     for (k = 0; k < NPART; k++)
-        host_preset(&trk[k], k == 0u ? ENGI_ANALOG : k == 1u ? eng : 0u, k == 0u ? preset_named(ENGI_ANALOG, "SOFT PAD") : 0u);
-    if (eng == ENGI_SAMPLE)
-        trk[1].p[P_E0] = (int16_t)set0;                /* CR78 */
+        host_preset(&trk[k], k == 0u ? ENGI_ANALOG : k == 1u ? eng : 0u,
+                    k == 0u ? preset_named(ENGI_ANALOG, "SOFT PAD") : k == 1u ? set0 : 0u);
     song.sel = 0;
     song.g[G_PUNCH] = (int16_t)punch;
     song.g[G_DUCK] = (int16_t)duck;
@@ -176,9 +175,9 @@ int main(void)
     check("DUCK 100 ducks the pads on a kick", base && child(0, 0, 100, 30) != base);
     check("DREL 0 / 100 change the duck's release", child(0, 0, 100, 0) != child(0, 0, 100, 100));
     {
-        uint64_t k = kit_child(ENGI_SAMPLE, SMP_CR78_INDEX, 0, 0);
-        check("PNCH 100 reaches a CR78 kick", k && kit_child(ENGI_SAMPLE, SMP_CR78_INDEX, 100, 0) != k);
-        check("DUCK is triggered by a CR78 kick", k && kit_child(ENGI_SAMPLE, SMP_CR78_INDEX, 0, 100) != k);
+        uint64_t k = kit_child(ENGI_DRUM, DRUM_P_CR78, 0, 0);
+        check("PNCH 100 reaches a CR78 kick", k && kit_child(ENGI_DRUM, DRUM_P_CR78, 100, 0) != k);
+        check("DUCK is triggered by a CR78 kick", k && kit_child(ENGI_DRUM, DRUM_P_CR78, 0, 100) != k);
     }
     printf("%s\n", bad ? "MASTER TEST FAILED" : "master tests passed");
     return bad != 0;

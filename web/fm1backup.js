@@ -42,7 +42,7 @@ export function bkUnpack(a, size) {
   if (i !== a.length) throw new Error("Trailing archive bytes");
   return out;
 }
-/* the backup archives' CRC-32. Table-driven, like editor.html's crc32 (the sample header's), which the editor's
+/* the backup archives' CRC-32. Table-driven, like editor.html's crc32 (the wavetable header's), which the editor's
    protocol block cannot import: web/test_web.mjs evaluates that block on its own. web/test_crc.mjs checks the two
    agree, so the pairs below stay one checksum. */
 const CRC_TABLE = (() => {
@@ -76,7 +76,7 @@ const isProjectId = (id) => id >= 2 && id <= 5;
 /* the sizes the device's archive accepts (editor_backup.c proj_store_len): FUN7..FUN21. Older FUN1..FUN6
    objects are converted to FUN19 before they are written, so they turn into one of these too. */
 const DEVICE_PROJECT_SIZES = [4864, 4096, 3840, 3648, 3584, 3388];
-/* the largest object but a sample slot: a FUN21 project (project.c PROJ_STORE_SIZE) */
+/* the largest object but a wavetable slot: a FUN21 project (project.c PROJ_STORE_SIZE) */
 const BK_OBJ_MAX = 4864;
 /* Every object checked, no conversion: capture keeps the bytes the device holds; restore converts them. */
 function parseBackup(file) {
@@ -98,28 +98,21 @@ function parseBackup(file) {
           `(${bytes.length} B, magic 0x${magic.toString(16).padStart(8, "0")})`);
       if (!needsConversion(project) && !DEVICE_PROJECT_SIZES.includes(project.length)) throw new Error("Unexpected project size");
     }
+    let sample = false;
     if (o.id >= 32 && o.size) {
       if (o.size < 512) throw new Error("Short slot backup");
       const view = new DataView(bytes.buffer);
       const magic = view.getUint32(0, true);
-      if (magic === 0x31545746) {                    /* FWT1: a wavetable (eng_sample.c smp_wt_ok) */
+      if (magic === 0x31545746) {                    /* FWT1: a wavetable */
         const frames = view.getUint16(6, true), base = bytes[8], mip = bytes[9], length = view.getUint32(20, true);
         const stride = base >= 4 && base <= 12 && mip < base ? (2 ** (base + 1)) - (2 ** mip) : -1;
         if (!frames || frames > 64 || stride < 0 || length !== frames * stride * 2 || length !== o.size - 512 ||
             bkCrc(bytes.subarray(512)) !== view.getUint32(24, true)) throw new Error("Invalid wavetable backup");
-      } else {
-        const length = view.getUint32(16, true), count = bytes[6];
-        if (magic !== 0x504d5346 || view.getUint16(4, true) !== 1 || !count || count > 16 ||
-            length !== o.size - 512 || bkCrc(bytes.subarray(512)) !== view.getUint32(20, true)) throw new Error("Invalid sample backup");
-        for (let z = 0; z < count; z++) {
-          const off = 32 + z * 28, start = view.getUint32(off,true), n = view.getUint32(off+4,true),
-            ls = view.getUint32(off+8,true), le = view.getUint32(off+12,true), rate = view.getUint32(off+16,true);
-          if (!n || start > length || Math.ceil(n/2) > length - start || n > 163840 || ls > le || le >= n ||
-              !rate || rate > 262144 || bytes[off+24] > 88 || bytes[off+25] > bytes[off+26]) throw new Error("Invalid sample zone");
-        }
-      }
+      } else if (magic === 0x504d5346)               /* FSMP: an older archive's sample slot; restore skips it */
+        sample = true;
+      else throw new Error("Invalid slot backup");
     }
-    return { ...o, bytes };
+    return sample ? { ...o, bytes, sample } : { ...o, bytes };
   });
   if (!objects[0].size || !objects[1].size) throw new Error("Backup is missing the current music or settings");
   return { ...file, objects };
@@ -176,16 +169,22 @@ export async function restoreBackup(request, file, onProgress = () => {}, digita
   const mismatch = firmwareMismatch(archive, opts.firmware);
   if (mismatch && !(opts.confirmMismatch && opts.confirmMismatch(mismatch))) return null;
   const total = archive.objects.reduce((n, o) => n + o.size, 0); let done = 0;
+  const skipped = [];
   const ask = async (r, o = {}) => request(r, { timeout: 4000, retries: 0, ...o });
   const put = async (args) => { const a = await ask([BACKUP_CMD.PUT, args]); bkCheck(a[2]); return a; };
   // Restore live music last. Other objects commit individually; a disconnect can leave a partial restore.
   for (const o of [...archive.objects.slice(2), archive.objects[1], archive.objects[0]]) {
     if (o.id >= 32) {
+      if (o.sample) {                                  /* FSMP: the slots hold wavetables now; the device refuses it */
+        skipped.push({ id: o.id, kind: "sample" });
+        done += o.size; onProgress(done, total);
+        continue;
+      }
       const slot = o.id - 32;
-      const check = (a) => { if (a[0] !== slot) throw new Error("Unexpected sample reply"); bkCheck(a.at(-1)); };
+      const check = (a) => { if (a[0] !== slot) throw new Error("Unexpected slot reply"); bkCheck(a.at(-1)); };
       if (!o.size) check(await ask([14, [slot]]));
       else {
-        if (o.size < 512) throw new Error("Short sample backup");
+        if (o.size < 512) throw new Error("Short slot backup");
         check(await ask([11, [slot]]));
         for (let off = 512; off < o.size; off += BACKUP_CHUNK) {
           const chunk = o.bytes.subarray(off, off + BACKUP_CHUNK);
@@ -211,7 +210,7 @@ export async function restoreBackup(request, file, onProgress = () => {}, digita
       } catch (e) { await put([3, o.id]).catch(() => {}); throw e; }
     }
   }
-  return archive;
+  return { ...archive, skipped };
 }
 
 /* One PROJECT slot (backup ids 2..5) as its own file. Uses LIST/GET/PUT only; other slots stay. */

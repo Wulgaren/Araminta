@@ -62,17 +62,10 @@ static int32_t midi_base(void)
 /* MIDI channel 0..15 of track i (keys -> MIDI out): its channel in ROUT's block (SEL, CH1-4: 1..4) */
 static uint32_t trk_midi_ch(uint32_t i) { return (midi_base() > 0 ? (uint32_t)midi_base() : 0u) + i % NTRK; }
 
-/* DRUM engine, or SAMPLE on a USR slot tagged drum kit grid (FSMP hdr.rsv; eng_sample.c usr_drum) */
+/* a track that plays DRUM's kit (its own key map, not the chromatic one) */
 static int drum_track(const track_t *t)
 {
-    uint32_t e = eng_idx(t->eng_req), set;
-    if (ENGINES[e] == &ENG_DRUM)
-        return 1;
-    if (ENGINES[e] != &ENG_SAMPLE)
-        return 0;
-    set = (uint32_t)t->p[P_E0];
-    return set == SMP_CR78_INDEX ||
-           (set >= SMP_NSETS && set < SMP_CR78_INDEX && smp_user_drum(set - SMP_NSETS));
+    return ENGINES[eng_idx(t->eng_req)] == &ENG_DRUM;
 }
 
 /* DRUM and every other engine with its own key map: PITCH and TRN do not reach its notes (kit tracks) */
@@ -82,8 +75,8 @@ static int kit_track(const track_t *t)
     return e->keys && e->keys(t, 0) >= 0;
 }
 
-/* the kit keybed (core.h KIT_KEY_NOTE) for DRUM-X and a SAMPLE drum kit (CR78, a USR drum kit): the eight lanes on
- * the first white keys, KB_SILENT off them. Another SAMPLE set keeps the chromatic map (-1) */
+/* the kit keybed (core.h KIT_KEY_NOTE) for DRUM-X: the eight lanes on the first white keys, KB_SILENT off them.
+ * Another engine keeps the chromatic map (-1) */
 static int32_t kit_keys(const track_t *t, uint32_t k)
 {
     return drum_track(t) ? (int32_t)(k < 27u ? KIT_KEY_NOTE[k] : KB_SILENT) : -1;

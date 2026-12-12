@@ -4,14 +4,14 @@
 
 A Serum wavetable is one WAV file: all frames concatenated, usually 2048 samples each, with a
 ``clm `` chunk whose first number is the frame size. One file therefore already is a whole table;
-the firmware stores 16 frames of 1024 samples plus a mip chain in one 80 KiB sample slot
-(eng_sample.c smp_wt_hdr_t, "FWT1"; eng_wt.c wt_read).
+the firmware stores 16 frames of 1024 samples plus a mip chain in one 80 KiB wavetable slot
+(the FWT1 header; eng_wt.c wt_read).
 
 Two source modes:
   table(path)          one wavetable file -> up to 16 of its frames (evenly spaced)
   medley(paths)        one cycle from each of up to 16 files -> one table that morphs through them
 
-The conversion is pure stdlib (read_any_wav from sampleio.py, an iterative FFT for band-limited
+The conversion is pure stdlib (WAV reading and resampling below, an iterative FFT for band-limited
 resampling and mips) so the CLI and tests need no numpy. web/editor.html has a JS port that must
 produce the same bytes (web/test_web.mjs checks it).
 """
@@ -19,9 +19,9 @@ import math
 import struct
 import sys
 import zlib
+from functools import reduce
+from operator import add
 from pathlib import Path
-
-import sampleio
 
 WT_MAGIC = 0x31545746                 # "FWT1"
 WT_VERSION = 1
@@ -34,6 +34,93 @@ WT_SLOT_SIZE = 0x14000
 WT_MAX_DATA = WT_SLOT_SIZE - WT_SLOT_DATA
 WT_PEAK = 29490                      # 0.90 * 32767, as the factory tables
 SERUM_FRAME = 2048
+
+
+# ------------------------------------------------------------------ WAV ---
+def wav_chunks(d):
+    """RIFF/WAVE chunks -> {id: (offset of the body, declared length)}; the first of each id wins"""
+    if len(d) < 12 or d[:4] != b"RIFF" or d[8:12] != b"WAVE":
+        raise ValueError("not a WAV file")
+    out, i = {}, 12
+    while i + 8 <= len(d):
+        cid, n = d[i:i + 4], struct.unpack_from("<I", d, i + 4)[0]
+        out.setdefault(cid, (i + 8, n))
+        i += 8 + n + (n & 1)
+    return out
+
+
+def wav_format(d, ch):
+    """-> (tag, channels, rate, bits); WAVE_FORMAT_EXTENSIBLE resolved to its subformat"""
+    if b"fmt " not in ch:
+        raise ValueError("WAV without a fmt chunk")
+    o = ch[b"fmt "][0]
+    tag, nch, sr = struct.unpack_from("<HHI", d, o)
+    bits = struct.unpack_from("<H", d, o + 14)[0]
+    if tag == 0xFFFE:
+        tag = struct.unpack_from("<H", d, o + 24)[0]
+    return tag, nch, sr, bits
+
+
+def _channel_values(tag, bps, raw):
+    """interleaved sample values as floats in [-1, 1)"""
+    n = len(raw) // bps
+    if tag == 3:
+        return list(struct.unpack("<%d%s" % (n, "f" if bps == 4 else "d"), raw))
+    if bps == 2:
+        return [v / 32768 for v in struct.unpack("<%dh" % n, raw)]
+    if bps == 3:                                     # 24 bit: pad to 32 (zero low byte), exact power-of-two scale
+        w = bytearray(4 * n)
+        w[1::4], w[2::4], w[3::4] = raw[0::3], raw[1::3], raw[2::3]
+        return [v / 2147483648 for v in struct.unpack("<%di" % n, w)]
+    if bps == 4:
+        return [v / 2147483648 for v in struct.unpack("<%di" % n, raw)]
+    return [(b - 128) / 128 for b in raw]
+
+
+def read_any_wav(path):
+    """PCM 8/16/24/32 or float, any channel count, mixed to mono -> (rate, [float]).
+    A truncated data chunk is fine."""
+    d = Path(path).read_bytes()
+    ch = wav_chunks(d)
+    tag, nch, sr, bits = wav_format(d, ch)
+    bps = bits // 8
+    if tag not in (1, 3) or not bps or not nch:
+        raise ValueError(f"{path}: unsupported WAV format (tag {tag}, {bits} bit)")
+    o, n = ch.get(b"data", (0, 0))
+    frame = bps * nch
+    nfr = min(n, len(d) - o) // frame
+    v = _channel_values(tag, bps, d[o:o + nfr * frame])
+    if nch == 1:
+        return sr, v
+    if nch == 2:                                     # (0.0 + l + r) / 2, as the per-channel sum below
+        return sr, [(a + b) / 2 for a, b in zip(v[0::2], v[1::2])]
+    out = []
+    for f in range(0, len(v), nch):
+        acc = 0.0
+        for c in range(nch):
+            acc += v[f + c]
+        out.append(acc / nch)
+    return sr, out
+
+
+def resample(x, sr, to):
+    """crude anti-alias (moving average over the ratio), then linear interpolation"""
+    if sr == to:
+        return x
+    if sr > to:
+        k = max(1, int(round(sr / to)))
+        if k == 2:
+            x = [(a + b) / 2 for a, b in zip(x, x[1:])] + [x[-1] / 2] if x else []
+        elif k > 1:                                  # left to right like the editor (not sum(): compensated
+            x = [reduce(add, x[i:i + k]) / k for i in range(len(x))]   # since Python 3.12)
+    step, out, p, last = sr / to, [], 0.0, len(x) - 1
+    append = out.append
+    while p < last:
+        i = int(p)
+        f = p - i
+        append(x[i] * (1 - f) + x[i + 1] * f)
+        p += step
+    return out
 
 
 # ------------------------------------------------------------------ FFT ---
@@ -97,7 +184,7 @@ def frame_size(path):
     """Serum's clm chunk says the frame length; otherwise 2048 if the data divides, else one frame"""
     d = Path(path).read_bytes()
     try:
-        ch = sampleio.wav_chunks(d)
+        ch = wav_chunks(d)
     except ValueError:
         return None
     if b"clm " in ch:
@@ -118,7 +205,7 @@ def frame_size(path):
 
 def read_table(path):
     """-> (rate, [float] mono, frame length, frame count)"""
-    rate, mono = sampleio.read_any_wav(Path(path))
+    rate, mono = read_any_wav(Path(path))
     fs = frame_size(path)
     if not fs:
         fs = SERUM_FRAME if len(mono) >= SERUM_FRAME and len(mono) % SERUM_FRAME == 0 else len(mono)
@@ -145,7 +232,7 @@ def _resample_cycle(cycle):
         return [0.0] * (1 << WT_BASE_LOG2)
     if n & (n - 1) == 0:              # power of two: keep the band limit exact
         return fft_resample(cycle, 1 << WT_BASE_LOG2)
-    out = sampleio.resample(cycle, n, 1 << WT_BASE_LOG2)
+    out = resample(cycle, n, 1 << WT_BASE_LOG2)
     if len(out) < (1 << WT_BASE_LOG2):
         out += [0.0] * ((1 << WT_BASE_LOG2) - len(out))
     return out[: 1 << WT_BASE_LOG2]

@@ -59,10 +59,11 @@ static void ed_send(void)
 }
 static int32_t ed_rv(const uint8_t *p) { return (int32_t)(p[0] | p[1] << 7) - 8192; }
 
-/* ---- user sample slots (eng_sample.c): flash SMP_USER_BASE + k * SMP_USER_SIZE ----
+/* ---- user wavetable slots (eng_wt.c): flash SMP_USER_BASE + k * SMP_USER_SIZE ----
  * BEGIN erases the header sector (the slot is invalid from then on), WRITE fills the data
  * (offset >= 512, erasing each further sector when the write reaches its start), END sends
- * the header: the device checks the data CRC and writes the header last. */
+ * the header: the device checks the data CRC and writes the header last. Only an FWT1
+ * wavetable header is accepted; the uploaders send it in the 480-byte wire frame. */
 static uint32_t ed_unpack7(const uint8_t *a, uint32_t na, uint8_t *out, uint32_t max)
 {
     uint32_t n = 0;                                 /* groups: msb byte, then up to 7 bytes */
@@ -78,6 +79,7 @@ static uint32_t ed_unpack7(const uint8_t *a, uint32_t na, uint8_t *out, uint32_t
     return na ? 0u : n;
 }
 static uint8_t ed_smp_buf[512] __attribute__((aligned(4), section(".pool")));
+#define ED_SMP_HDR 480u                                    /* the wire header frame the uploaders send */
 static uint32_t ed_smp_slot(uint32_t k) { return SMP_USER_BASE + k * SMP_USER_SIZE; }
 static void ed_smp_inval(uint32_t k)
 {
@@ -89,7 +91,6 @@ static int ed_smp_erase(uint32_t k, uint32_t all)  /* header sector, or the whol
 {
     uint32_t i, took;
     int rc = 0;
-    usr_nz[k] = 0;
     for (i = 0; i < (all ? SMP_USER_SIZE / 0x1000u : 1u) && !rc; i++) {
         audio_silence();
         rc = fl_erase4k(ed_smp_slot(k) + i * 0x1000u, &took);
@@ -103,45 +104,23 @@ static int ed_smp_end(uint32_t k, const uint8_t *a, uint32_t na)
 {
     const uint8_t *cur = smp_user_xip(k);
     const smp_wt_hdr_t *w = (const smp_wt_hdr_t *)ed_smp_buf;
-    if (ed_unpack7(a, na, ed_smp_buf, sizeof(smp_user_hdr_t)) != sizeof(smp_user_hdr_t))
+    if (ed_unpack7(a, na, ed_smp_buf, ED_SMP_HDR) != ED_SMP_HDR)
         return 1;
-    if (w->magic == SMP_WT_MAGIC) {                    /* a wavetable in the same slot (WAVETABLE USR1..3) */
-        if (!smp_wt_ok(w))
-            return 2;
-        if (smp_wt_ok((const smp_wt_hdr_t *)cur))      /* a published table keeps its header until BEGIN */
-            return memcmp(w, cur, sizeof *w) ? 2 : 0;
-        if (usr_nz[k])
-            return 2;                                  /* a sample is published: BEGIN first */
-        if (ed_flash_stop())
-            return 1;
-        ed_smp_inval(k);
-        if (st_crc32(cur + SMP_USER_DATA, w->data_len) != w->crc)
-            return 3;
-        if (fl_write(ed_smp_slot(k), ed_smp_buf, sizeof(smp_user_hdr_t)))
-            return 4;
-        ed_smp_inval(k);
-        smp_user_scan(k);                              /* (clears any stale sample zones in this slot) */
-        return smp_wt_ok((const smp_wt_hdr_t *)smp_user_xip(k)) ? 0 : 5;
-    } else {
-        const smp_user_hdr_t *h = (const smp_user_hdr_t *)ed_smp_buf;
-        if (h->magic != SMP_USER_MAGIC || h->version != 1 || !h->nz || h->nz > 16u ||
-            h->data_len > SMP_USER_SIZE - SMP_USER_DATA)
-            return 2;
-        if (usr_nz[k])                                 /* published zones may still be read by live voices */
-            return memcmp(h, cur, sizeof *h) ? 2 : 0;
-        if (smp_wt_ok((const smp_wt_hdr_t *)cur))
-            return 2;                                  /* a wavetable is published: BEGIN first */
-        if (ed_flash_stop())                           /* (only a header that will be written stops the transport) */
-            return 1;
-        ed_smp_inval(k);
-        if (st_crc32(cur + SMP_USER_DATA, h->data_len) != h->crc)
-            return 3;
-        if (fl_write(ed_smp_slot(k), ed_smp_buf, sizeof(smp_user_hdr_t)))
-            return 4;
-        ed_smp_inval(k);
-        smp_user_scan(k);
-        return usr_nz[k] ? 0 : 5;
-    }
+    if (w->magic != SMP_WT_MAGIC)
+        return 2;                                      /* only a wavetable: a sample header is refused */
+    if (!smp_wt_ok(w))
+        return 2;
+    if (smp_wt_ok((const smp_wt_hdr_t *)cur))          /* a published table keeps its header until BEGIN */
+        return memcmp(w, cur, sizeof *w) ? 2 : 0;
+    if (ed_flash_stop())                               /* (only a header that will be written stops the transport) */
+        return 1;
+    ed_smp_inval(k);
+    if (st_crc32(cur + SMP_USER_DATA, w->data_len) != w->crc)
+        return 3;
+    if (fl_write(ed_smp_slot(k), ed_smp_buf, sizeof(smp_wt_hdr_t)))
+        return 4;
+    ed_smp_inval(k);
+    return smp_wt_ok((const smp_wt_hdr_t *)smp_user_xip(k)) ? 0 : 5;
 }
 
 /* the engine byte of DUMP / RELOAD / TRACK */
@@ -721,8 +700,7 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
         ed_b(SMP_USER_SLOTS);
         ed_b(SMP_USER_SIZE / 1024u);
         for (i = 0; i < SMP_USER_SLOTS; i++) {
-            const smp_user_hdr_t *h = (const smp_user_hdr_t *)smp_user_xip(i);
-            const smp_wt_hdr_t *w = (const smp_wt_hdr_t *)h;
+            const smp_wt_hdr_t *w = (const smp_wt_hdr_t *)smp_user_xip(i);
             char nm[9] = {0};
             uint32_t j, n = 0, len = 0;
             if (smp_wt_ok(w)) {                             /* bit 5: a wavetable (low bits 0, not a sample) */
@@ -730,11 +708,6 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
                 len = w->data_len;
                 for (j = 0; j < 8u; j++)
                     nm[j] = w->name[j] >= 32 && w->name[j] < 127 ? w->name[j] : 0;
-            } else if (usr_nz[i]) {
-                n = usr_nz[i] | (usr_drum[i] ? 0x40u : 0u); /* bit 6: drum kit grid (FSMP rsv; 7-bit SysEx) */
-                len = h->data_len;
-                for (j = 0; j < 8u; j++)
-                    nm[j] = h->name[j] >= 32 && h->name[j] < 127 ? h->name[j] : 0;
             }
             ed_b(n);
             ed_str(nm, 8);

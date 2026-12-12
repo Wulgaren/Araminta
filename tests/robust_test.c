@@ -2,7 +2,7 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* Robustness against damaged or crafted stored data and editor requests (the 1.0.4 audit's items 5-10): the real
  * C paths of the editor build (editor_test.c is the base: hostsim, stubs, RAM flash).
- *   user sample slots   a SLICE scan bounded by the slot's size; a slot that fails its check leaves no zone behind
+ *   user slots          a crafted wavetable header is bounded; an old FSMP sample slot reads as empty
  *   projects            an engine number past the last refused (every format, and a RAM restore); a retained
  *                       older-format RAM slot bounded as one from flash
  *   user presets        a bank from flash or a backup: each record's pattern inside its fields
@@ -10,52 +10,26 @@
 #define EDITOR_TEST_NO_MAIN 1
 #include "editor_test.c"
 
-static void zone_set(smp_zone_t *z, uint32_t off, uint32_t n)
-{
-    memset(z, 0, sizeof *z);
-    z->off = off; z->n = n; z->ls = 0; z->le = n - 1u; z->rate = 1u << 16; z->idx = 0; z->lo = 0; z->hi = 127;
-}
-
-static int sample_slots(void)
+static int user_slots(void)
 {
     int bad = 0;
-    uint32_t i, dl = SMP_USER_SIZE - SMP_USER_DATA;
-    smp_user_hdr_t *h;
+    smp_wt_hdr_t *w;
     reset(); memset(host_samples, 0, sizeof host_samples);
-    /* 16 zones over overlapping data, each almost the whole slot (every zone inside the data) */
-    h = (smp_user_hdr_t *)host_samples[0];
-    h->magic = SMP_USER_MAGIC; h->version = 1; h->nz = 16; h->data_len = dl;
-    for (i = 0; i < 16u; i++) zone_set(&h->zone[i], 32u * i, 2u * (dl - 32u * i));
-    smp_user_scan(0);
-#if FELUCCA_SLICE
-    printf("robust: SLICE material of 16 overlapping zones: %u samples (the slot holds %u)\n", slc_usr[0].len,
-           2u * dl);
-    bad += check("16 overlapping zones: the SLICE scan is at most the slot's size", usr_nz[0] == 16u &&
-                 slc_usr[0].len && slc_usr[0].len <= 2u * dl);
-#endif
-    /* zone 0 good, zone 1 malformed: scan rejects the whole slot (usr_nz stays 0) */
-    h = (smp_user_hdr_t *)host_samples[1];
-    h->magic = SMP_USER_MAGIC; h->version = 1; h->nz = 2; h->data_len = 4096;
-    zone_set(&h->zone[0], 0, 4096);
-    zone_set(&h->zone[1], 0, 4096); h->zone[1].idx = 99;
-    smp_user_scan(1);
-    bad += check("a slot with a malformed zone: unusable (usr_nz cleared)", !usr_nz[1]);
-    h->zone[1].idx = 0;
-    smp_user_scan(1);
-    bad += check("the same slot made valid scans again", usr_nz[1] == 2u);
-    /* FSMP hdr.rsv bit 0: SAMPLE on this USR slot uses the drum grid (seq.c drum_track) */
-    h->rsv = SMP_USR_DRUM;
-    smp_user_scan(1);
-    bad += check("FSMP rsv drum kit grid sets usr_drum", usr_nz[1] == 2u && smp_user_drum(1));
-    {
-        track_t *t = &trk[0];
-        set_engine_of(t, ENGI_SAMPLE);
-        t->p[P_E0] = (int16_t)(SMP_NSETS + 1);
-        bad += check("SAMPLE USR2 with drum flag: drum_track", drum_track(t));
-        h->rsv = 0;
-        smp_user_scan(1);
-        bad += check("clearing rsv clears drum grid", usr_nz[1] == 2u && !smp_user_drum(1) && !drum_track(t));
-    }
+    /* an old FSMP sample slot is not a wavetable: it reads as empty and the slot is free */
+    memcpy(host_samples[0], "FSMP", 4);
+    bad += check("a crafted FSMP slot reads as empty (no wavetable, slot free)",
+                 !smp_wt_ok((const smp_wt_hdr_t *)host_samples[0]) && !smp_slot_used(0));
+    /* a crafted FWT1 header with an impossible geometry is refused */
+    w = (smp_wt_hdr_t *)host_samples[1];
+    memset(w, 0, sizeof *w);
+    w->magic = SMP_WT_MAGIC; w->version = SMP_WT_VERSION; w->frames = 16u;
+    w->base_log2 = 10u; w->mip_last_log2 = 3u;
+    w->data_len = 1u;                            /* not frames * stride * 2 */
+    bad += check("a crafted FWT1 header with a bad length is refused", !smp_wt_ok(w));
+    w->data_len = w->frames * smp_wt_stride(w) * 2u;
+    bad += check("the same header with the right length is a wavetable", smp_wt_ok(w) && smp_slot_used(1));
+    w->frames = 65u;
+    bad += check("more than 64 frames is refused", !smp_wt_ok(w));
     return bad;
 }
 
@@ -127,7 +101,7 @@ static int stop_after_checks(void)
 
 int main(void)
 {
-    int bad = sample_slots() + projects() + user_presets() + stop_after_checks();
+    int bad = user_slots() + projects() + user_presets() + stop_after_checks();
     printf("%s\n", bad ? "ROBUSTNESS TEST FAILED" : "robustness test passed");
     return bad != 0;
 }

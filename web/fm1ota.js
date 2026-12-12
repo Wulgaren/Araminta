@@ -30,8 +30,8 @@ export const INFO_TAG = { SONG: 16, UI: 0x55, MOTION: 0x4d, BACKUP: 0x42, BEND: 
 // mismatch (detail: the identity the device reports), badreq
 function fail(code, msg, detail = "") { const e = new Error(msg); e.code = code; e.detail = detail; return e; }
 
-/* 7-bit SysEx (the update protocol): a bit stream in 7-bit groups, len*8/7 bytes. Not the FSMP sample upload's
-   fsmpPack7 in editor.html, which puts a mask byte before every 7: the same job, different bytes. The names here
+/* 7-bit SysEx (the update protocol): a bit stream in 7-bit groups, len*8/7 bytes. Not the wavetable
+   upload's fsmpPack7 in editor.html, which puts a mask byte before every 7: the same job, different bytes. The names here
    say which is which; pack7 / unpack7 stay exported under the old names for web/test_web.mjs. */
 export function sysexPack7(data) {
   const out = []; let acc = 0, nb = 0;

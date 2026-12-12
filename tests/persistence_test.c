@@ -2,8 +2,8 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* Firmware save flows against NOR flash: deferred settings, retries, and failed-save rollback. */
 #include <stdint.h>
-static uint8_t nor[0x100000];                    /* the fake NOR; also the user sample slots (eng_sample.c) */
-#define SMP_USER_XIP(k) (nor + SMP_USER_BASE + (k) * SMP_USER_SIZE)   /* host image of the slots persist_boot scans */
+static uint8_t nor[0x100000];                    /* the fake NOR; also the user wavetable slots (eng_wt.c) */
+#define SMP_USER_XIP(k) (nor + SMP_USER_BASE + (k) * SMP_USER_SIZE)   /* host image of the slots */
 #define main hostsim_main
 #include "hostsim.c"
 #undef main

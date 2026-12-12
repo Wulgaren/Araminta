@@ -34,17 +34,18 @@
                                   * stubs compile without eng_slice.c */
 #endif
 /* Engine table is append-only. Index 13 SLICE stays reserved (eng_retire.c): never selectable; old stores
- * load as DRUM. SAMPLE (4), GRAIN (8), NOISE (11) are live again. 15: the ported Felucca drum engine (DRUMS). */
+ * load as DRUM. SAMPLE (4) and GRAIN (8) are reserved too since 5.x: their sounds load as PHYS's PIANO,
+ * FLUTE or SAX (SAMPLE's CR78 kit as DRUM). NOISE (11) is live. 15: the ported Felucca drum engine (DRUMS). */
 #define NENGINES 16u
 #define ENGI_ANALOG 0u
 #define ENGI_DIGITAL 1u          /* reserved: DIGITAL retired, its sounds load as FM6 (fm4_convert.c) */
-#define ENGI_SAMPLE 4u
-#define ENGI_GRAIN 8u
+#define ENGI_SAMPLE 4u           /* reserved: SAMPLE retired, loads as PHYS / DRUM (core.h snd_retired_e) */
+#define ENGI_GRAIN 8u            /* reserved: GRAIN retired, loads as PHYS (core.h snd_retired_e) */
 #define ENGI_NOISE 11u
 #define ENGI_SLICE 13u           /* reserved: SLICE retired (eng_retire.c) */
 #define ENGI_WT 14u              /* WAVETABLE (eng_wt.c) */
 #define ENGI_DRUMS 15u           /* DRUMS: Felucca's drum engine, retired: loads as DRUM-X (eng_retire.c) */
-#define NENG_SHOWN 13u           /* pickable: ANALOG FM6 WAVETABLE PHASE LOFI VOICE TRIO WHEEL PHYS NOISE GRAIN SAMPLE DRUM */
+#define NENG_SHOWN 11u           /* pickable: ANALOG FM6 WAVETABLE PHASE LOFI VOICE TRIO WHEEL PHYS NOISE DRUM */
 #define UP_SLOTS 96u             /* user presets (upreset.c): six banks of 16 */
 #define NELEM(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -281,11 +282,12 @@ static int drum_from_phys(uint32_t engine, int16_t *e)
     return 1;
 }
 
-/* SAMPLE SET 4 was PERC, the GM kit (tools/gen_samples.py); retired after 1.0.2: its index stays
+/* SAMPLE SET 4 was PERC, the GM kit; retired after 1.0.2: its index stays
  * (SET / GRAIN SRC 4 is an alias of PIANO). A sound that selected it is the DRUM engine with
  * its default kit (same GM map). projects (proj_perc), user presets (up_migrate), favourites
  * (settings_persist.c). Idempotent. */
 #define SMP_SET_PERC 4u
+#define SMP_SET_CR78 8u             /* SAMPLE's fitted CR-78 kit (retired: DRUM_P_CR78) */
 #define DRUM_KIT_E {64, 64, 70, 64, 64, 0, 0, 0}   /* {MRPH, TUNE, TONE, DECY, NOIS, FM ENV, FOLD, DRV} (DRUM-X) */
 static int drum_from_perc(uint32_t engine, int16_t *e)
 {
@@ -297,6 +299,62 @@ static int drum_from_perc(uint32_t engine, int16_t *e)
         e[i] = KIT[i];
     return 1;
 }
+
+/* SAMPLE (4) and GRAIN (8) retired: their SET / SRC (P_E0) says which factory sound they load as. The targets
+ * are eng_phys.c PHYS_PRESETS' PIANO FLUTE SAX and, SAMPLE's CR78 kit, eng_drum.c DRUM_PRESETS' CR78 DRUMS.
+ * Their E values (and the DRUM preset's index) live here so a stored record migrates without the engine tables
+ * (upreset.c UP_HOST); eng_phys.c / eng_drum.c use these constants and the preset indices. */
+#define PHYS_E_PIANO {5, 64, 64, 64, 0, 0, 0, 0}
+#define PHYS_E_FLUTE {6, 64, 64, 64, 0, 0, 0, 0}
+#define PHYS_E_SAX {7, 64, 64, 64, 64, 127, 127, 127}
+#define DRUM_CR78_E {64, 64, 64, 64, 64, 0, 0, 0}
+#define PHYS_P_PIANO 13u            /* PHYS_PRESETS: PIANO (the last three; eng_phys.c asserts it) */
+#define PHYS_P_FLUTE 14u
+#define PHYS_P_SAX 15u
+#define DRUM_P_CR78 18u             /* DRUM_PRESETS: CR78 DRUMS = DX_KITS[DX_NKIT - 1] (eng_drum.c asserts it) */
+/* the track's settings a sound load leaves alone (ui.c apply_preset_to: the mix, ARP, SCL, the sequence
+ * parameters, the SLICER). Project sound migrations use it too (project.c proj_preset_sound). */
+static inline int param_kept(uint32_t i)
+{
+    return i == P_LEVEL || i == P_PAN || i == P_MUTE || (i >= P_AMODE && i <= P_SGATE) ||
+           (i >= P_SLCR && i <= P_SLDEPTH) || i == P_CHRD || i == P_VOIC || i == P_SQNT;
+}
+/* d->p[P_E0] (SAMPLE SET / GRAIN SRC) -> *to engine, *pi its preset and e[] that preset's E values.
+ * 1 = it was a retired SAMPLE / GRAIN sound; 0 = no (SAMPLE SET 4 is drum_from_perc's). */
+static inline int snd_retired_e(uint32_t engine, int16_t *e, uint32_t *to, uint32_t *pi)
+{
+    static const int16_t PIANO[8] = PHYS_E_PIANO, FLUTE[8] = PHYS_E_FLUTE, SAX[8] = PHYS_E_SAX,
+                        CR78[8] = DRUM_CR78_E;
+    const int16_t *v;
+    uint32_t i;
+    if (engine == ENGI_SAMPLE) {
+        if (e[0] == (int16_t)SMP_SET_PERC)
+            return 0;
+        if (e[0] == (int16_t)SMP_SET_CR78) {
+            v = CR78; *to = ENGI_DRUM; *pi = DRUM_P_CR78;
+        } else if (e[0] == 2) {
+            v = FLUTE; *to = ENGI_PHYS; *pi = PHYS_P_FLUTE;
+        } else if (e[0] == 3) {
+            v = SAX; *to = ENGI_PHYS; *pi = PHYS_P_SAX;
+        } else {
+            v = PIANO; *to = ENGI_PHYS; *pi = PHYS_P_PIANO;   /* PIANO, TRANH, USR1..3 */
+        }
+    } else if (engine == ENGI_GRAIN) {
+        if (e[0] == 2) {
+            v = FLUTE; *to = ENGI_PHYS; *pi = PHYS_P_FLUTE;
+        } else if (e[0] == 3) {
+            v = SAX; *to = ENGI_PHYS; *pi = PHYS_P_SAX;
+        } else {
+            v = PIANO; *to = ENGI_PHYS; *pi = PHYS_P_PIANO;   /* PIANO, TRANH, PERC alias, USR1..3 */
+        }
+    } else {
+        return 0;
+    }
+    for (i = 0; i < 8u; i++)
+        e[i] = v[i];
+    return 1;
+}
+
 
 /* ------------------------------------------------- voices, engines --- */
 enum { V_POLY, V_MONO, V_LEGATO, V_UNISON };   /* P_VOICE */

@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import wavetableio as wt  # noqa: E402
-from fm1_sample_upload import Link, pack7_groups, RC, slot_info  # noqa: E402
+from fm1_slotlink import Link, pack7_groups, RC, slot_info  # noqa: E402
 
 
 def build(kind, name, files, frame=0, pick=None):

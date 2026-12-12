@@ -300,11 +300,11 @@ int main(void)
         }
     }
     sc[n++] = (scen_t){"PHYS FM6 ANALOG DRUM", {ENGI_PHYS, ENGI_FM6, 0, ENGI_DRUM}, {1, 4, 7, 0}, 0, FX_TORTURE};
-    sc[n++] = (scen_t){"GRAIN NOISE VOICE LOFI", {ENGI_GRAIN, ENGI_NOISE, 5, 3}, {1, 4, 7, 10}, 0, FX_TORTURE};
+    sc[n++] = (scen_t){"FLUTE NOISE VOICE LOFI", {ENGI_PHYS, ENGI_NOISE, 5, 3}, {PHYS_P_FLUTE, 4, 7, 10}, 0, FX_TORTURE};
     sc[n++] = (scen_t){"TRIO WHEEL PHASE FM6", {6, 7, 2, ENGI_FM6}, {1, 4, 7, 10}, 0, FX_TORTURE};
-    sc[n++] = (scen_t){"PHYS morph + DRUM GRAIN ANALOG", {ENGI_PHYS, ENGI_DRUM, ENGI_GRAIN, 0}, {2, 1, 3, 5}, 1,
+    sc[n++] = (scen_t){"PHYS morph + DRUM SAX ANALOG", {ENGI_PHYS, ENGI_DRUM, ENGI_PHYS, 0}, {2, 1, PHYS_P_SAX, 5}, 1,
                        FX_TORTURE};
-    sc[n++] = (scen_t){"SAMPLE FM6 GRAIN PHASE", {ENGI_SAMPLE, ENGI_FM6, ENGI_GRAIN, 2}, {2, 1, 3, 5}, 0, FX_TORTURE};
+    sc[n++] = (scen_t){"PIANO FM6 FLUTE PHASE", {ENGI_PHYS, ENGI_FM6, ENGI_PHYS, 2}, {PHYS_P_PIANO, 1, PHYS_P_FLUTE, 5}, 0, FX_TORTURE};
     /* this fork's chain / send EFFECTS: the machinery two cores share */
     sc[n++] = (scen_t){"send FILTER CRUSH 4 x ANALOG", {0, 0, 0, 0}, {0, 2, 4, 6}, 0,
                        FX_TORTURE | FX_SEND_INS};
@@ -322,7 +322,7 @@ int main(void)
                        FX_TORTURE | FX_SEND_INS | FX_MOD_KNOB};
     sc[n++] = (scen_t){"matrix on the DLY REV bus (mod_bus)", {ENGI_FM6, ENGI_FM6, 0, 0}, {2, 4, 1, 6}, 0,
                        FX_TORTURE | FX_MOD_BUS};
-    sc[n++] = (scen_t){"DLY REV CHAIN owners + bus mod", {ENGI_GRAIN, ENGI_NOISE, 0, ENGI_DRUM}, {1, 2, 3, 0}, 0,
+    sc[n++] = (scen_t){"DLY REV CHAIN owners + bus mod", {ENGI_PHYS, ENGI_NOISE, 0, ENGI_DRUM}, {PHYS_P_SAX, 2, 3, 0}, 0,
                        FX_TORTURE | FX_MOD_BUS | FX_CHAIN_OWN};
     sc[n++] = (scen_t){"send FLANG CHOR + knobs + bus mod", {0, 0, ENGI_FM6, ENGI_FM6}, {3, 6, 1, 4}, 0,
                        FX_TORTURE | FX_SEND_SWEEP | FX_MOD_KNOB | FX_MOD_BUS};

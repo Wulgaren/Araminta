@@ -39,7 +39,9 @@
  * A record of engine 1 (DIGITAL, retired in 1.0, no conversion since 3.6) stays as stored and is refused on load;
  * lists show it as its silent stub (-).
  * A record of SLICE (retired) stays as stored too: every load remaps to DRUM (eng_retire.c); lists use eng_play_as.
- * SAMPLE / GRAIN / NOISE load as themselves again.
+ * SAMPLE (4) and GRAIN (8) are retired (5.x): up_migrate gives their record the target PHYS preset's E values
+ * (PIANO, FLUTE or SAX; SAMPLE's CR78 kit, DRUM's CR78). A record stores no EFFECTS chain, so a GRAIN record gets
+ * the PHYS sound only. NOISE loads as itself again.
  *
  * With -DUP_HOST (host test) only the part above #ifndef UP_HOST is built;
  * it needs nothing but core.h. */
@@ -202,14 +204,19 @@ static void up_set_value(up_rec_t *r, uint32_t k, int16_t v)
     else
         r->p[k] = v;
 }
-/* Legacy PHYS drums (versions < 4) map through decoded parameters, not their disk representation. */
+/* Legacy PHYS drums (versions < 4) map through decoded parameters, not their disk representation.
+ * SAMPLE / GRAIN (retired) take the target PHYS preset's E values (SAMPLE CR78: DRUM's CR78 E values): a record
+ * stores no EFFECTS chain, so a GRAIN record gets the PHYS sound only, no delay. */
 static void up_migrate(up_rec_t *r)
 {
-    int16_t e[8]; uint32_t k;
+    int16_t e[8]; uint32_t k, to, pi;
     if (!up_valid(r)) return;
     for (k = 0; k < 8u; k++) e[k] = up_value(r, r->np - 8u + k);
     if ((r->ver < 4u && drum_from_phys(r->engine, e)) || drum_from_perc(r->engine, e)) {   /* (SAMPLE PERC: see the top) */
         r->engine = ENGI_DRUM;
+        for (k = 0; k < 8u; k++) up_set_value(r, r->np - 8u + k, e[k]);
+    } else if (snd_retired_e(r->engine, e, &to, &pi)) {    /* SAMPLE / GRAIN: PIANO FLUTE SAX / CR78 */
+        r->engine = (uint8_t)to;
         for (k = 0; k < 8u; k++) up_set_value(r, r->np - 8u + k, e[k]);
     }
 }
@@ -532,7 +539,7 @@ static int up_load(uint32_t k)
         return 1;
     load_begin(t, UNDO_SOUND);                          /* (ui.c: the copy for SAVE held = undo) */
     panic_req |= (uint8_t)(1u << song.sel);
-    if (eng_retired(r->engine)) {                       /* SLICE / DRUMS: DRUM-X */
+    if (eng_retired(r->engine)) {                       /* SAMPLE / GRAIN / SLICE / DRUMS: PHYS / DRUM-X */
         int16_t p[P_COUNT];
         uint32_t to;
         for (i = 0; i < P_COUNT; i++)

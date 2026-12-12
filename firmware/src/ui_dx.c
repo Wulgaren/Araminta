@@ -7,7 +7,7 @@
  *             and the source: WAVE / RATIO / KIND / CLAPS, NOIS / AIR
  *   TONE      FILT, COLR / CUT / MIX, CHAR / Q / TAIL, OSC2 (the FM's second oscillator)
  *   MOVEMENT  PTCH / RATE, PMOD / SIZZ / GAP / LEN, PENV / HPF / FALL, DCAY / LEN
- * Each card keeps its knob across the five models (CLASSIC shown as FM, SHELL, METAL, TEETH, CLICK): a card the
+ * Each card keeps its knob across the six models (CLASSIC shown as FM, SHELL, METAL, TEETH, CLICK, CR78): a card the
  * model does not use is drawn empty and its knob does nothing. The amounts read as percentages, as every other
  * page's 0..127 values do; PTCH reads as the note and its cents; OSC2 as its amount, 0..100 %; TEETH's TAIL as its
  * level against a tooth, in dB. The values are the side's; the MORPH plays between the two (EDIT MRPH). The panel
@@ -17,7 +17,7 @@
  * Picking another sound (LANE, or striking its pad) takes the side being auditioned with it. EDIT 1 / 2 are the kit's
  * own knobs, MRPH among them: no audition there. */
 static uint8_t dx_ui_seen = 0xFFu;                   /* the last key note followed */
-static const char *const DX_ENGINE_NAME[DXV_N] = {"FM", "SHELL", "METAL", "TEETH", "CLICK"};
+static const char *const DX_ENGINE_NAME[DXV_N] = {"FM", "SHELL", "METAL", "TEETH", "CLICK", "CR78"};
 static const char *const DX_WAVE_NAME[4] = {"SINE", "HARM", "METAL", "CLANG"};
 static const char *const DX_SHELL_R_NAME[4] = {"OFF", "1.42", "1.94", "1.60"};
 static const char *const DX_METAL_KIND_NAME[8] = {"HATS", "CYMBAL", "4 SQR", "CLUSTER", "BELL", "TRIADS", "2 SQR", "NOISE"};

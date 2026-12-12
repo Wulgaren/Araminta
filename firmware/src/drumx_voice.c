@@ -34,6 +34,8 @@ typedef struct {
     uint8_t mode;
     uint8_t a[DXP_N], b[DXP_N];                          /* 0..127 */
 } dx_lane_t;
+#define DX_CR_NM 7u                                      /* (MODEL CR78) a lane's modes at most (its bell's 7) */
+#define DX_CR_NS 6u                                      /* .. its all-pole sections at most (its cymbal's 6) */
 typedef struct {                                         /* a hit */
     uint32_t ph, ph2, inc;                               /* the phases; the last block's end increment */
     int32_t ea, en, ep;                                  /* amplitude, noise (Q30), pitch (Q15) envelopes */
@@ -54,6 +56,10 @@ typedef struct {                                         /* a hit */
     uint32_t mph[6];                                     /* (METAL) the six squares' phases */
     int32_t mlp, ms1;                                    /* (METAL) the sizzle's high-pass: its last output and input */
     int32_t mhp, mhx;                                    /* (METAL) its high-pass's last output and input */
+    uint32_t crph[DX_CR_NM];                             /* (CR78) the modes' phases */
+    int32_t cry1[DX_CR_NS], cry2[DX_CR_NS];              /* (CR78) the all-pole sections' last two outputs */
+    int32_t crlp;                                        /* (CR78) the COLOR tilt's low-pass state */
+    uint32_t crpos;                                      /* (CR78) the hit's position, 44.1 kHz frames Q16 */
 } dx_voice_t;
 #define DX_PN_BLK (CTL < 64 ? 64u / CTL : 1u)
 
@@ -76,8 +82,13 @@ typedef struct {                                         /* a hit */
  *   CLICK  the rim, the clave: two sines (the second's ratio: WAVE, + 4 with the FILTER's low bit; COLOR their balance,
  *          the second up to full by 64, then the first down to 0.2)
  *          under a fast envelope (DECAY: 0.5 .. 32 ms, not 3 ms .. 1.5 s) into a soft clip driven x1 .. x8 (the pitch
- *          modulation's field). No noise */
-enum { DXV_CLASSIC, DXV_SHELL, DXV_METAL, DXV_TEETH, DXV_CLICK, DXV_N };
+ *          modulation's field). No noise
+ *   CR78   the eight fitted CR-78 lanes (tools/synth/parameters.json, drums.py), lane ln reading SYN_CR78[ln]: its
+ *          modes (a cos and a sin curve each, on the lane's knots) and/or its filtered noise, at half rate. PITCH
+ *          transposes the modes (64: the fitted pitch, 3/4 semitone a step), DECAY the curves' time (64: 1x, 0: 4x
+ *          shorter, 127: 2x longer), NOISE the noise level (64: as fitted, 0: none, 127: +12 dB), COLOR the noise's
+ *          brightness tilt (64: flat); PMOD unused. The hit ends past its last knot */
+enum { DXV_CLASSIC, DXV_SHELL, DXV_METAL, DXV_TEETH, DXV_CLICK, DXV_CR78, DXV_N };
 static uint8_t dx_mdl[8];
 static const uint16_t DX_SHELL_R[4] = {4096, 5808, 7946, 6554};          /* the second sine's ratio, Q12 */
 static const uint16_t DX_SHELL_G[4] = {0, 5900, 32767, 16384};           /* .. its level, Q15 */
@@ -340,6 +351,99 @@ static __attribute__((noinline)) void dx_metal(dx_voice_t *v, int32_t *y, uint32
     v->ms1 = s1;
 }
 
+/* (MODEL CR78) p16 (1/16 semitones) as a Q16 frequency factor 2^(p16 / 192) */
+static __attribute__((noinline)) uint32_t dx_cr_pow(int32_t p16)
+{
+    int32_t x = p16 * 64 / 3;                            /* (1/4096 octaves: p16 / 192 * 4096) */
+    return x >= 0 ? dx_pow2((uint32_t)x) : (uint32_t)((1ull << 32) / dx_pow2((uint32_t)(-x)));
+}
+
+/* (MODEL CR78) one lane's hit at half rate, from its fitted table (felucca_synth.h SYN_CR78[ln]): the modes'
+ * cos and sin curves on the lane's knots, and its noise through the all-pole cascade, its unit-energy gain and the
+ * COLOR tilt. DECAY scales the curves' time, NOISE the noise's level; the hit ends past its last knot (live 0).
+ * Q15, near full scale. The curves' knots share one fraction a sample; the cascade's sections are Q28, int64 */
+static __attribute__((noinline)) void dx_cr78(dx_voice_t *v, uint32_t ln, const int32_t *q, int32_t tune16,
+                                              int32_t *y, uint32_t n)
+{
+    const syn_cr78_t *T = &SYN_CR78[ln & 7u];
+    uint32_t i, m, s, ms = 0, ns = 0, nk = T->nknot, nkn = T->nknotn, fac;
+    uint32_t nk2 = nk > 2u ? nk - 2u : 0u;
+    int32_t pos = (int32_t)v->crpos, end = 0, step, nl, ng, ct, inc[DX_CR_NM], rng = v->rng;
+    if (nk)
+        end = (int32_t)T->knot[nk - 1u];
+    if (nkn && (int32_t)T->kn[nkn - 1u] > end)
+        end = (int32_t)T->kn[nkn - 1u];
+    {
+        int32_t d = q[DXP_DECAY] - 64;                   /* (64: 1x, 0: 4x shorter, 127: 2x longer) */
+        uint32_t ts = d <= 0 ? (uint32_t)((1ull << 32) / dx_pow2((uint32_t)(-d) * 128u))
+                             : dx_pow2((uint32_t)d * 65u);
+        step = (int32_t)((2ull << 32) / (ts | 1u));      /* (44.1 kHz frames Q16 a half-rate sample) */
+    }
+    fac = dx_cr_pow((q[DXP_PITCH] - 64) * 12 + tune16);
+    for (m = 0; m < T->nmodes; m++)                      /* (mode Hz * 761: its half-rate step, ~0.02 % low) */
+        inc[m] = (int32_t)(((uint64_t)(T->hz_q8[m] * 761u) * fac) >> 16);
+    nl = clamp(q[DXP_NOISE], 0, 127);
+    ng = nl <= 64 ? nl * 512 : 32768 + (nl - 64) * 98301 / 63;   /* (64: 1, 127: +12 dB) */
+    ct = (clamp(q[DXP_COLOR], 0, 127) - 64) * 512;               /* (the noise's tilt; 64: flat) */
+    for (i = 0; i < n; i++) {
+        int32_t frame = pos >> 16, sig = 0;
+        if ((uint32_t)pos < ((uint32_t)end << 16)) {
+            if (T->nmodes) {
+                int32_t x0, fr, df;
+                while (ms + 2u < nk && frame >= (int32_t)T->knot[ms + 1u])
+                    ms++;
+                x0 = (int32_t)T->knot[ms];
+                df = (int32_t)T->knot[ms + 1u] - x0;
+                fr = ((frame - x0) * 4096) / (df ? df : 1);
+                for (m = 0; m < T->nmodes; m++) {
+                    uint32_t b = m * nk2;
+                    int32_t c0 = ms ? T->mcos[b + ms - 1u] : 0, c1 = ms + 2u < nk ? T->mcos[b + ms] : 0;
+                    int32_t s0 = ms ? T->msin[b + ms - 1u] : 0, s1 = ms + 2u < nk ? T->msin[b + ms] : 0;
+                    int32_t cv = c0 + (((c1 - c0) * fr) >> 12), sv = s0 + (((s1 - s0) * fr) >> 12);
+                    sig += mulq15(sine_i(v->crph[m] + 0x40000000u), cv) + mulq15(sine_i(v->crph[m]), sv);
+                    v->crph[m] += (uint32_t)inc[m];
+                }
+                sig = (int32_t)(((int64_t)sig * T->amp_q12) >> 12);
+            }
+            if (T->nsec && ng) {
+                int32_t x = mulq15((int32_t)noise32(&rng) >> 16, 56756);   /* (1/sqrt 3: unit std, Q15) */
+                x = (int32_t)(((int64_t)x * ng) >> 15);         /* (ng up to 4.0 Q15: 64-bit) */
+                for (s = 0; s < T->nsec; s++) {
+                    int32_t yn = x + (int32_t)(((int64_t)T->sec[s].a1 * v->cry1[s] +
+                                                (int64_t)T->sec[s].a2 * v->cry2[s]) >> 28);
+                    v->cry2[s] = v->cry1[s];
+                    v->cry1[s] = yn;
+                    x = yn;
+                }
+                x = (int32_t)(((int64_t)x * T->fg_q16) >> 16);
+                v->crlp += (int32_t)(((int64_t)(x - v->crlp) * 11206) >> 15);   /* (1.2 kHz one-pole) */
+                x += (int32_t)(((int64_t)(x - v->crlp) * ct) >> 15);
+                {
+                    int32_t x0, fr, df, e0, e1;
+                    while (ns + 2u < nkn && frame >= (int32_t)T->kn[ns + 1u])
+                        ns++;
+                    x0 = (int32_t)T->kn[ns];
+                    df = (int32_t)T->kn[ns + 1u] - x0;
+                    fr = ((frame - x0) * 4096) / (df ? df : 1);
+                    e0 = ns ? T->nlev[ns - 1u] : 0;
+                    e1 = ns + 2u < nkn ? T->nlev[ns] : 0;
+                    sig += (int32_t)(((int64_t)x * (((e0 + (((e1 - e0) * fr) >> 12)) * T->amp_q12) >> 12)) >> 15);
+                }
+            }
+            y[i] = clamp((int32_t)(((int64_t)sig * T->lg_q15) >> 15), -32767, 32767);
+        } else {
+            y[i] = 0;
+        }
+        pos += step;
+    }
+    v->rng = rng;
+    v->crpos = (uint32_t)pos;
+    if ((uint32_t)pos >= ((uint32_t)end << 16)) {
+        v->live = 0;
+        v->hl = 0;
+    }
+}
+
 /* one block of lane L's hit v into y (n <= CTL): Q15, peaks near full scale. morph 0..127; tune16 1/16 semitones;
  * dofs / cofs / nofs move DECAY / COLOR / NOISE (-64..63). warp (DRUM's FOLD, 0..127): the oscillator through a
  * wavefolder after its envelope: the hit's loud start folds into bright partials, its tail unfolds back to the plain
@@ -378,7 +482,7 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
         int32_t o = clamp(k ? nofs : cofs, -64, 63), *x = &q[k ? DXP_NOISE : DXP_COLOR];
         *x += o > 0 ? o * (127 - *x < 63 ? 127 - *x : 63) / 63 : o * (*x < 64 ? *x : 64) / 64;
     }
-    if (!ln)                                             /* (V10.6z8) the KICK's NOISE on a cube: the kit's few as good as
+    if (!ln && md != DXV_CR78)                           /* (V10.6z8) the KICK's NOISE on a cube: the kit's few as good as
                                                           * none, the body whole; the knob up to 127 still there */
         q[DXP_NOISE] = (q[DXP_NOISE] * q[DXP_NOISE] * q[DXP_NOISE]) >> 14;
     ta = dx_tau((uint32_t)q[DXP_DECAY]);
@@ -392,7 +496,8 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
     tp = pmk == DXM_LONG ? (uint32_t)clamp((int32_t)(ta / 2u), 4000, 250000)
                                            : (uint32_t)clamp((int32_t)(ta / (ln ? 8u : 6u)), 1000, ln ? 25000 : 40000);
     p16 = 384 + q[DXP_PITCH] * 12 + tune16;
-    depth = gr || md == DXV_METAL || md == DXV_TEETH ? 0 : q[DXP_PMOD] * 6;   /* (GR, METAL, TEETH: PMOD theirs) */
+    depth = gr || md == DXV_METAL || md == DXV_TEETH || md == DXV_CR78 ? 0 : q[DXP_PMOD] * 6;   /* (GR, METAL, TEETH,
+                                                          * CR78: PMOD theirs) */
     ea0 = v->live ? v->ea : 1 << 30;                     /* (V10.6q) a hit struck again while it rings rises from where
                                                           * it was over the block, its phases and filters as they were */
     if (v->trig) {                                       /* the hit: from the top */
@@ -411,6 +516,14 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
         v->ec = 1 << 30;                                 /* (TEETH: the first tooth now; CLICK: its envelope) */
         v->tn = (uint8_t)(2u + wave);                    /* (TEETH: 3 .. 6 in all) */
         v->tc = (uint16_t)(80 + q[DXP_PMOD] * 9 / 2);
+        if (md == DXV_CR78) {                            /* (CR78: the hit from its first frame) */
+            for (k = 0; k < DX_CR_NM; k++)
+                v->crph[k] = 0;
+            for (k = 0; k < DX_CR_NS; k++)
+                v->cry1[k] = v->cry2[k] = 0;
+            v->crlp = 0;
+            v->crpos = 0;
+        }
         v->inc = pitch_inc((uint32_t)clamp(p16 + depth, 0, 2047));
     }
     sp = v->hpos;                                        /* (GR: half-rate samples since the hit) */
@@ -450,6 +563,32 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
             off = (off * sine_i(v->ph3)) >> 15;
         }
         inc1 = pitch_inc((uint32_t)clamp(p16 + off, 0, 2047));
+    }
+    if (md == DXV_CR78) {                                /* (MODEL CR78: its own block, at half rate) */
+        dx_cr78(v, ln, q, tune16, y, n);
+        for (i = n; i-- > 0;) {                          /* (back to full rate, as the other models) */
+            int32_t a = y[i], b = i ? y[i - 1] : v->hl;
+            y[2u * i + 1u] = a;
+            y[2u * i] = (a + b) >> 1;
+        }
+        if (nf & 1u)
+            y[nf - 1u] = y[nf - 2u];
+        if (v->choke && v->live) {                       /* (a choked hit: gone in ~5 ms, as the other models) */
+            int32_t g0 = v->ea >> 15, g1 = mulq16(v->ea, dx_fall(1500u)) >> 15;   /* (Q15, ramped over the block) */
+            for (i = 0; i < nf; i++)
+                y[i] = (int32_t)(((int64_t)y[i] * (g0 + (g1 - g0) * (int32_t)i / (int32_t)nf)) >> 15);
+            v->ea = g1 << 15;
+            if (v->ea < (1 << 19))
+                v->live = 0;
+        } else {
+            v->ea = v->live ? 1 << 30 : 0;
+        }
+        v->hl = v->live ? y[nf - 1u] : 0;
+        v->en = v->ea;
+        v->ec = 0;
+        v->ep = 32767;
+        v->inc = pitch_inc((uint32_t)clamp(p16, 0, 2047));
+        return;
     }
     if (md == DXV_METAL) {                               /* (MODEL METAL: its own block, at full rate) */
         int32_t g0 = (ea0 >> 15) << 8, nz = q[DXP_NOISE] * 258;
@@ -861,6 +1000,22 @@ static const dx_kit_t DX_KITS[] = {
             {DX_MODE(DXW_METAL, DXF_BP, 1), {78, 0, 44, 24, 4}, {82, 0, 52, 36, 20}},   /* BELL (cowbell) */
         },
         {0, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0},
+    },
+    {   /* CR78: the fitted CR-78 kit (tools/synth/parameters.json, drums.py). Every lane its own table
+         * (felucca_synth.h SYN_CR78), every value at its neutral 64 (the fitted pitch, 1x time, the fitted
+         * noise, its flat tilt) */
+        {
+            {DX_MODE(DXW_SINE, DXF_LP, 0), {64, 64, 64, 64, 64}, {64, 64, 64, 64, 64}},   /* KICK */
+            {DX_MODE(DXW_SINE, DXF_LP, 0), {64, 64, 64, 64, 64}, {64, 64, 64, 64, 64}},   /* SNARE */
+            {DX_MODE(DXW_SINE, DXF_LP, 0), {64, 64, 64, 64, 64}, {64, 64, 64, 64, 64}},   /* BONGO */
+            {DX_MODE(DXW_SINE, DXF_LP, 0), {64, 64, 64, 64, 64}, {64, 64, 64, 64, 64}},   /* HAT CL */
+            {DX_MODE(DXW_SINE, DXF_LP, 0), {64, 64, 64, 64, 64}, {64, 64, 64, 64, 64}},   /* CYMBAL */
+            {DX_MODE(DXW_SINE, DXF_LP, 0), {64, 64, 64, 64, 64}, {64, 64, 64, 64, 64}},   /* CONGA */
+            {DX_MODE(DXW_SINE, DXF_LP, 0), {64, 64, 64, 64, 64}, {64, 64, 64, 64, 64}},   /* RIM */
+            {DX_MODE(DXW_SINE, DXF_LP, 0), {64, 64, 64, 64, 64}, {64, 64, 64, 64, 64}},   /* COWBELL */
+        },
+        {0, 0, 0, 0, 0, 0, 0, 0},
+        {DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78},
     },
 };
 #define DX_NKIT ((uint32_t)(sizeof DX_KITS / sizeof DX_KITS[0]))

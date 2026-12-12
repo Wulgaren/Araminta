@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
-"""Download the CC0 samples used by the SAMPLE engine into assets/samples-cc0/.
+"""Download the CC0 recordings the PIANO, FLUTE and SAX synth models were fitted to into
+assets/samples-cc0/.
 
 The files are already in the tree; this re-creates them from the source:
   https://github.com/sgossner/VSCO-2-CE  (CC0 1.0)
   https://github.com/sgossner/VCSL       (CC0 1.0)
-Only the first RANGE bytes of each WAV are downloaded.
+Only the first RANGE bytes of each WAV are downloaded. The models are fitted from these
+recordings (tools/synth/, which also credits them); the firmware build does not read them.
 """
 import functools
 import json
@@ -19,7 +21,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import sampleio as sio  # noqa: E402
+import wavetableio as wio  # noqa: E402
 
 DEST = Path(__file__).resolve().parents[1] / "assets" / "samples-cc0"
 RANGE = 420_000
@@ -28,8 +30,8 @@ TIMEOUT = 30                              # seconds per request: hung otherwise,
 VCSL = "VCSL"
 VSCO = "VSCO-2-CE"
 # set: (repo, directory, [filename regexes, one file per regex, first match wins])
-# The sets gen_samples.py builds (CC0_SETS: PIANO, FLUTE, SAX): a set nothing builds is downloaded for
-# nothing. Retired sets (TRANH, PERC, CR78, the old kit) are not fetched here.
+# The source recordings of the fitted PIANO, FLUTE and SAX models (tools/synth/): a set nothing
+# uses is downloaded for nothing. Material that no model uses is not fetched here.
 PICK = {
     "PIANO": (VCSL, "Chordophones/Zithers/Grand Piano, Kawai/Sustains",
               [r"_C1_v2_rr1", r"_C2_v2_rr1", r"_C3_v2_rr1", r"_C4_v2_rr1", r"_C5_v2_rr1"]),
@@ -59,8 +61,8 @@ def tree(repo):
 def check_wav(url, data):
     """the prefix must be a WAV file whose fmt chunk (and the start of its data) is whole in it"""
     try:
-        ch = sio.wav_chunks(data)
-        sio.wav_format(data, ch)                  # the fmt chunk must be whole in this prefix
+        ch = wio.wav_chunks(data)
+        wio.wav_format(data, ch)                  # the fmt chunk must be whole in this prefix
         if b"data" not in ch:
             raise ValueError("no data chunk in these bytes")
     except (ValueError, IndexError) as e:
@@ -116,9 +118,9 @@ def main():
     credits = [f"{name}/{dest.name}  <-  sgossner/{repo}: {src}  ({dest.stat().st_size} bytes)"
                for name, dest, repo, src in fetched]
     (DEST / "ATTRIBUTION.txt").write_text(
-        "Felucca SAMPLE engine - source material\n"
+        "Felucca synth models - source recordings\n"
         f"Retrieved: {datetime.date.today().isoformat()} (the first {RANGE // 1000} kB of each file, an HTTP "
-        "range request; the library is built by tools/gen_samples.py, the fetch only re-creates these files)\n"
+        "range request; the models are fitted from them by tools/synth, the fetch only re-creates these files)\n"
         "Licence: CC0 1.0 Universal (public domain dedication)\n"
         "  https://creativecommons.org/publicdomain/zero/1.0/\n"
         "Sources: Versilian Studios (Sam Gossner)\n"

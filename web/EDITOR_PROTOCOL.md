@@ -111,7 +111,7 @@ watches (v2, `WATCH`), the device also sends push frames (cmds 23, 24, 26) at an
 | string | ASCII bytes, ended by a 0 byte |
 | scope | 0 = parameter of the selected track (`P_*`, 0..P_COUNT−1); 1 = global parameter (`G_*`, 0..G_COUNT−1) |
 | track | 0..3: tracks 1..4 (synth parts) |
-| engine byte | 0..NENGINES−1 (firmware before 1.0: NENGINES = its drum track, no engine). The numbers are fixed, new engines are appended: 0 ANALOG, 1 reserved (DIGITAL before 1.0: see below), 2 PHASE, 3 LOFI, 4 SAMPLE, 5 VOICE, 6 TRIO, 7 WHEEL, 8 GRAIN, 9 PHYS, 10 DRUM-X, 11 NOISE, 12 FM6, 13 reserved (SLICE retired), 14 WAVETABLE, 15 DRUMS (Felucca's drum engine). NENGINES is 16. The device and the editor list pickable engines in another order (ANALOG FM6 WAVETABLE PHASE LOFI VOICE TRIO WHEEL PHYS NOISE GRAIN SAMPLE DRUM-X DRUMS: `ENGINE_ORDER`); the numbers stay |
+| engine byte | 0..NENGINES−1 (firmware before 1.0: NENGINES = its drum track, no engine). The numbers are fixed, new engines are appended: 0 ANALOG, 1 reserved (DIGITAL before 1.0: see below), 2 PHASE, 3 LOFI, 4 reserved (SAMPLE retired: loads as PHYS), 5 VOICE, 6 TRIO, 7 WHEEL, 8 reserved (GRAIN retired: loads as PHYS), 9 PHYS, 10 DRUM-X, 11 NOISE, 12 FM6, 13 reserved (SLICE retired: loads as DRUM-X), 14 WAVETABLE, 15 reserved (DRUMS retired: loads as DRUM-X). NENGINES is 16. The device and the editor list pickable engines in another order (ANALOG FM6 WAVETABLE PHASE LOFI VOICE TRIO WHEEL PHYS NOISE DRUM-X: `ENGINE_ORDER`); the numbers stay |
 
 The engine parameters are `P_E0..P_E7`: P_COUNT−8 .. P_COUNT−1 (103..110 since 1.5; 96..103 in 1.2 .. 1.4; 91..98 in
 1.1), and `INFO` gives `P_E0`.
@@ -157,11 +157,11 @@ load converts them), projects with DIGITAL tracks (their motion on E1..E8 and id
 reports engine 12 (FM6) and the FM6 preset that covers the sound. The editor converts DIGITAL patches of library
 files the same way (it equals the firmware's, `test_web.mjs`).
 
-**SAMPLE (4), GRAIN (8), NOISE (11) and SLICE (13) were removed.** Their numbers stay reserved: `INFO` names
-them "-", `NAMES` lists no presets, and no track keeps them. A project or user preset with one of those engines
-loads as ANALOG (SAMPLE / GRAIN / NOISE; SAMPLE SET 4 PERC still becomes DRUM-X's kit) or DRUM-X (SLICE), with EDIT
-motion dropped (`firmware/src/eng_retire.c`, `project.c` `proj_retire`). `UP_PUT` still takes the old engine byte;
-every load converts. The editor remaps the same way (`fromRetire`).
+**SAMPLE (4) and GRAIN (8) were removed**, as was SLICE (13) before them. Their numbers stay reserved: `INFO` names
+them "-", `NAMES` lists no presets, and no track keeps them. A project or user preset with SAMPLE or GRAIN loads as PHYS
+(PIANO / FLUTE / SAX; SAMPLE SET 8's CR-78 kit is DRUM-X's CR78 DRUMS), and with SLICE as DRUM-X (SAMPLE SET 4 PERC
+also becomes DRUM-X's kit), with EDIT motion dropped (`firmware/src/eng_retire.c`, `project.c` `proj_retire`). `UP_PUT`
+still takes the old engine byte; every load converts. The editor remaps the same way (`fromRetire`).
 
 **DRUMS (engine 15, pages KIT / HIT)** is the ported Felucca drum engine: STD, 80, 10, 66, 55, 77, DEEP,
 TIGHT and PERC, with KIT / TUNE / TONE / DECY / SNAP / ACC / KICK / DRV. Its own eight parameters
@@ -173,7 +173,7 @@ parameters are `E1` WAVE (OSC A table; enum BASIC, SPECTRAL, USR1, USR2, USR3; d
 0..127, default 0), `E3` FDBK (0..127, 0), `E4` B>A (0..127, 0), `E5` WAVE (OSC B table; the same enum,
 default BASIC), `E6` POS (OSC B frame; 0..127, 0), `E7` LEVEL (OSC B level in the mix; 0..127, 0) and `E8` RATIO (enum 0.25, 0.5, 0.75, 1, 1.5, 2, 2.5,
 3, 4, 5, 6, 8, 12, 16; default 1). BASIC and SPECTRAL are factory tables (16 frames × 512 samples);
-USR1..USR3 are user slots that share the sample slots: each holds one complete table, by default 16 frames
+USR1..USR3 are user wavetable slots: each holds one complete table, by default 16 frames
 × 1024 samples with a mip chain (the uploader may use any layout that fits, see "User wavetable slot").
 
 The four FM operator envelopes (the DIGITAL engine's OP1..OP4 ENV and OP LEVEL pages, `eng_digital.c`) are
@@ -230,7 +230,7 @@ The FX layer's REV THROW and ECHO THROW (1.5.1) are performance only: no paramet
 `DESC` names it like the value it now plays (an alias), the device never holds it (a `SET` of it lands on that value
 and the reply says so) and its knob steps over it. Of a repeated name, the original is the first value when that has
 the name, else the last one with it; an editor should list only the originals and show an alias by its name when
-it ever sees one. Today: SAMPLE SET and GRAIN SRC 1 and 4 (once TRANH, PERC) = 0 PIANO; DRUM KIT (engine 10, E1)
+it ever sees one. Today: DRUM KIT (engine 10, E1)
 1, 2, 3 (once HAND, CYM, H+CYM; 1.0.5) = 6 (66), 5 (10), 8 (77): its names are STD 66 10 77 80 10 66 55 77 78, the
 device's knob steps STD 80 10 66 55 77 78. An editor of before 1.0.5 (first of a name = original) offers 66 10 77
 at 1..3 and hides 6 5 8: what it sets still plays the right kit, and the device answers with 6 5 8.
@@ -252,9 +252,9 @@ at 1..3 and hides 6 5 8: what it sets still plays the right kit, and the device 
 | 10 NAMES | engine | engine, count, count preset-name strings, then the two edit-page titles |
 | 11 SMP_BEGIN | slot 0..2 | slot, rc (0 ok). Erases the slot's header sector: the slot is empty from now on |
 | 12 SMP_WRITE | slot, offset (3 × 7 bit, LSB first), pack7 data (≤ 256 bytes) | slot, offset, rc: 0 ok, 1 arguments, 2 erase, 3 write, 4 slot in use (send SMP_BEGIN first). Offset ≥ 512 and a multiple of 256; writes go in increasing order (a write at a 4 KiB boundary erases that sector) |
-| 13 SMP_END | slot, pack7 header (480 bytes) | slot, rc: 0 ok, 1 size, 2 header, 3 data CRC, 4 flash, 5 zones (FSMP); the header is FSMP (a sample) or FWT1 (a wavetable) |
+| 13 SMP_END | slot, pack7 header (480 bytes) | slot, rc: 0 ok, 1 size, 2 header (an FSMP sample header is refused), 3 data CRC, 4 flash; the header is FWT1 (a wavetable) |
 | 14 SMP_ERASE | slot | slot, rc (erases the whole slot, ~1 s) |
-| 15 SMP_INFO | — | slots, slot KiB, then per slot: type byte (low bits = zone count 0 = empty, max 16; bit 5 = a wavetable, then the low bits are 0; bit 6 = drum kit grid from FSMP `hdr.rsv`; 7-bit SysEx), name string, data KiB |
+| 15 SMP_INFO | — | slots, slot KiB, then per slot: type byte (0 = empty; bit 5 = a wavetable, then the name and data KiB follow; any other value is an old sample and reads as empty; 7-bit SysEx), name string, data KiB |
 | 16 UP_LIST | start, count (1..16) | start, count, total slots, then per slot: used (0/1), engine, name string ("" if unused); 1.2: then one category byte per slot listed (below; 0 if unused) |
 | 17 UP_GET | slot | slot, used, engine, name, P_COUNT × v14, 16 × (note, flags) (reserved, zero), then kind 0; 1.2: then the category; 4.2 (`58 01`): then the matrix's slots 5..8, 12 bytes as MATRIX sends them (SRC, DST, AMT + 64 each). A device before 4.6 may end the pattern with kind 1 and 16 × hi (a drum grid): read and drop them |
 | 18 UP_PUT | slot, engine, name, P_COUNT × v14, 16 × (note, flags) [, kind 0 or 1, 16 × hi [, category (1.2) [, slots 5..8, 12 bytes (4.2, `58 01`)]]] | slot, rc (0 ok, 1 args, 2 flash). Writes flash: allow 1 s. The 32 pattern bytes and the kind are accepted and ignored (reserved). Firmware without `58 01` refuses the 12 bytes (rc 1) |
@@ -294,34 +294,11 @@ reply.
 unused mask bits in the last group must be zero. Oversized or incomplete transfers
 are rejected; SMP_WRITE decodes at most 256 bytes, SMP_END exactly 480 bytes.
 
-**User sample slot** (80 KiB each, SAMPLE engine sets USR1..USR3; reference uploader
-`tools/fm1_sample_upload.py`, slot builder `sampleio.user_slot`; the editor's port of it is
-checked byte for byte by `web/test_web.mjs`): header at 0, ADPCM data at 512.
-
-| Offset | Field |
-| --- | --- |
-| 0 | magic `"FSMP"` (u32 0x504D5346), u16 version 1, u8 zone count 1..16, u8 rsv (bit 0 = drum kit grid: SEQ shows the drum grid for SAMPLE on this USR slot; zones mapped by hand on upload) |
-| 8 | name, 8 ASCII bytes (0-padded) |
-| 16 | u32 data length (bytes), u32 CRC-32 (zlib) of the data, 8 bytes 0 |
-| 32 | 16 zones × 28 bytes: u32 off (in the data), n (samples), loop start, loop end, rate (Hz / 44100 × 65536); i16 root × 16 (MIDI note), ADPCM predictor at the loop start; u8 step index at the loop start, lo note, hi note, looped (0/1) |
-
-Data is IMA ADPCM, 4 bit, low nibble first, starting from predictor 0 and step index 0.
-All little endian.
-
-The slot's last 4 KiB sector (offset 0x13000) holds SLICE's slices set by hand on the device (`src/slice_store.c`:
-magic `"SLM1"`, the sample's length and data CRC, the slice starts) when the data leaves it free (at most 77,312
-bytes). An upload writes over it like any other data; a record that is not the slot's sample's is ignored.
-
-**Factory CR78 kit (SAMPLE).** SET 8 is a factory set, not a user slot: the public-domain CR-78
-one-shots at 22,050 Hz, one zone per SEQ drum lane (`36, 38, 39, 42, 46, 45, 37, 56`). SAMPLE
-shows the drum grid for it, like a USR slot tagged `hdr.rsv` bit 0. USR1..USR3 keep 5..7, and
-the normal factory presets stay 0..4; preset 5 selects CR78 DRUMS. The web editor's Samples tab has one
-card per USR slot with a **Sample / Drumkit / Wavetable** selector; a Wavetable card offers a
-single table file or a folder medley, and the name field is gone (names are editor/backup-only).
-
-**User wavetable slot** (the same 3 slots; WAVETABLE engine WAVE = USR1..USR3; reference uploader
+**User wavetable slot** (80 KiB each; the WAVETABLE engine's WAVE = USR1..USR3; reference uploader
 `tools/fm1_wavetable_upload.py`, converter `wavetableio.py`; the editor's port is checked against it by
-`web/test_web.mjs`). A slot holds one table: a 32-byte header at 0 and int16 PCM at 512, little endian.
+`web/test_web.mjs`). The slots hold wavetables only: an FSMP sample header is refused (SMP_END rc 2) and
+SMP_INFO reports an old sample slot as empty. A slot holds one table: a 32-byte header at 0 and int16 PCM at 512.
+
 One Serum `.wav` already contains all frames (2048 samples each, named by its `clm` chunk); the uploader
 keeps 16 of them, resamples each cycle to 1024 and adds the mip chain. A folder can instead contribute one
 cycle per file (a medley, up to 16).
@@ -339,8 +316,8 @@ The data is frame-major: each frame is the base level (`2^base_log2` samples), t
 65,280 bytes; 40 × 512 (81,280 bytes) also fits. The device computes the band-limited levels at conversion
 time; uploads are PCM, not ADPCM. SMP_BEGIN / WRITE / END / ERASE are the same; END validates the header and
 the data CRC and writes the header last. A published wavetable blocks WRITE (rc 4) and a different header
-(rc 2) until SMP_BEGIN, exactly like a published sample; SMP_INFO reports bit 5. Backup ids 32..34 carry
-either a FSMP or an FWT1 slot (512-byte header + data) and are restored with the same SMP commands.
+(rc 2) until SMP_BEGIN; SMP_INFO reports bit 5. Backup ids 32..34 carry an FWT1 slot (512-byte header + data);
+an older archive's FSMP sample slot is skipped on restore.
 
 `fmt` values (`firmware/src/core.h`):
 
@@ -378,8 +355,8 @@ banks of 16).
 - **SAMPLE SET 4** was PERC, the General MIDI drum kit, until 1.0.2. A record of SAMPLE (engine 4) with E1 (SET)
   = 4, stored then or sent by `UP_PUT`, is the DRUM-X engine with its default kit: the device rewrites it (engine 10,
   E1..E8 = DRUM KIT's {0, 64, 70, 64, 64, 100, 0, 0}, the other values as they were). Projects
-  and `PRESET` 4 / 4 do the same (a project's track keeps its steps). SET 4 itself stays (`DESC` names it "PIANO":
-  an alias, as SET 1; a `SET` of 4 lands on 0), SET 5 is CR78, and USR1..USR3 are 6..8; GRAIN's SRC 4 plays PIANO.
+  and `PRESET` 4 / 4 do the same (a project's track keeps its steps). Other SAMPLE / GRAIN records load as PHYS
+  (PIANO / FLUTE / SAX) and SAMPLE SET 8 as DRUM-X's CR78 DRUMS; user presets do the same.
 - **DRUM KIT 1..3** were HAND, CYM and H+CYM until 1.0.4 (STD with a conga / claves, a cymbal, both). Since 1.0.5
   they play the VA kits 66, 10 and 77, and a record holding one loads as that kit: `UP_GET` / `UP_LOAD` give KIT 6, 5
   or 8 (the record itself is not rewritten). Projects, motion events and `SET` do the same.
@@ -572,16 +549,16 @@ grid lives in the steps themselves, so every engine has it:
   copy.
 - **Saves while playing.** A flash erase silences the audio and stalls the sequencer for a moment. The
   device refuses its own saves while the transport plays ("STOP TO SAVE"); `PROJECT` save, `UP_PUT`,
-  `UP_STORE`, `UP_ERASE`, `BACKUP_LIST`, `BACKUP_PUT` and sample BEGIN / WRITE / END / ERASE from the editor stop the transport
+  `UP_STORE`, `UP_ERASE`, `BACKUP_LIST`, `BACKUP_PUT` and slot BEGIN / WRITE / END / ERASE from the editor stop the transport
   first (`BACKUP_GET` does not: it answers rc 3 while the transport runs). If it does not stop within 100 ms, no flash operation starts: user-preset commands
-  return rc 2, sample commands a nonzero rc, backup commands rc 3. PROJECT retains its existing reply shape
+  return rc 2, slot commands a nonzero rc, backup commands rc 3. PROJECT retains its existing reply shape
   (op, slot, used); a failed PROJECT save gets no reply, allowing the editor to report
   a timeout instead of confirming the previous used slot. The previous slot is kept.
   A pending PLAY or SONG start also prevents a device save.
-- **Published samples.** SMP_END repeated with an identical committed header succeeds without
-  another write or zone scan. A different header is rejected (rc 2) until SMP_BEGIN,
-  so sounding sample voices cannot see their zone table change.
-- **Safety.** `PROJECT` save, sample-slot commands, `UP_PUT` / `UP_STORE` / `UP_ERASE`, and the tagged preference writes below write flash, and only in
+- **Published wavetables.** SMP_END repeated with an identical committed header succeeds without
+  another write. A different header is rejected (rc 2) until SMP_BEGIN, so a sounding
+  wavetable voice cannot see its table change.
+- **Safety.** `PROJECT` save, wavetable-slot commands, `UP_PUT` / `UP_STORE` / `UP_ERASE`, and the tagged preference writes below write flash, and only in
   Felucca's own storage; never the app or the update area.
 
 
@@ -617,7 +594,7 @@ also require STOP. Older editors keep working; older firmware gets no SONG
 requests from the new editor.
 
 Projects now write FUN7 (below), the same 3388 bytes in the same A/B sectors. FUN6 has the same size;
-FUN5 (3352 bytes) and FUN1–FUN4 convert with an empty chain, without changing the sample-slot layout.
+FUN5 (3352 bytes) and FUN1–FUN4 convert with an empty chain, without changing the wavetable-slot layout.
 A chain row also plays the motion of its source project (events for an FM operator parameter are skipped
 when the track's engine is not the saved one).
 
@@ -919,7 +896,7 @@ this firmware sends 3. Requests name objects, never flash addresses.
 | 8 | the FM6 patch bank of 1.0..1.0.2 (B1..B27). Since 1.0.3 always listed empty (see below) | 3472, or 0 if empty |
 | 9 | the user presets' FM6 patches (1.0.3; `up_fm6.c`: packed ver-2 image, or legacy 3728) | ≤3840, or 0 if none |
 | 10..13 | user preset banks 2..5 (slots 33..48, 49..64, 65..80, 81..96) | 3080, or 0 if empty |
-| 32..34 | user sample slots 1..3: header (512 bytes) then ADPCM data | 512 + data length, or 0 if empty |
+| 32..34 | user wavetable slots 1..3: FWT1 header (512 bytes) then int16 PCM (an older archive may hold an FSMP sample: restore skips it) | 512 + data length, or 0 if empty |
 
 Reading: `BACKUP_LIST` (no arguments) stops the transport, then takes a snapshot of the runtime object and
 answers `1, rc, count` (17 with six banks, 13 since 1.0.3, 12 with FM6 up to 1.0.2, 11 before) and, per object in the order above, `id, size u32, crc u32` (CRC-32, zlib). The other objects are read as
@@ -927,8 +904,8 @@ they are in RAM or flash. Then `BACKUP_GET` reads an object in pieces: `id, offs
 (count 1..256, LSB first 7 bit pair) answers `id, rc, offset u32, count lo, count hi` and the data as pack7. Check each object's CRC
 against the list; if it differs the device changed, so start again.
 
-Restoring: `BACKUP_PUT` takes ids 0..13 (firmware before the six banks: 0..9, ids 10..13 answer rc 1 at begin; before 1.0.3: 0..8) (the samples are written with `SMP_BEGIN` / `SMP_WRITE` / `SMP_END`,
-or `SMP_ERASE` for an empty slot). Begin: `0, id, size u32, crc u32`: size is 4864 (FUN21), 4096 (FUN20), 3840 (FUN10..FUN19), 3648 (FUN9), 3584 (FUN8) or 3388 (FUN7, FUN6) for id 0,
+Restoring: `BACKUP_PUT` takes ids 0..13 (firmware before the six banks: 0..9, ids 10..13 answer rc 1 at begin; before 1.0.3: 0..8) (the wavetable slots are written with `SMP_BEGIN` / `SMP_WRITE` / `SMP_END`,
+or `SMP_ERASE` for an empty slot; an FSMP sample slot in an older archive is skipped). Begin: `0, id, size u32, crc u32`: size is 4864 (FUN21), 4096 (FUN20), 3840 (FUN10..FUN19), 3648 (FUN9), 3584 (FUN8) or 3388 (FUN7, FUN6) for id 0,
 the settings record's size for id 1, one of those sizes or 0 (empty the slot) for ids 2..5, the bank's size or 0 for 6, 7 and 10..13,
 3472 or 0 for 8 (the FM6 bank: its magic, layout and every byte below 128 are checked), a packed FM6-patches image (≤3840) or the legacy 3728 or 0 for 9. Every older project becomes FUN21 as it is written (4.3; FUN11 in builds before FUN20; firmware before
 1.2 refuses a 3840-byte project at begin, rc 1; firmware that only knows FUN10 refuses FUNB magic on load).
@@ -942,7 +919,7 @@ and at most 256 decoded bytes (256-byte pieces are fine at full speed, one reque
 the editor"; a piece that gets no reply was not taken: abort and begin the object again). Commit: `2, id`: the device checks the length and the CRC, validates the
 content, and then writes. Abort: `3, id`. Id 0 replaces the music now playing (RAM only, no flash);
 ids 1..13 are written to flash (settings and presets are applied too). Nothing is written before the commit.
-The web editor sends ids 2..7, 10..13 and the samples first, then 1, then 0 last. A failed restore can leave
+The web editor sends ids 2..7, 10..13 and the wavetable slots first, then 1, then 0 last. A failed restore can leave
 earlier objects restored; the file is still the source.
 
 | rc | Meaning |
@@ -961,7 +938,7 @@ A `LIST` replaces the snapshot, and a `PUT` begin ends it: a `GET` after a begin
 archive. It uses the same `BACKUP_LIST` / `BACKUP_GET` / `BACKUP_PUT` commands on object ids 2..5 only (slot
 A..D). The file is JSON `format: "felucca-project"`, `version: 1`, with `slot` (0..3, the source), `size`,
 `crc` and base64 `data` of the FUN10 / FUN9 / FUN8 / FUN7 bytes (3840, 3648, 3584 or 3388). Import runs
-`BACKUP_PUT` begin / data / commit for the chosen destination id alone: other project slots, banks, samples,
+`BACKUP_PUT` begin / data / commit for the chosen destination id alone: other project slots, banks, wavetable slots,
 settings and the current music stay. Needs the same INFO `42 01` caps as a full backup (bit 0 to read, bit 1
 to write). No new command.
 

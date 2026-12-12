@@ -85,7 +85,6 @@ EXTRA = {
     "x_knob": "ui_knob",
     "x_repeat": "control_arrow_loop", "x_reverse": "control_reverse_f",
     # a missing sample (the header message, the SLICES page): SAMPLE NOT FOUND
-    "x_nofile": "symbol_document_disabled",
     # the MENU's tabs (ui_menu.c, 1.0.5): DISPLAY (CONTROL x_knob, AUDIO x_speaker, 1.2 MIDI midi, SYSTEM x_cog)
     "x_eye": "symbol_eye",
 }
@@ -117,8 +116,7 @@ BIG_DEFAULT = ["x_play", "x_stop", "x_rec", "x_rec_o", "x_star",
                "x_cog", "x_warn", "x_speaker", "x_info", "x_eye", "midi",
                "wave", "algorithm", "phase", "bits", "sample", "mouth", "trio", "drawbar", "slice", "grain",
                "phys", "drum", "noise", "mod", "tempo",
-               "x_song", "x_motion", "x_motion_del", "x_doctor", "x_knob", "rate", "x_bat0", "x_bat1", "x_bat3", "x_bat4", "x_bat_chg",
-               "x_nofile"]
+               "x_song", "x_motion", "x_motion_del", "x_doctor", "x_knob", "rate", "x_bat0", "x_bat1", "x_bat3", "x_bat4", "x_bat_chg"]
 
 
 def glyph_table(font_path):

@@ -101,10 +101,6 @@
 #                   settings and levels), no offset, level, stereo, echo density / ringing / flutter against ROOM, SPRING
 #                   and COMB8 (8 combs + 4 allpasses, host only, for comparison), model changes both ways, cost; the
 #                   listening set in build/reverb_demo/ (drums, pluck, piano: dry and each model at SIZE 40 / 90 / 127).
-# SAMPLE (tests/sample_test.c, 1.5): PIANO (5 zones), CR78 kit omitted (USR), USR1..3 at 5..7; zones, splits, pitch over the
-#                   keyboard (YIN), 0.75 s at a root, the aliases, GRAIN SRC 0; no SLICE BREAK in the ROM blob;
-#                   1.2's PIANO HD user-slot file (gen_samples.py --user-slot: build/piano_hd/PIANO_HD), as old users may
-#                   have installed it: valid in USR1 and bit for bit as SET 0.
 # INPUT (tests/input_test.c): the key / button debounce of hal/fm1_input.h against the TIMER5 scan and bouncing
 #                   contacts: a press within 2 scans (<= 2.3 ms), one note per bouncy press, no early or hanging
 #                   release, stray samples ignored, fast repeats, the encoders' detents; the LED scan: lit LEDs every
@@ -170,10 +166,10 @@
 #                   the runtime must report, so a silent runtime (Apple's missed the SEND clock race that GCC's
 #                   and clang's on Linux caught with both sides instrumented) fails the suite instead of passing it.
 # Sanitizers (ASan + UBSan, when the compiler has them; SANITIZE=0 skips): the stored-data and protocol tests again
-#                   (loader, M-UPGRADE entry, editor, projects, backup, ROBUST) and three short fuzz runs with fixed
+#                   (loader, M-UPGRADE entry, editor, projects, backup, ROBUST) and two short fuzz runs with fixed
 #                   seeds: tests/fuzz_ed.c (editor SysEx and raw USB-MIDI packets), tests/fuzz_proj.c (mutated project
-#                   stores -> import -> restore -> render), tests/fuzz_smp.c (user sample slot headers -> scan -> SAMPLE /
-#                   GRAIN / SLICE). Longer runs: build/host/asan/fuzz_ed 300000 7 (iterations, seed), the same for the others.
+#                   stores -> import -> restore -> render). Longer runs: build/host/asan/fuzz_ed 300000 7 (iterations, seed),
+#                   the same for the other.
 #                   UBSan leaves out the DSP's intended wraps (signed overflow, shifts) and the XIP rebase of a user zone's
 #                   offset (bounds, object-size, pointer-overflow: correct on the device's flat flash, not in C's model).
 # Change baseline entries only for reviewed, intentional differences in sound or cost;
@@ -833,20 +829,7 @@ if [ -f build/gen/felucca_tables.h ]; then
         run "WAVETABLE: table/mips, FDBK, B>A, presets, DC, clipping, retrigger, cost, demos" "$OUT/wt_test" build/wt_demo
     }
     unit u_wt_test
-    note "== skip SLICE (engine retired)"
-    u_sample() {
-        # SAMPLE's PIANO (1.5: as 1.1.5); CR78 factory kit at SET 8; 1.2's PIANO HD in a user slot
-        if grep -q '^    {"PIANO", 0, 5},' build/gen/felucca_samples.h; then
-            mkdir -p build/sample_demo build/piano_hd
-            python3 tools/gen_samples.py --user-slot PIANO "PIANO HD" build/piano_hd/PIANO_HD >/dev/null
-            build "$OUT/sample_test" tests/sample_test.c -O2 -w -Ibuild/gen -Ifirmware/src -lm
-            run "SAMPLE: PIANO (5 zones as 1.1.5: splits, pitch, length, GRAIN), CR78 (SET 8, lanes), a PIANO HD slot" "$OUT/sample_test" \
-                build/piano_hd/PIANO_HD build/sample_demo
-        else
-            echo "== skip SAMPLE's PIANO (no CC0 library: assets/samples-cc0, tools/fetch_cc0.py)"
-        fi
-    }
-    unit u_sample
+    note "== skip SLICE (engine retired), SAMPLE and GRAIN (deleted)"
 else
     note "== skip hostsim (run ./build.sh once)"
 fi
@@ -913,11 +896,6 @@ else
         run "ASan/UBSan fuzz: project stores -> import -> restore -> render (5000, seed 13)" "$A/fuzz_proj" 5000 13
     }
     unit u_asan_fuzz_proj
-    u_asan_fuzz_smp() {
-        build_with "$SCC" "$A/fuzz_smp" tests/fuzz_smp.c -lm
-        run "ASan/UBSan fuzz: user sample slot headers -> scan -> SAMPLE / GRAIN (1000, seed 17)" "$A/fuzz_smp" 1000 17
-    }
-    unit u_asan_fuzz_smp
     TSAN_CC="$CCACHE_BIN $CC_BIN -O1 -g -w -Ibuild/gen -Ifirmware/src -fsanitize=thread -pthread"
     # atexit_sleep_ms=0: no 1 s pause per exiting process (the run forks a render per scene and mask); the
     # canary below proves a race is still reported with these options.

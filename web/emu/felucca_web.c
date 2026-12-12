@@ -33,7 +33,7 @@
 #endif
 
 static uint8_t nor[0x100000];            /* the SPI NOR (erased: 0xFF) */
-#define SMP_USER_XIP(k) ((const uint8_t *)nor + SMP_USER_BASE + (k) * SMP_USER_SIZE)   /* eng_sample.c */
+#define SMP_USER_XIP(k) ((const uint8_t *)nor + SMP_USER_BASE + (k) * SMP_USER_SIZE)   /* eng_wt.c */
 #define main hostsim_main
 #include "../../tests/hostsim.c"
 #undef main
@@ -559,16 +559,14 @@ EXPORT void web_test_heavy(void)
     ui.force = 1;
 }
 
-/* the CR78 factory kit on track 1 as a SEQ drum grid: the kick lane on step 0 (for emu_test).
- * mode 0: SET = CR78 (the knob), 1: the CR78 preset through apply_preset_to (the preset list) */
+/* the CR78 kit on track 1 as a SEQ drum grid: the kick lane on step 0 (for emu_test). The retired SAMPLE
+ * CR78 kit is DRUM's CR78 preset now; mode is accepted for the existing callers and no longer changes it */
 EXPORT void web_test_cr78(uint32_t mode)
 {
     track_t *t = &trk[0];
-    set_engine_of(t, ENGI_SAMPLE);
-    if (mode)
-        apply_preset_to(t, 5);
-    else
-        t->p[P_E0] = SMP_CR78_INDEX;
+    (void)mode;
+    set_engine_of(t, ENGI_DRUM);
+    apply_preset_to(t, DRUM_P_CR78);
     t->p[P_VOICE] = V_POLY;
     t->p[P_SLEN] = 16;
     t->p[P_SDIV] = 2;

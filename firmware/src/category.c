@@ -15,21 +15,21 @@ static uint32_t cat_of_engine(uint32_t e) { return e == 10u || e == 13u ? CAT_DR
 
 #ifndef UP_HOST
 /* the factory presets' categories: per engine number (engines.c ENGINES[]), a letter per preset in its order (B BASS,
- * L LEAD, P PAD, U PLUCK, K KEYS, D DRUM, F FX, O OTHER); a preset past its string (DIGITAL's, retired; SAMPLE's
- * retired PERC, past SMP_NPRESETS): its engine's (cat_of_engine). tests/ui_test.c checks every string
- * against its engine's preset count. A preset's category is a hint for browsing: nothing else reads it */
+ * L LEAD, P PAD, U PLUCK, K KEYS, D DRUM, F FX, O OTHER); a preset past its string (a retired engine's): its
+ * engine's (cat_of_engine). tests/ui_test.c checks every string against its engine's preset count. A preset's
+ * category is a hint for browsing: nothing else reads it */
 static const char *const PRESET_CAT[17] = {
     "LPBPBKLBULLPLLPLP",         /* 0 ANALOG: … SUPER SAW, SYNC LEAD, AIR PAD, FILTER SWP, SUB DRONE */
     "",                          /* 1 DIGITAL (retired) */
     "LKPLUUK",                   /* 2 PHASE: … WIRE, GLASS */
     "LBLLLL",                    /* 3 LOFI: … STEP LEAD, TRI LD */
-    "KKLLKD",                    /* 4 SAMPLE: PIANO, TRANH→PIANO, FLUTE, SAX, PERC→PIANO, CR78 */
+    "",                          /* 4 SAMPLE (retired: loads as PHYS / DRUM) */
     "PLBFPL",                    /* 5 VOICE: … WHISPER, OOOH PAD, TALK LEAD */
     "BLLUPLLFL",                 /* 6 TRIO: … CHIP CHOIR, SAW STACK, FIFTHS, RING NOISE, SYNC STACK */
     "KKKKKKK",                   /* 7 WHEEL: the organs + CHURCH, PERC STOP */
-    "PFPPP",                     /* 8 GRAIN: … SHIMMER, STRETCH */
-    "UUUPUDDPUULLU",             /* 9 PHYS: … HARP, GLASS BOW, VIOLA, CRUNCH GTR, ACOUSTIC GTR */
-    "DDDDDDDDDDDDDDDDDD",        /* 10 DRUM: FM DRUMS, JIANT's kits (909 CLUB .. LATIN PERC), STD .. 77, HOUSE */
+    "",                          /* 8 GRAIN (retired: loads as PHYS) */
+    "UUUPUDDPUULLUKLL",          /* 9 PHYS: … ACOUSTIC GTR, PIANO, FLUTE, SAX */
+    "DDDDDDDDDDDDDDDDDDD",       /* 10 DRUM: FM DRUMS, JIANT's kits (909 CLUB .. LATIN PERC), STD .. 77, HOUSE, CR78 DRUMS */
     "FFFFF",                     /* 11 NOISE: … METAL, REG BELL */
     "KUBLPUKULPKBLFBB",          /* 12 FM6: … PLUCK, METAL VOX, HOLLOW FM, CRYSTAL, FM GROWL, OCT STACK, AIR NOISE, DUBSTEP BASS, DUBSTEP RISE */
     "DD",                        /* 13 SLICE: CHOP, STUTTER */

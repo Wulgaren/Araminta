@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
 // The two CRC-32s in web/ are one checksum: fm1backup.js's bkCrc (the backup archives, the project files) and
-// editor.html's crc32 (an FSMP sample header). They cannot share a module -- web/test_web.mjs evaluates the
+// editor.html's crc32 (a wavetable header). They cannot share a module -- web/test_web.mjs evaluates the
 // editor's protocol block on its own, so it has no import -- so this compares them, and would fail if either
 // drifted. Run from the repo root:  node web/test_crc.mjs
 import vm from "node:vm";

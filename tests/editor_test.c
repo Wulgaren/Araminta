@@ -80,7 +80,7 @@ static void reset(void)
     memset(&ed_w, 0, sizeof ed_w); memset(&ui, 0, sizeof ui);
     memset(&favorites, 0, sizeof favorites); memset(&settings, 0, sizeof settings); settings_init();
     memset(proj_slot, 0, sizeof proj_slot); memset(up_bank, 0, sizeof up_bank);
-    memset(&um, 0, sizeof um); memset(usr_nz, 0, sizeof usr_nz); memset(usr_drum, 0, sizeof usr_drum);
+    memset(&um, 0, sizeof um);
     host_progress = 1; host_erases = host_writes = host_wire_n = 0;
     transport_req = panic_req = 0; sx_ready = sx_collect = sx_busy = 0;
     so_r = so_w = mi_r = mi_w = 0; midi_in_overflow = 0; usb.config = 1;
@@ -620,7 +620,6 @@ static int samples(void)
     uint8_t a[640] = {0}, data[257], short_group[] = {0, 0, 4, 0, 1};
     uint32_t n, i;
     int bad = 0;
-    smp_user_hdr_t h;
     reset(); memset(host_samples, 0, sizeof host_samples);
     for (i = 0; i < sizeof data; i++) data[i] = (uint8_t)(i * 37u);
     song.playing = 1; host_progress = 0;
@@ -639,22 +638,27 @@ static int samples(void)
     transport_req = 1;
     bad += check("sample writes cancel a pending PLAY before flash access",
                  request(ED_SMP_WRITE, a, n) == 11u && !host_wire[9] && transport_req != 1u && host_writes == 1);
-    memset(&h, 0, sizeof h); h.magic = SMP_USER_MAGIC; h.version = 1; h.nz = 1;
-    h.data_len = 256; h.crc = st_crc32(data, 256); h.zone[0].n = 512; h.zone[0].le = 511;
-    h.zone[0].rate = 65536; h.zone[0].hi = 127;
-    a[0] = 0; n = pack7((const uint8_t *)&h, sizeof h, a + 1) + 1u;
-    a[n] = 0; a[n + 1u] = 0;
-    bad += check("an oversized sample header is rejected without programming flash",
-                 request(ED_SMP_END, a, n + 2u) == 8u && host_wire[6] == 1 && host_writes == 1);
-    bad += check("complete sample header and CRC publish a valid slot",
-                 request(ED_SMP_END, a, n) == 8u && !host_wire[6] && usr_nz[0] == 1 && host_writes == 2);
-    bad += check("repeated END of the same published header does not rewrite live zones",
-                 request(ED_SMP_END, a, n) == 8u && !host_wire[6] && host_writes == 2);
-    h.zone[0].rate = 131072;
-    n = pack7((const uint8_t *)&h, sizeof h, a + 1) + 1u;
-    bad += check("END cannot change published sample zones without BEGIN",
-                 request(ED_SMP_END, a, n) == 8u && host_wire[6] == 2 && host_writes == 2 &&
-                 usr_nz[0] != 0);
+    {   /* the slot is wavetable-only now: an FSMP sample header is refused and leaves it empty */
+        uint8_t fh[480] = {0};
+        smp_wt_hdr_t w;
+        memcpy(fh, "FSMP", 4);
+        a[0] = 0; n = pack7(fh, sizeof fh, a + 1) + 1u;
+        bad += check("an FSMP sample header is refused (rc 2), nothing programmed",
+                     request(ED_SMP_END, a, n) == 8u && host_wire[6] == 2u && host_writes == 1);
+        request(ED_SMP_INFO, 0, 0);
+        bad += check("SMP_INFO shows the slot empty after the refusal", host_wire[7] == 0u && host_wire[9] == 0u);
+        /* the 256 B written above are still there: a wavetable to the same slot publishes */
+        memset(&w, 0, sizeof w);
+        w.magic = SMP_WT_MAGIC; w.version = SMP_WT_VERSION; w.frames = 2u;
+        w.base_log2 = 4u; w.mip_last_log2 = 3u;
+        w.data_len = w.frames * smp_wt_stride(&w) * 2u;
+        w.crc = st_crc32(data, w.data_len);
+        memset(fh, 0, sizeof fh); memcpy(fh, &w, sizeof w);
+        a[0] = 0; n = pack7(fh, sizeof fh, a + 1) + 1u;
+        bad += check("a wavetable to the same slot publishes",
+                     request(ED_SMP_END, a, n) == 8u && !host_wire[6] &&
+                     smp_wt_ok((const smp_wt_hdr_t *)host_samples[0]));
+    }
     song.playing = 1; host_progress = 0; a[0] = 0; a[1] = 0;
     bad += check("user-preset STORE does not mutate RAM when audio cannot stop",
                  request(ED_UP_STORE, a, 2) == 8u && host_wire[6] == 2 && !up_used(0));
@@ -673,8 +677,6 @@ static int wavetable_slot(void)
     int bad = 0, ok;
     reset();
     memset(host_samples, 0, sizeof host_samples);
-    for (i = 0; i < 3u; i++)
-        smp_user_scan(i);
     memset(&w, 0, sizeof w);
     w.magic = SMP_WT_MAGIC; w.version = SMP_WT_VERSION; w.frames = 2u;
     w.base_log2 = SMP_WT_BASE_LOG2; w.mip_last_log2 = SMP_WT_MIP_LAST_LOG2;
@@ -701,7 +703,7 @@ static int wavetable_slot(void)
     n = pack7(hdr, sizeof hdr, a + 1) + 1u;
     bad += check("wavetable: END validates the data CRC and publishes FWT1",
                  request(ED_SMP_END, a, n) == 8u && !host_wire[6] &&
-                 smp_wt_ok((const smp_wt_hdr_t *)host_samples[1]) && !usr_nz[1]);
+                 smp_wt_ok((const smp_wt_hdr_t *)host_samples[1]));
     /* SMP_INFO: slot 1 is a wavetable (bit 5), named WTEST, 8 KiB; its low bits are not a zone count */
     request(ED_SMP_INFO, 0, 0);
     ok = host_wire[5] == 3u;
@@ -724,7 +726,7 @@ static int wavetable_slot(void)
     hdr[12] = 'X';
     n = pack7(hdr, sizeof hdr, a + 1) + 1u;
     bad += check("wavetable: a published table needs BEGIN before a different header",
-                 request(ED_SMP_END, a, n) == 8u && host_wire[6] == 2u && usr_nz[1] == 0);
+                 request(ED_SMP_END, a, n) == 8u && host_wire[6] == 2u);
     {   /* a write to a published wavetable is refused like a published sample */
         uint8_t one[8];
         one[0] = 1u; one[1] = 0u; one[2] = 4u; one[3] = 0u;
@@ -733,11 +735,8 @@ static int wavetable_slot(void)
                      request(ED_SMP_WRITE, one, n) == 11u && host_wire[9] == 4u);
     }
     {   /* an FSMP header cannot replace a wavetable without BEGIN */
-        smp_user_hdr_t h;
-        memset(&h, 0, sizeof h);
-        h.magic = SMP_USER_MAGIC; h.version = 1; h.nz = 1;
         memset(hdr, 0, sizeof hdr);
-        memcpy(hdr, &h, sizeof h);
+        memcpy(hdr, "FSMP", 4);
         a[0] = 1u;
         n = pack7(hdr, sizeof hdr, a + 1) + 1u;
         bad += check("wavetable: a sample header cannot overwrite it without BEGIN",

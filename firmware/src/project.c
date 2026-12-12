@@ -84,8 +84,9 @@
  * EDIT values are dropped (SAMPLE's meanings, not DRUM's).
  *
  * SLICE (engine 13) stays retired (eng_retire.c): a SLICE track loads as DRUM's kit. Motion on EDIT values is
- * dropped. SAMPLE / GRAIN / NOISE are live again; SAMPLE PERC still becomes DRUM via proj_perc first.
- * Idempotent (proj_retire).
+ * dropped. SAMPLE (4) and GRAIN (8) are retired too: their sounds load as PHYS's PIANO, FLUTE or SAX (the preset's
+ * whole sound; a GRAIN track also gets the DELAY stage at 100 % mix), SAMPLE's CR78 kit as DRUM's CR78 kit, and
+ * SAMPLE PERC still as DRUM via proj_perc first. Motion on EDIT values is dropped. Idempotent (proj_retire).
  *
  * Format 11 ("FUNB", FUN11 in the docs; read only since FUN12) = FUN10 with the DRUM-X kit (drumx_voice.c
  * dx_lane_t[8], 88 bytes, then mute lo/hi, a marker byte, X-MOD dx_mot[4]: 96 bytes at PROJ_DX_OFF just before the
@@ -493,6 +494,37 @@ static void proj_lsync(project_t *q)
     proj_motion_edit(q, hit, P_LRATE);
 }
 
+/* d's sound = engine e's preset pi, as a preset load sets it (ui.c apply_preset_to): the E values, envelope,
+ * ENV -> FILTER, voice mode and the preset's FX tuple, the rest of the sound back to its defaults; the track's own
+ * (core.h param_kept: LEVEL PAN MUTE, ARP, SCL, LEN DIV SWING GATE, the SLICER) stays. The PHYS and DRUM presets
+ * used here have no movement (preset_mod: 0), and neither is FM6. */
+static void proj_preset_sound(proj_trk_t *d, uint32_t e, uint32_t pi)
+{
+    static const uint8_t FX_DEF[4] = {0, 24, 28, 36};
+    const preset_t *pr;
+    uint32_t i;
+    if (!ENGINES[e]->npresets)
+        return;
+    pi %= ENGINES[e]->npresets;
+    pr = &ENGINES[e]->presets[pi];
+    d->engine = (uint8_t)e;
+    d->preset = (uint8_t)pi;
+    for (i = 0; i < P_E0; i++)
+        if (!param_kept(i))
+            d->p[i] = TP[i].def;
+    memset(d->mx, 0, sizeof d->mx);                 /* matrix slots 5..8 OFF */
+    for (i = 0; i < 8u; i++)
+        d->p[P_E0 + i] = pr->e[i];
+    d->p[P_ATK] = pr->env[0];
+    d->p[P_DEC] = pr->env[1];
+    d->p[P_SUS] = pr->env[2];
+    d->p[P_REL] = pr->env[3];
+    d->p[P_ED_FLT] = pr->fenv;
+    d->p[P_VOICE] = pr->mono ? V_LEGATO : V_POLY;
+    for (i = 1; i < 4u; i++)
+        d->p[P_DIST + i] = (int16_t)(pr->fx[i] ? pr->fx[i] - 1 : FX_DEF[i]);
+}
+
 /* SAMPLE tracks of the retired PERC set (SET 4) -> DRUM with its default kit (see the top; core.h drum_from_perc,
  * whatever format the project is: on every load, the stored record keeps what it holds until it is saved again).
  * Their motion events on the EDIT values go. Idempotent */
@@ -513,12 +545,15 @@ static void proj_perc(project_t *q)
     proj_motion_edit(q, hit, 0);
 }
 
-/* SLICE and DRUMS tracks -> DRUM (see the top; eng_retire.c). After proj_perc. DRUMS: the project's kit its KIT's
- * (the first DRUMS track's; eng_drum.c drums_kit) and its lane LEVELs scaled by the saved levels, unless a DRUM-X track
- * was there (one kit a project: theirs stays). EDIT motion on those tracks is dropped. Idempotent */
+/* SAMPLE, GRAIN, SLICE and DRUMS tracks -> PHYS / DRUM (see the top; eng_retire.c). After proj_perc. SAMPLE and
+ * GRAIN take the target preset's whole sound (SAMPLE's CR78 kit: DRUM's CR78 DRUMS) with proj_preset_sound; a GRAIN
+ * track also claims the project's delay as a CHAIN stage at 100 % mix (G_DLYOWN, P_DLY). DRUMS: the project's kit
+ * its KIT's (the first DRUMS track's; eng_drum.c drums_kit) and its lane LEVELs scaled by the saved levels, unless a
+ * DRUM-X track was there (one kit a project: theirs stays; a SAMPLE CR78 track joins it too). EDIT motion on those
+ * tracks is dropped. Idempotent */
 static void proj_retire(project_t *q)
 {
-    uint32_t k, i, hit = 0, drums = 0, drumx = 0, kit = 9u;
+    uint32_t k, i, hit = 0, drums = 0, drumx = 0, kit = 9u, cr78 = 0, grain = 0;
     dx_lane_t dk[8];
     uint8_t lay[8], mdl[8];
     int16_t ln[8];
@@ -526,18 +561,26 @@ static void proj_retire(project_t *q)
         drumx |= q->t[k].engine == ENGI_DRUM;
     for (k = 0; k < NTRK; k++) {
         proj_trk_t *d = &q->t[k];
-        uint32_t was = d->engine, to;
+        uint32_t was = d->engine, to = 0, pi = 0;
         if (!eng_retired(was))
             continue;
-        if (was == ENGI_DRUMS) {
-            drums |= 1u << k;
-            if (kit > 8u)
-                kit = (uint32_t)clamp(d->p[P_E0], 0, 8);
+        if (was == ENGI_GRAIN && !grain)
+            grain = k + 1u;                         /* its delay stage (one project-wide CHAIN owner) */
+        if (snd_retired_e(was, &d->p[P_E0], &to, &pi)) {
+            proj_preset_sound(d, to, pi);
+            if (to == ENGI_DRUM)
+                cr78 |= 1u << k;
+        } else {
+            if (was == ENGI_DRUMS) {
+                drums |= 1u << k;
+                if (kit > 8u)
+                    kit = (uint32_t)clamp(d->p[P_E0], 0, 8);
+            }
+            to = retire_remap_params(was, d->p);
+            d->engine = (uint8_t)to;
+            if (d->preset < PROJ_DEF_KEEP)
+                d->preset = 0;
         }
-        to = retire_remap_params(was, d->p);
-        d->engine = (uint8_t)to;
-        if (d->preset < PROJ_DEF_KEEP)
-            d->preset = 0;
         hit |= 1u << k;
     }
     if (!hit)
@@ -549,6 +592,13 @@ static void proj_retire(project_t *q)
             if ((drums >> k) & 1u)
                 for (i = 0; i < 8u; i++)
                     q->t[k].p[P_LN0 + i] = (int16_t)(clamp(q->t[k].p[P_LN0 + i], 0, 127) * ln[i] / 127);
+    } else if (cr78 && !drumx) {                    /* the CR78 kit, unless a DRUMS / DRUM-X kit is there */
+        dx_kit_pack(q->dx, DX_KITS[DX_NKIT - 1u].lane, DX_KITS[DX_NKIT - 1u].lay, DX_KITS[DX_NKIT - 1u].mdl);
+    }
+    if (grain) {                                    /* the wet signal fully the delay (the owner: a grain delay later) */
+        q->g[G_DLYOWN] = (int16_t)grain;
+        q->fx_master[INS_DLY] = 0;                  /* (a MASTER delay would take the CHAIN's place) */
+        q->t[grain - 1u].p[P_DLY] = 127;
     }
     proj_motion_edit(q, hit, 0);
 }
@@ -1597,7 +1647,7 @@ static int project_restore_runtime(const project_t *input)
     proj_fm6m(p);                                       /* .. or a pre-VIB VMOD value */
     proj_lsync(p);                                      /* .. or 1.2's LFO SYNC note value */
     proj_perc(p);                                       /* .. or SAMPLE PERC tracks */
-    proj_retire(p);                                     /* .. or SAMPLE / GRAIN / NOISE / SLICE */
+    proj_retire(p);                                     /* .. or SAMPLE / GRAIN / SLICE / DRUMS */
     transport_req = 2;
     panic_req = (1u << NTRK) - 1u;
     fm1_irq_off();                                      /* the audio ISR must not see half a project */
@@ -1680,7 +1730,6 @@ static int project_restore_runtime(const project_t *input)
     sync_reload = 1;
     ui.force = 1;
     ui_message("LOADED");
-    memset(snd_said, 0, sizeof snd_said);               /* a missing sample is said again, after LOADED */
     return 0;
 }
 static void project_load(uint32_t slot)
@@ -1713,12 +1762,7 @@ static void persist_boot(void)                    /* before settings_init / pane
     if (!flash_ok)
         return;
     fl_plain_window_init();                        /* flash above 0x93000 reads as plaintext through XIP
-                                                    * (user sample slots for editor / backup) */
-    {
-        uint32_t k;
-        for (k = 0; k < SMP_USER_SLOTS; k++)
-            smp_user_scan(k);
-    }
+                                                    * (user wavetable slots for editor / backup) */
     {
         int n = st_load(OBJ_SETTINGS, &p, sizeof p);
         if (settings_import(&p, n))

@@ -95,7 +95,7 @@ static const char *const N_MDST[] = {"OFF", "PITCH", "CUT", "SHP", "AMP", "PAN",
                                      "TONE", "DMIX", "FCUT", "FRES", "FMIX", "BITS", "CRAT", "CLPF", "CMIX",
                                      "PRAT", "PDEP", "PFBK", "PMIX", "FRAT", "FDEP", "LMIX", "HRAT", "HDEP",
                                      "DTIME", "DFBK", "DCOL", "RSIZE", "RDAMP", "TSPEED", "TWOW", "VEL"};
-static const char *const N_ENGNAME[] = {"ANALOG", "-", "PHASE", "LOFI", "SAMPLE", "VOICE", "TRIO", "WHEEL", "GRAIN", "PHYS",
+static const char *const N_ENGNAME[] = {"ANALOG", "-", "PHASE", "LOFI", "-", "VOICE", "TRIO", "WHEEL", "-", "PHYS",
                                              "DRUM-X", "NOISE", "FM6", "-", "WAVETABLE", "-",
 };
 
@@ -334,16 +334,11 @@ static const param_desc_t *param_desc_of(uint32_t e, uint32_t id)
     return id >= P_E0 ? &ENGINES[e]->edit[id - P_E0] : &TP[id];
 }
 
-/* a retired F_ENUM value kept as an alias, so stored values stay valid: SAMPLE SET and GRAIN SRC 1, once
- * TRANH, and 4, once PERC (a SAMPLE sound of it loads as DRUM: core.h drum_from_perc), play PIANO
- * (tools/gen_samples.py SMP_SET_ORIG). DRUM-X retired Felucca's KIT enum (P_E0 is MRPH 0..127; old KIT values
- * clamp). It shows the original's name; knobs step over it and the editor's SET lands on the original. */
+/* a retired F_ENUM value kept as an alias, so stored values stay valid: ALLOC 1 was REUSE, an OFF alias.
+ * DRUM-X retired Felucca's KIT enum (P_E0 is MRPH 0..127; old KIT values clamp). */
 static int32_t enum_orig(const param_desc_t *d, int32_t v)
 {
-    if (d->names == N_SWEEP && v == 1)
-        return 0;                                  /* legacy ALLOC = REUSE is an OFF alias */
-    return (d->names == SMP_ALL_NAMES || d->names == SMP_SRC_NAMES) && v >= 0 && v < (int32_t)SMP_NSETS
-               ? (int32_t)SMP_SET_ORIG[v] : v;
+    return d->names == N_SWEEP && v == 1 ? 0 : v;
 }
 
 /* a stored value as the parameter takes it (projects, user presets, motion): inside d's range.

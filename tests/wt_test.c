@@ -658,8 +658,12 @@ int main(int argc, char **argv)
     controls();
     user_slots();
     preview_math();
+#if defined(__OPTIMIZE__)
     if (!getenv("NOCOST"))
         cost();
+#else
+    printf("wt: cost: not measured in an unoptimised build (host instruction counts need -O2)\n");
+#endif
     if (argc > 1)
         demos(argv[1]);
     printf("wt_test: %s\n", bad ? "FAILED" : "all checks ok");

@@ -928,7 +928,7 @@ static void demo2(const char *dir, int src, int m, int size)
         for (i = 0; i < 16u; i++)
             put_step(tr, i, PL[i] ? 1u : 0u, &PL[i], PL[i] ? ST_NOTE : ST_REST, 0);
     } else if (src == 2) {
-        host_preset(tr, ENGI_SAMPLE, 0);                           /* SAMPLE PIANO */
+        host_preset(tr, ENGI_PHYS, PHYS_P_PIANO);                  /* PHYS PIANO (SAMPLE PIANO until 5.0) */
         for (i = 0; i < 16u; i++) {
             if (i % 4u == 0u)
                 put_step(tr, i, 3, CH[i / 4u], ST_NOTE, 0);

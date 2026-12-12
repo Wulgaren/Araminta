@@ -19,17 +19,15 @@ static uint8_t eng_mem_owner[NPART];       /* engine index + 1 whose state is in
 #define ENG_MEM(p) ((void *)eng_mem[p].b)  /* part p's region (p < NPART) */
 #define ENG_MEM_FITS(name, size) _Static_assert((size) <= ENG_MEM_PART, name " state over ENG_MEM_PART")
 
-/* the keybed the two kit engines play (seq.c, after drum_track: a SAMPLE set's kind is there) */
+/* the keybed DRUM's kit plays (seq.c, after drum_track) */
 static int32_t kit_keys(const track_t *t, uint32_t k);
 
 #include "eng_analog.c"
 #include "eng_phase.c"
 #include "eng_lofi.c"
-#include "eng_sample.c"
 #include "eng_formant.c"
 #include "eng_trio.c"
 #include "eng_wheel.c"
-#include "eng_grain.c"
 #include "eng_phys.c"           /* PHYS: DaisySP physical models (phys_dsp.c, MIT) */
 #include "eng_drum.c"           /* DRUM: the 8-lane DRUM-X kit (drumx_voice.c) */
 #include "eng_noise.c"
@@ -43,11 +41,11 @@ static const engine_t *const ENGINES[NENGINES] = {
     &ENG_FM4_GONE,               /* 1: reserved (DIGITAL, retired: silent stub, no conversion) */
     &ENG_PHASE,                  /* 2 */
     &ENG_LOFI,                   /* 3 */
-    &ENG_SAMPLE,                 /* 4 */
+    &ENG_SLICE_GONE,             /* 4: reserved (SAMPLE retired: loads as PHYS / DRUM) */
     &ENG_FORMANT,                /* 5 VOICE (eng_formant.c: "voice" is a sounding note in voice.c) */
     &ENG_TRIO,                   /* 6 */
     &ENG_WHEEL,                  /* 7 */
-    &ENG_GRAIN,                  /* 8 */
+    &ENG_SLICE_GONE,             /* 8: reserved (GRAIN retired: loads as PHYS) */
     &ENG_PHYS,                   /* 9 (ENGI_PHYS) */
     &ENG_DRUM,                   /* 10 (ENGI_DRUM) */
     &ENG_NOISE,                  /* 11 */
@@ -80,14 +78,20 @@ static void eng_mem_claim(const track_t *t)
 }
 
 /* rewrite p[] of a retired-engine sound into the target. Returns the target engine.
- * SLICE -> DRUM kit. DRUMS -> DRUM: its TUNE TONE DECY SNAP (as NOIS) DRV where DRUM-X has them, MRPH at its middle, FM
- * ENV and FOLD off (its KIT's kit: project.c proj_retire). SAMPLE PERC stays drum_from_perc on its own path. */
+ * SAMPLE -> PHYS's PIANO FLUTE or SAX (CR78: DRUM's CR78 kit); GRAIN -> PHYS the same way (core.h snd_retired_e;
+ * project.c proj_retire applies the whole preset sound). SAMPLE PERC keeps drum_from_perc's path.
+ * SLICE -> DRUM kit. DRUMS -> DRUM: its TUNE TONE DECY SNAP (as NOIS) DRV where DRUM-X has them, MRPH at its middle,
+ * FM ENV and FOLD off (its KIT's kit: project.c proj_retire). */
 static uint32_t retire_remap_params(uint32_t engine, int16_t *p)
 {
-    uint32_t i;
+    uint32_t i, to, pi;
     static const int16_t KIT[8] = DRUM_KIT_E;
     if (!eng_retired(engine))
         return engine;
+    if (drum_from_perc(engine, p + P_E0))            /* SAMPLE PERC: DRUM's kit */
+        return ENGI_DRUM;
+    if (snd_retired_e(engine, p + P_E0, &to, &pi))   /* SAMPLE / GRAIN: the target preset's E values */
+        return to;
     if (engine == ENGI_DRUMS) {
         p[P_E0] = 64;
         p[P_E5] = p[P_E6] = 0;
@@ -97,34 +101,20 @@ static uint32_t retire_remap_params(uint32_t engine, int16_t *p)
     return eng_play_as(engine);
 }
 
-/* the sample source a track's sound plays that has no data (SAMPLE's SET, GRAIN's SRC: an empty or
- * invalid user slot, a set this build lacks): its name (it plays a sine: eng_sample.c smp_sine), 0 = none;
- * *code a small number for it (1.., per engine and source) so the UI says it once (ui_input.c sample_notice) */
-static uint8_t snd_said[NTRK];   /* per track: the code last said, 0 = none (a project load clears them: said again) */
-static const char *snd_missing(const track_t *t, uint32_t *code)
-{
-    const engine_t *e = ENGINES[eng_idx(t->eng_req)];
-    uint32_t si = (uint32_t)t->p[P_E0] % SMP_NALL;
-    if (e != &ENG_SAMPLE && e != &ENG_GRAIN)
-        return 0;
-    *code = (e == &ENG_GRAIN ? 32u : 1u) + si % 32u;
-    return smp_set_missing(si) ? SMP_ALL_NAMES[si] : 0;
-}
-
 /* the order the engines are shown in (PRESETS browsing and its ENG knob, the EDIT layer's keys, the editor's list):
- * engine indices, never DIGITAL's reserved 1, never retired SLICE or DRUMS.
+ * engine indices, never DIGITAL's reserved 1, never retired SAMPLE GRAIN SLICE or DRUMS.
  * The indices stay as they are (the stores and the protocol hold them); only this table orders them */
 static const uint8_t ENGINE_ORDER[NENG_SHOWN] = {
     0,                           /* ANALOG */
     12,                          /* FM6 */
     14,                          /* WAVETABLE */
     2, 3, 5, 6, 7,               /* PHASE LOFI VOICE TRIO WHEEL */
-    9, 11, 8, 4,                 /* PHYS NOISE GRAIN SAMPLE */
+    9, 11,                       /* PHYS NOISE */
     10,                          /* DRUM */
 };
 _Static_assert(NELEM(ENGINE_ORDER) == NENG_SHOWN, "ENGINE_ORDER / NENG_SHOWN");
 
-/* the engines one can pick (not DIGITAL's reserved 1, not retired SLICE or DRUMS) */
+/* the engines one can pick (not DIGITAL's reserved 1, not a retired SAMPLE GRAIN SLICE or DRUMS) */
 static int eng_ok(uint32_t e)
 {
     return e < NENGINES && e != ENGI_DIGITAL && !eng_retired(e);

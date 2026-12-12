@@ -24,7 +24,7 @@ stock.
 
 - **From stock firmware:** take a full flash dump first with `tools/fm1_flash_dump.py`. The installer asks for it.
   Stock V15 keeps radio calibration in a flash area that an editor backup does not cover.
-- **From Felucca 1.5 / 1.5.1:** no wipe needed. Projects, presets, settings, samples and the FM6 bank stay. See
+- **From Felucca 1.5 / 1.5.1:** no wipe needed. Projects, presets, settings, user wavetables and the FM6 bank stay. See
   [Coming from Felucca 1.5](#coming-from-felucca-15).
 - **From an older Araminta:** install over it. Your data stays.
 
@@ -80,8 +80,8 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
 - **USB.** Class-compliant MIDI in and out, and a stereo audio input to the computer at 44.1 or 48 kHz. No driver.
 - **MIDI.** USB and TRS in, channel modes for one or several FM-1s, clock in, Program Change, CCs for the on-screen
   knobs.
-- **Web editor.** Every parameter, a 6-operator FM patch editor, step grid, mixer, preset library, sample slots
-  with recording and trim, settings, full backup and restore.
+- **Web editor.** Every parameter, a 6-operator FM patch editor, step grid, mixer, preset library, wavetable slots,
+  settings, full backup and restore.
 
 ## Engines
 
@@ -95,13 +95,11 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
 | VOICE | Formant oscillator, sung vowels |
 | TRIO | 3 oscillators, ring mod and sync, multimode filter |
 | WHEEL | Tonewheel organ with drawbars, percussion, click and rotary |
-| PHYS | Physical models: modal, strings, membranes, sympathetic strings |
+| PHYS | Physical models: modal, strings, membranes, sympathetic strings, piano, flute, tenor sax |
 | NOISE | Noise colours, crackle, shift-register and metallic tones |
-| GRAIN | Granular, from built-in samples or a user slot |
-| SAMPLE | PIANO, FLUTE, SAX, the public-domain CR-78 kit (SET 8), and 3 user slots as a sample or a drumkit |
-| DRUM-X | 8-lane drum kit (JIANT port), 18 kits, a MODEL per sound |
+| DRUM-X | 8-lane drum kit (JIANT port), 19 kits, a MODEL per sound |
 
-Retired engines (DIGITAL, SLICE, DRUMS) load safely: DIGITAL tracks stay silent, SLICE and DRUMS load as DRUM-X.
+Retired engines (DIGITAL, SAMPLE, GRAIN, SLICE, DRUMS) load safely: DIGITAL tracks stay silent, SAMPLE and GRAIN load as PHYS (PIANO / FLUTE / SAX) or DRUM-X (the CR-78 kit), and SLICE and DRUMS load as DRUM-X.
 
 ## Controls
 
@@ -199,7 +197,7 @@ If an update stops halfway and the screen stays black, check whether the compute
 | --- | --- |
 | `firmware/` | Firmware: `src/` app, `hal/` hardware layer, `loader/` update loader |
 | `tools/` | Build script, generators, package maker, installer, uploaders |
-| `assets/` | UI font, icons, CC0 samples, the CR-78 kit |
+| `assets/` | UI font, icons, CC0 synth-model source recordings, the CR-78 kit |
 | `docs/` | Design notes, audits, the parameter contract (`PARAM_CONTRACT.md`) |
 | `web/` | Web installer, editor and browser emulator |
 | `tests/` | Host tests |
@@ -240,7 +238,7 @@ Upstream context: [On AI-Assisted Development and Responsibility](https://github
   (the UI text, as in Felucca 0.9); [Inter Tight](https://github.com/rsms/inter-tight) by The Inter Project Authors,
   [SIL OFL 1.1](LICENSES/OFL-InterTight.txt) (keycap labels and diagrams);
   the browser emulator's labels: [DotGothic16](https://github.com/fontworks-fonts/DotGothic16) by The DotGothic16 Project Authors, [SIL OFL 1.1](LICENSES/OFL-DotGothic16.txt)
-- Samples: [Versilian Studios](https://versilian-studios.com/) [VSCO-2 Community Edition](https://github.com/sgossner/VSCO-2-CE) and [VCSL](https://github.com/sgossner/VCSL), CC0 1.0: the SAMPLE sets and PIANO HD; the CR-78 kit from [Oramics "Sampled"](https://oramics.github.io/sampled/DM/CR-78/) (Boxed Ear), public domain ([attribution](assets/samples-cc0/ATTRIBUTION.txt))
+- Samples: [Versilian Studios](https://versilian-studios.com/) [VSCO-2 Community Edition](https://github.com/sgossner/VSCO-2-CE) and [VCSL](https://github.com/sgossner/VCSL), CC0 1.0: the source recordings the PIANO / FLUTE / SAX synth models were fitted to; the CR-78 kit from [Oramics "Sampled"](https://oramics.github.io/sampled/DM/CR-78/) (Boxed Ear), public domain ([attribution](assets/samples-cc0/ATTRIBUTION.txt))
 - VOICE engine: after [klattsch](https://github.com/tgies/klattsch) by Tony Gies (MIT); formant data from Klatt (1980) and Hillenbrand et al. (1995)
 - PHYS engine: models ported from [DaisySP](https://github.com/electro-smith/DaisySP) by Electrosmith and Emilie Gillet ([MIT](LICENSES/MIT-DaisySP.txt)) and from Emilie Gillet's [eurorack](https://github.com/pichenettes/eurorack) code ([MIT](LICENSES/MIT-Rings.txt))
 - FM6 engine: msfa from [Dexed](https://github.com/asb2m10/dexed) by Google Inc. and Pascal Gauthier ([Apache-2.0](LICENSES/Apache-2.0-msfa.txt))

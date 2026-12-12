@@ -6,7 +6,7 @@
 // - editor.html: the protocol section (between PROTO-BEGIN/END) against its mock device (v1 commands,
 //   the user preset bank / librarian, library files, live pushes, older-firmware fallback, the v3 tracks
 //   and the mixer, the v5 drum grid in steps and user presets), its tab layout and ja/en strings,
-//   and the user-sample pipeline byte for byte against tools/sampleio.py
+//   and the wavetable pipeline (conversion, upload) byte for byte against tools/wavetableio.py
 // - fm1pkg.js: productOf and logicalImage on build/felucca.fwsc (skipped without a build)
 // - fm1ota.js: a full install and an unplug during the write against a simulated FM-1
 
@@ -36,7 +36,7 @@ const pyRun = (...args) => execFileSync("python3", args.map(rel));
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 /* what lives outside web/, each overridable (a web-only checkout passes them, or the checks skip):
    FELUCCA_DESC  the firmware's parameter / protocol table (tests/descdump.c -> build/host/desc.json)
-   FELUCCA_TOOLS the firmware's tools (tools/fm1_sample_upload.py, the sample format's reference)
+   FELUCCA_TOOLS the firmware's tools (tools/wavetableio.py, the wavetable conversion's reference)
    FELUCCA_ROOT  the Felucca tree with a ./build.sh build (the package check) */
 const DESC = process.env.FELUCCA_DESC || join(HERE, "../build/host/desc.json");
 const FM4J = process.env.FELUCCA_FM4 || join(HERE, "testdata/fm4.json");
@@ -47,7 +47,7 @@ const FW_ROOT = process.env.FELUCCA_ROOT || join(HERE, "..");
 const html = readFileSync(join(HERE, "editor.html"), "utf8");
 const proto = html.slice(html.indexOf("/*PROTO-BEGIN*/"), html.indexOf("/*PROTO-END*/"));
 const E = vm.runInNewContext(proto + `
-;({ frame, unframe, parse, req, Link, parseWav, resample, normalize, takeSample, autoTrim, zoomView, rootFromName, buildSlot, makeMockDevice, CMD, SMP, crc32, WT, wtBuild, wtTableCycles, wtMedleyCycles, wtWav, wavFrameSize,
+;({ frame, unframe, parse, req, Link, parseWav, resample, makeMockDevice, CMD, SMP, crc32, WT, wtBuild, wtTableCycles, wtMedleyCycles, wtWav, wavFrameSize,
    UP, bank, bankPutRecord, patchFileTarget, firmwareAtLeast, capturePatch, auditionPatch, startWatch, libraryFile, readLibraryFile, paramKeys, upName,
    mixer, parseNotes, parseHits, hitsText, LANE_NOTE, LANE_OF, readDevicePreferences, devicePresetRows, engineOrder, ENGINE_ORDER, aliasOf, fmtValue, FM6, enumShown, F,
    MOTION_PROTO, P_IORD,
@@ -68,7 +68,7 @@ async function editorMock() {
   const rq = async (r, o) => link.request(r, o);
   const info = E.parse[E.CMD.INFO](await rq(E.req.info()));
   ok(info.nengines === 16 && info.engines[1] === "-" && info.engines[12] === "FM6" && info.engines[13] === "-" && info.engines[14] === "WAVETABLE" && info.engines[15] === "-"
- && info.engines[5] === "VOICE" && info.engines[6] === "TRIO" && info.engines[7] === "WHEEL" && info.engines[8] === "GRAIN" && info.engines[9] === "PHYS" && info.engines[10] === "DRUM-X" && info.engines[11] === "NOISE" && info.pcount === T.P_COUNT && info.pe0 === T.P_E0 && info.engines[4] === "SAMPLE"
+ && info.engines[5] === "VOICE" && info.engines[6] === "TRIO" && info.engines[7] === "WHEEL" && info.engines[8] === "-" && info.engines[9] === "PHYS" && info.engines[10] === "DRUM-X" && info.engines[11] === "NOISE" && info.pcount === T.P_COUNT && info.pe0 === T.P_E0 && info.engines[4] === "-"
  && info.motionMax === mproto.MOTION_MAX && info.motionFull,
     "editor: INFO");
   let descs = 0;
@@ -215,7 +215,7 @@ async function editorMock() {
   ok(!prefs.favorites[info.nengines][31] && !E.devicePresetRows(info, names, prefs).some((r) => r.user), "editor: erased slot disappears and loses star");
   {   /* the lists in the device's order (engines.c ENGINE_ORDER): FM6 second, WAVETABLE third, "-" never; the numbers stay */
     const shown = E.engineOrder(info.engines).map((i) => info.engines[i]);
-    ok(shown.join() === "ANALOG,FM6,WAVETABLE,PHASE,LOFI,VOICE,TRIO,WHEEL,PHYS,NOISE,GRAIN,SAMPLE,DRUM-X" &&
+    ok(shown.join() === "ANALOG,FM6,WAVETABLE,PHASE,LOFI,VOICE,TRIO,WHEEL,PHYS,NOISE,DRUM-X" &&
        E.engineOrder(info.engines)[1] === 12 && E.engineOrder(info.engines)[2] === 14 &&
        E.engineOrder(info.engines).at(-1) === 10,
        "editor: engines listed FM6 second, WAVETABLE third, DRUM-X last, DRUMS retired (indices kept)");
@@ -349,28 +349,13 @@ async function editorMock() {
   ok(st.n === 2 && st.notes[1] === 64 && st.vel === 100, "editor: STEP_SET");
   const pj = E.parse[E.CMD.PROJECT](await rq(E.req.project(1, 2), { timeout: 4000, retries: 0 }));
   ok(pj.used === 1, "editor: PROJECT save");
-  /* sample upload as smpUpload() does it */
-  const s = Int16Array.from({ length: 3000 }, (_, i) => Math.round(8000 * Math.sin(i / 7)));
-  const { hdr, data } = E.buildSlot("test", [{ s, root: 60 }]);
-  ok(hdr[7] === 0, "editor: buildSlot default rsv (no drum grid)");
-  let rc = E.parse[E.CMD.SMP_BEGIN](await rq(E.req.smpBegin(1), { timeout: 1000, retries: 0 })).rc;
-  for (let off = 0; off < data.length && !rc; off += 256) {
-    rc = E.parse[E.CMD.SMP_WRITE](await rq(E.req.smpWrite(1, E.SMP.DATA_OFF + off, data.subarray(off, off + 256)), { timeout: 1000 })).rc;
-  }
-  rc = rc || E.parse[E.CMD.SMP_END](await rq(E.req.smpEnd(1, hdr), { timeout: 2000, retries: 0 })).rc;
-  const si = E.parse[E.CMD.SMP_INFO](await rq(E.req.smpInfo()));
-  ok(rc === 0 && si.slots[1].zones === 1 && !si.slots[1].drum && si.slots[1].name === "TEST",
-    "editor: sample upload (CRC checked by the mock)");
-  const drum = E.buildSlot("kit78", [{ s, root: 36 }], { drumGrid: true });
-  ok(drum.hdr[7] === 1, "editor: buildSlot drumGrid sets FSMP hdr.rsv bit 0");
-  rc = E.parse[E.CMD.SMP_BEGIN](await rq(E.req.smpBegin(0), { timeout: 1000, retries: 0 })).rc;
-  for (let off = 0; off < drum.data.length && !rc; off += 256) {
-    rc = E.parse[E.CMD.SMP_WRITE](await rq(E.req.smpWrite(0, E.SMP.DATA_OFF + off, drum.data.subarray(off, off + 256)), { timeout: 1000 })).rc;
-  }
-  rc = rc || E.parse[E.CMD.SMP_END](await rq(E.req.smpEnd(0, drum.hdr), { timeout: 2000, retries: 0 })).rc;
-  const si2 = E.parse[E.CMD.SMP_INFO](await rq(E.req.smpInfo()));
-  ok(rc === 0 && si2.slots[0].zones === 1 && si2.slots[0].drum && si2.slots[0].name === "KIT78",
-    "editor: SMP_INFO bit 6 reports drum kit grid");
+  /* the USR slots are wavetables only: an FSMP (sample) header is refused and the slot stays empty */
+  const fsmp = new Uint8Array(480), fv = new DataView(fsmp.buffer);
+  fv.setUint32(0, 0x504D5346, true); fv.setUint16(4, 1, true); fsmp[6] = 1;
+  const empty = E.parse[E.CMD.SMP_INFO](await rq(E.req.smpInfo()));
+  ok(!empty.slots[0].wt && empty.slots[0].name === "", "editor: SMP_INFO reports an empty slot");
+  const fsmpEnd = E.parse[E.CMD.SMP_END](await rq(E.req.smpEnd(0, fsmp), { timeout: 2000, retries: 0 }));
+  ok(fsmpEnd.rc === 2, "editor: an FSMP sample header is refused (the slots are wavetables)");
   /* a wavetable upload shares SMP BEGIN/WRITE/END and the slot: FWT1 header, PCM, CRC, header last */
   const wtb = E.wtBuild(E.wtTableCycles(wtWavBytes(2048, 4, (i, f) => Math.sin(2 * Math.PI * (i % 2048) / 2048 * (1 + f % 2))), 16), "WTT");
   let rcw = E.parse[E.CMD.SMP_BEGIN](await rq(E.req.smpBegin(2), { timeout: 1000, retries: 0 })).rc;
@@ -379,12 +364,12 @@ async function editorMock() {
   }
   rcw = rcw || E.parse[E.CMD.SMP_END](await rq(E.req.smpEnd(2, wtb.hdr), { timeout: 2000, retries: 0 })).rc;
   const si3 = E.parse[E.CMD.SMP_INFO](await rq(E.req.smpInfo()));
-  ok(rcw === 0 && si3.slots[2].wt && si3.slots[2].zones === 0 && si3.slots[2].name === "WTT" && si3.slots[2].kib === 16,
+  ok(rcw === 0 && si3.slots[2].wt && si3.slots[2].name === "WTT" && si3.slots[2].kib === 16,
     "editor: wavetable upload (FWT1, bit 5, name, KiB)");
   const wr = E.parse[E.CMD.SMP_WRITE](await rq(E.req.smpWrite(2, E.SMP.DATA_OFF, Uint8Array.of(1)), { timeout: 1000 }));
   ok(wr.rc === 4, "editor: a published wavetable refuses writes until SMP_BEGIN");
-  const fsmp = E.parse[E.CMD.SMP_END](await rq(E.req.smpEnd(2, hdr), { timeout: 2000, retries: 0 }));
-  ok(fsmp.rc === 2, "editor: a sample header cannot overwrite a wavetable without SMP_BEGIN");
+  const fsmpOver = E.parse[E.CMD.SMP_END](await rq(E.req.smpEnd(2, fsmp), { timeout: 2000, retries: 0 }));
+  ok(fsmpOver.rc === 2, "editor: an FSMP header cannot overwrite a wavetable without SMP_BEGIN");
   /* a device that never answers */
   const dead = new E.Link(() => {}, { timeout: 30 });
   const err = await dead.request(E.req.info(), { retries: 1 }).then(() => null, (e) => e.message);
@@ -393,27 +378,13 @@ async function editorMock() {
   m.stop();
 }
 
-async function editorSamplePresets() {
+async function editorDrums() {
   const C = E.CMD;
   const { m, rq, done } = attachMock();
   const mproto = m.state.protocol;                 /* FUN16: MOTION_MAX, the PITCH / FX ids (core.h via desc.json) */
   const info = E.parse[C.INFO](await rq(E.req.info()));
-  const names = E.parse[C.NAMES](await rq(E.req.names(4)));
-  await rq(E.req.preset(4, 0));
-  const set = E.parse[C.DESC](await rq(E.req.desc(0, info.pe0)));
-  ok(eq(names.names, ["PIANO", "PIANO", "FLUTE", "SAX", "PIANO", "CR78 DRUMS"]) &&
-    eq(set.names.slice(0, 4), ["PIANO", "PIANO", "FLUTE", "SAX"]) && set.names[4] === "PIANO" &&
-    eq(set.names.slice(5), ["USR1", "USR2", "USR3", "CR78"]),
-    "SAMPLE: TRANH and PERC removed, SET 1 and 4 kept as PIANO aliases, CR78 at 8");
   const slice = E.parse[C.NAMES](await rq(E.req.names(13)));
   ok(info.engines[13] === "-" && !slice.names.length, "SLICE retired: engine 13 reserved");
-  ok(E.aliasOf(names.names, 1) === 0 && E.aliasOf(names.names, 2) === 2 && E.aliasOf(set.names, 5) === 5 &&
-     E.aliasOf(set.names, 4) === 0, "SAMPLE: an entry named like an earlier one is an alias of it");
-  const alias = E.parse[C.PRESET](await rq(E.req.preset(4, 1)));
-  const setAlias = E.parse[C.SET](await rq(E.req.set(0, info.pe0, 1)));
-  const setPerc = E.parse[C.SET](await rq(E.req.set(0, info.pe0, 4)));
-  ok(alias.preset === 0 && setAlias.value === 0 && setPerc.value === 0,
-    "SAMPLE: preset 1 and SET 1 / 4 (once TRANH, PERC) land on PIANO");
   await rq(E.req.preset(10, 0));
   const dumpDx = E.parse[C.DUMP](await rq(E.req.dump()), info);
   const kitD = E.parse[C.DESC](await rq(E.req.desc(0, info.pe0)));
@@ -422,26 +393,6 @@ async function editorSamplePresets() {
   ok(dumpDx.engine === 10 && kitD.label === "MRPH" && kitD.fmt === E.F.PCT && kitD.min === 0 && kitD.max === 127 &&
      kitD.def === 64 && kitSet[0] === 0 && kitSet[1] === 64 && kitSet[2] === 127,
     "DRUM-X: P_E0 is MRPH F_PCT 0..127 (Felucca KIT enum retired)");
-  const removed = E.parse[C.PRESET](await rq(E.req.preset(4, 4)));
-  const kit = E.parse[C.DUMP](await rq(E.req.dump()), info);
-  ok(removed.engine === 10 && removed.preset === 0 && kit.engine === 10 && eq(kit.p.slice(info.pe0), E.DRUM_KIT_E),
-    "SAMPLE: factory preset 4 (once PERC) loads DRUM's kit");
-  await rq(E.req.preset(4, 0));
-  m.state.p[info.pe0] = 4;                        /* an old PERC sound (SET 4, no loop: the editor cannot set it now) */
-  m.state.p[info.pe0 + 3] = 0;
-  await rq(E.req.stepSet(5, { n: 1, notes: [42, 0, 0, 0], time: 0, flags: 1, vel: 99 }));
-  m.state.preset = 4;                             /* a project written before the factory preset was removed */
-  const sound = [...m.state.p], steps = JSON.stringify(m.state.step);
-  await rq(E.req.project(1, 2), { timeout: 4000, retries: 0 });
-  await rq(E.req.preset(4, 0));
-  await rq(E.req.stepSet(5, emptyStep));
-  await rq(E.req.project(0, 2), { timeout: 4000, retries: 0 });
-  const loaded = E.parse[C.DUMP](await rq(E.req.dump()), info);
-  const tracks = E.parse[C.TRACK](await rq(E.req.track()));
-  ok(loaded.engine === 10 && loaded.preset === 0 && tracks.tracks[0].engine === 10 && tracks.tracks[0].preset === 0
-    && eq(loaded.p.slice(0, info.pe0), sound.slice(0, info.pe0)) && eq(loaded.p.slice(info.pe0), E.DRUM_KIT_E)
-    && JSON.stringify(m.state.step) === steps,
-    "SAMPLE: old PERC project loads as DRUM's kit, the rest of the sound and the steps kept");
   if (E.parseMotionAll) {   /* FUN16: MOTION_MAX motion records; MOTION op 8 lists all, the other ops as before (max 64) */
     let rc = 0;
     for (let i = 0; i < 70; i++)
@@ -508,13 +459,13 @@ function mockTables() {
   {
     const m0 = E.makeMockDevice({ auto: false }), ph = m0.tables.ENG[9], dr = m0.tables.ENG[10];
     m0.stop();
-    ok(ph.name === "PHYS" && ph.edit[0].names.join() === "BELL,PLUCK,MEMB,RESO,BOWED" && ph.edit[0].max === 4 &&
-       ph.presets.length === 13 && !ph.presets.some((p) => p.name === "RAIN" || p.name === "DRUM KIT"),
-       "editor: PHYS models BELL PLUCK MEMB RESO BOWED (no DUST, no DRUM), 13 presets");
+    ok(ph.name === "PHYS" && ph.edit[0].names.join() === "BELL,PLUCK,MEMB,RESO,BOWED,PIANO,FLUTE,SAX" && ph.edit[0].max === 7 &&
+       ph.presets.length === 16 && !ph.presets.some((p) => p.name === "RAIN" || p.name === "DRUM KIT"),
+       "editor: PHYS models BELL PLUCK MEMB RESO BOWED PIANO FLUTE SAX (no DUST, no DRUM), 16 presets");
     ok(dr.name === "DRUM-X" && dr.edit.map((d) => d.label).join() === "MRPH,TUNE,TONE,DECY,NOIS,FM,FOLD,DRV" &&
-       dr.presets.length === 18 && dr.presets[0].name === "FM DRUMS" && dr.presets[11].name === "STD" &&
-       dr.presets[17].name === "HOUSE",
-       "editor: DRUM engine 10 (MRPH TUNE TONE DECY NOIS FM FOLD DRV), its 18 kits");
+       dr.presets.length === 19 && dr.presets[0].name === "FM DRUMS" && dr.presets[11].name === "STD" &&
+       dr.presets[17].name === "HOUSE" && dr.presets[18].name === "CR78 DRUMS",
+       "editor: DRUM engine 10 (MRPH TUNE TONE DECY NOIS FM FOLD DRV), its 19 kits");
   }
   const dj = DESC;
   if (!existsSync(dj)) { console.log("editor: mock tables == firmware (no build/host/desc.json)        skip"); return; }
@@ -1850,24 +1801,7 @@ function editorIcons() {
   ok(/html:not\(\.fk\) \.ic \{ display: none; \}/.test(html) && html.includes('classList.add("fk")'), "editor: icons hidden until the font has loaded");
 }
 
-/* ------------------------------------------- user samples: JS == sampleio.py --- */
-function wav(sr, ch, bits, float, frames, f) {
-  const bps = bits / 8, data = Buffer.alloc(frames * ch * bps);
-  for (let i = 0; i < frames; i++) for (let c = 0; c < ch; c++) {
-    const v = f(i, c), o = (i * ch + c) * bps;
-    if (float) data.writeFloatLE(v, o);
-    else if (bits === 8) data[o] = Math.max(0, Math.min(255, Math.round(v * 127 + 128)));
-    else if (bits === 16) data.writeInt16LE(Math.round(v * 32000), o);
-    else if (bits === 24) data.writeIntLE(Math.round(v * 8000000), o, 3);
-  }
-  const fmt = Buffer.alloc(16);
-  fmt.writeUInt16LE(float ? 3 : 1, 0); fmt.writeUInt16LE(ch, 2); fmt.writeUInt32LE(sr, 4);
-  fmt.writeUInt32LE(sr * ch * bps, 8); fmt.writeUInt16LE(ch * bps, 12); fmt.writeUInt16LE(bits, 14);
-  const chunk = (id, b) => Buffer.concat([Buffer.from(id), Buffer.from(Uint32Array.of(b.length).buffer), b]);
-  const body = Buffer.concat([Buffer.from("WAVE"), chunk("fmt ", fmt), chunk("data", data)]);
-  return Buffer.concat([Buffer.from("RIFF"), Buffer.from(Uint32Array.of(body.length).buffer), body]);
-}
-
+/* wavetable conversion: the FWT1 layout, medley, .wav export, and the JS/Python ports agree */
 function wtWavBytes(fs, frames, f) {
   const n = fs * frames, data = Buffer.alloc(n * 4);
   for (let i = 0; i < n; i++) data.writeFloatLE(f(i, Math.floor(i / fs)), i * 4);
@@ -1881,7 +1815,6 @@ function wtWavBytes(fs, frames, f) {
   return Buffer.concat([Buffer.from("RIFF"), Buffer.from(Uint32Array.of(body.length).buffer), body]);
 }
 
-/* wavetable conversion: the FWT1 layout, medley, .wav export, and the JS/Python ports agree */
 function wavetableMatch() {
   const dir = scratch("felucca-wt-");
   const buf = wtWavBytes(2048, 32, (i, f) => {
@@ -1916,58 +1849,6 @@ function wavetableMatch() {
     ok(sameHdr && js.data.length === pyData.length && maxd <= 2,
       `wavetables: editor == wavetableio.py (${js.data.length} B, max sample diff ${maxd})`);
   } else console.log("wavetables: editor == wavetableio.py (no FELUCCA_TOOLS)        skip");
-}
-
-function samplesMatch() {
-  const dir = scratch("felucca-web-");
-  const files = [
-    ["tone_A4.wav", wav(44100, 1, 16, false, 9000, (i) => Math.sin(i * 0.0627) * Math.exp(-i / 4000))],
-    ["pad C3.wav", wav(48000, 2, 24, false, 7000, (i, c) => Math.sin(i * (c ? 0.031 : 0.0313)) * 0.7)],
-    ["Bb2 float.wav", wav(22050, 1, 32, true, 5000, (i) => ((i % 97) / 48 - 1) * 0.5)],
-    ["BD1 lofi.wav", wav(96000, 1, 8, false, 12000, (i) => Math.sin(i * 0.01) * Math.exp(-i / 3000))],
-  ].map(([n, b]) => { const p = join(dir, n); writeFileSync(p, b); return p; });
-  const zones = files.map((p) => {
-    const w = E.parseWav(readFileSync(p));
-    const s = E.normalize(E.resample(w.x, w.sr, E.SMP.RATE));
-    return { s, root: E.rootFromName(p.split("/").pop().replace(/\.[^.]*$/, "")) };
-  });
-  const js = E.buildSlot("Mix ä 12345", zones);
-  if (existsSync(join(TOOLS, "fm1_sample_upload.py"))) {
-    pyRun(join(TOOLS, "fm1_sample_upload.py"), "build", "Mix ä 12345", join(dir, "slot"), ...files);
-    const pyHdr = readFileSync(join(dir, "slot.hdr")), pyData = readFileSync(join(dir, "slot.bin"));
-    ok(eq(js.hdr, pyHdr) && eq(js.data, pyData), `samples: editor == sampleio.py (${files.length} WAV formats, ${js.data.length} B)`);
-  } else console.log("samples: editor == sampleio.py (no FELUCCA_TOOLS)                skip");
-  /* recording / trimming: takeSample (a cut of the raw input, faded at the cuts, normalised), autoTrim */
-  const R = E.SMP.RATE, raw = new Float64Array(R);       /* 1 s: silence, a tone from 0.25 to 0.6 s, silence */
-  for (let i = Math.round(R * 0.25); i < Math.round(R * 0.6); i++) raw[i] = Math.sin(i * 0.2) * 0.3;
-  ok(eq(E.takeSample(raw, 0, raw.length), E.normalize(raw)) && eq(E.takeSample(raw, -9, 1e9), E.normalize(raw)),
-    "samples: the whole input == normalize (files load as before); the ends are clamped");
-  const [a, b] = E.autoTrim(raw), on = Math.round(R * 0.25), off = Math.round(R * 0.6);
-  ok(a <= on && on - a <= Math.round(R * 0.005) + 2 && b >= off - 2 && b - off <= Math.round(R * 0.02) + 1,
-    `samples: autoTrim finds the sound (${a}..${b} for ${on}..${off}: 5 ms before, 20 ms after)`);
-  ok(E.autoTrim(new Float64Array(500)).join() === "0,500", "samples: autoTrim of silence keeps all");
-  const cut = E.takeSample(raw, on + 1000, on + 3000);
-  let pk = 0;
-  for (const v of cut) pk = Math.max(pk, Math.abs(v));
-  ok(cut.length === 2000 && cut[0] === 0 && Math.abs(cut[1999]) < 1000 && pk === 30000 &&
-     Math.abs(cut[22]) < Math.abs(cut[22 + 63]) + 30000 * 0.6,
-    "samples: a cut: its length, faded to 0 at both cut ends, peak normalised");
-
-  /* the trimming view: zoom at the pointer, at least 256 samples, inside the input; pan; out to all */
-  {
-    const n = 22050;
-    let v = E.zoomView(n, 0, n, 0.5, 0.5, 0);
-    const z1 = v[1] - v[0] === 11025 && v[0] === 5513;                     /* x2 around the middle */
-    v = E.zoomView(n, 0, n, 0.1, 0.25, 0);
-    const under = Math.abs((v[0] + 0.1 * (v[1] - v[0])) - 0.1 * n) <= 1;    /* the pointer's sample stays */
-    let w = [0, n];
-    for (let i = 0; i < 60; i++) w = E.zoomView(n, w[0], w[1], 0.97, 0.8, 0);
-    const minOk = w[1] - w[0] === 256 && w[1] <= n;
-    const p = E.zoomView(n, 1000, 3000, 0.5, 1, 0.1), edge = E.zoomView(n, 21000, 22000, 0.5, 1, 1);
-    const out = E.zoomView(n, 1000, 3000, 0.5, 100, 0);
-    ok(z1 && under && minOk && p[0] === 1200 && p[1] === 3200 && edge[1] === n && out.join() === `0,${n}`,
-      "samples: trim view: zoom at the pointer, 256 samples at least, inside the input, pan, out to all");
-  }
 }
 
 /* ------------------------------------------------------- packages: JS == Python --- */
@@ -2077,7 +1958,7 @@ async function updater() {
 }
 
 await editorMock();
-await editorSamplePresets();
+await editorDrums();
 mockTables();
 await analogOscPages();
 await editorLibrarian();
@@ -2102,7 +1983,6 @@ await editorFm4();
 editorLayout();
 editorTabs();
 editorIcons();
-samplesMatch();
 wavetableMatch();
 await packages();
 await updater();

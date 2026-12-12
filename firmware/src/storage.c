@@ -22,7 +22,7 @@
  * gap 0x93000..0x97000 (four sectors; Felucca's since 3.10). Autosave B takes 0x93000..0x94FFF (two sectors); the
  * remaining 0x95000..0x96FFF hold user-preset bank 5 (OBJ_UPRESET5, A/B). Settings 0xFC000; projects 0x97000..0x9EFFF
  * (3.10: single-copy, two sectors a slot; same eight sectors as the old A/B pairs); user sample slots
- * 0xA0000..0xDBFFF (eng_sample.c: 80 KiB x 3); user preset banks 0 and 1 at 0xDC000..0xDFFFF (upreset.c); the user
+ * 0xA0000..0xDBFFF (eng_wt.c: 80 KiB x 3); user preset banks 0 and 1 at 0xDC000..0xDFFFF (upreset.c); the user
  * presets' FM6 patches (up_fm6.c, since 1.0.3): copy A 0x9F000, copy B 0xFE000; the autosave (project.c, 3.10 option
  * 2): A 0xE5000..0xE6FFF (two sectors, grew in place), B in the gap, so a 4096 B FUN20 wire fits with A/B kept; OTA
  * staging 0xE0000..0xE4FFF. The FM6 voice bank (1.4.1, fm6_vbank.c): 0xE7000 (untouched); a new bank is first staged

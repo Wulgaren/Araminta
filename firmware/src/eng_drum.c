@@ -377,7 +377,12 @@ static const preset_t DRUM_PRESETS[] = {
     {"55", {64, 64, 64, 64, 64, 0, 0, 0}, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 20)},
     {"77", {64, 64, 64, 64, 64, 0, 0, 0}, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 20)},
     {"HOUSE", {64, 64, 90, 58, 70, 0, 0, 28}, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 14)},
+    /* the fitted CR-78 kit (drumx_voice.c DX_KITS): every lane neutral, the kit's own knobs at their middle.
+     * core.h: a retired SAMPLE CR78 kit takes this preset and its index (DRUM_P_CR78). */
+    [DRUM_P_CR78] = {"CR78 DRUMS", DRUM_CR78_E, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 20)},
 };
+_Static_assert(NELEM(DRUM_PRESETS) == DRUM_P_CR78 + 1u && DX_NKIT == DRUM_P_CR78 + 1u,
+               "core.h DRUM_P_CR78 is DRUM_PRESETS' and DX_KITS' last entry");
 /* .. their movement (core.h MODS), DRUM_PRESETS' order; 0 none. DRUMS' kits have none either: every lane plays at its
  * LEVEL 127 as the JIANT kits' lanes do, the patches carrying each kit's balance */
 static const int8_t *const DRUM_MODS[] = {
@@ -395,6 +400,7 @@ static const int8_t *const DRUM_MODS[] = {
     0,                                                /* 55 */
     0,                                                /* 77 */
     0,                                                /* HOUSE */
+    0,                                                /* CR78 DRUMS */
 };
 _Static_assert(sizeof DRUM_MODS / sizeof DRUM_MODS[0] == DX_NKIT, "a DRUM preset's movement each");
 _Static_assert(sizeof DRUM_PRESETS / sizeof DRUM_PRESETS[0] == DX_NKIT, "a DRUM preset a kit");

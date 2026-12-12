@@ -13,10 +13,57 @@
  * modulates A, up to one cycle); OSC B = WAVE, POS, LEVEL (0 = B only modulates A, never heard),
  * RATIO (B's frequency against A's). FLT moves A-POS, SHP moves B>A. There is no engine filter.
  *
- * USR1..USR3 are user slots in the same 80 KiB flash slots as samples (eng_sample.c smp_wt_hdr_t, FWT1):
- * 16 frames of 1024 samples (+ mips) by default; an empty or sample slot plays the sine fallback. */
+ * USR1..USR3 are user slots in flash (FWT1): 16 frames of 1024 samples (+ mips) by default; an empty slot,
+ * or one holding anything but a valid table, plays the sine fallback. */
 
+#include "../hal/fm1_xip.h"      /* relative: hostsim includes this file too */
 #include "felucca_wt.h"          /* tools/gen_wavetables.py: WT_NFACTORY, WT_TABLES[] (core.h: ENGI_WT) */
+
+/* ---- user slots (flash 0xA0000.., see web/EDITOR_PROTOCOL.md): 3 x 80 KiB, read through the plain XIP
+ * window. A slot holds a wavetable: a 32-byte FWT1 header and int16 PCM frames at +512, frame-major, each
+ * frame the base (2^base_log2 samples) then its mip levels down to 2^mip_last_log2. The sizes and validity
+ * come from the header, so the editor and the engine share them. */
+#define SMP_USER_SLOTS 3
+#define SMP_USER_BASE 0xA0000u
+#define SMP_USER_SIZE 0x14000u
+#define SMP_USER_DATA 512u
+#define SMP_WT_MAGIC 0x31545746u                    /* "FWT1" */
+#define SMP_WT_VERSION 1u
+#define SMP_WT_FRAMES 16u                           /* the uploaders' default; the format takes any that fit */
+#define SMP_WT_BASE_LOG2 10u                        /* 1024 samples a frame */
+#define SMP_WT_MIP_LAST_LOG2 3u                     /* down to 8 samples */
+#define SMP_USR_WT 0x20u                            /* SMP_INFO's zone byte bit 5: a wavetable, not a sample */
+typedef struct {
+    uint32_t magic;
+    uint16_t version, frames;
+    uint8_t base_log2, mip_last_log2, rsv[2];
+    char name[8];
+    uint32_t data_len, crc, rsv2;
+} smp_wt_hdr_t;                                     /* 32 B, data at +512 */
+_Static_assert(sizeof(smp_wt_hdr_t) == 32u, "user wavetable header layout");
+static uint32_t smp_wt_stride(const smp_wt_hdr_t *h)
+{
+    return (1u << (h->base_log2 + 1u)) - (1u << h->mip_last_log2);
+}
+static int smp_wt_ok(const smp_wt_hdr_t *h)
+{
+    uint32_t stride;
+    if (h->magic != SMP_WT_MAGIC || h->version != SMP_WT_VERSION || !h->frames || h->frames > 64u ||
+        h->base_log2 < 4u || h->base_log2 > 12u || h->mip_last_log2 >= h->base_log2)
+        return 0;
+    stride = smp_wt_stride(h);
+    return h->data_len == (uint32_t)h->frames * stride * 2u &&
+           h->data_len <= SMP_USER_SIZE - SMP_USER_DATA;
+}
+#ifndef SMP_USER_XIP                                /* host tests: a RAM image of the slots */
+#define SMP_USER_XIP(k) fm1_xip_ptr(SMP_USER_BASE + (k) * SMP_USER_SIZE)
+#endif
+static const uint8_t *smp_user_xip(uint32_t k) { return SMP_USER_XIP(k); }
+/* a slot the editor must BEGIN before writing: a published wavetable (its header/data are live) */
+static int smp_slot_used(uint32_t k)
+{
+    return smp_wt_ok((const smp_wt_hdr_t *)smp_user_xip(k));
+}
 
 typedef struct {
     const int16_t *data;         /* 0: nothing to read (a user slot without a table): sine fallback */
@@ -56,8 +103,8 @@ static uint32_t wt_mip_level(uint32_t base_log2, uint32_t mip_last_log2, uint32_
     return l;
 }
 
-/* a user slot: the FWT1 header and its PCM frames in the shared 80 KiB slot (eng_sample.c). A slot holding
- * a sample, or no valid table, resolves to no data: the oscillator plays the sine fallback. */
+/* a user slot: the FWT1 header and its PCM frames in the 80 KiB slot. A slot with no valid table resolves to
+ * no data: the oscillator plays the sine fallback. */
 static int wt_slot_view(uint32_t k, wt_view_t *v)
 {
     const smp_wt_hdr_t *h;

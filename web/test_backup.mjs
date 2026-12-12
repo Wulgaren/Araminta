@@ -45,7 +45,7 @@ const b = rnd(1000, 1);
 ok(bkUnpack(bkPack(b), b.length).every((v, i) => v === b[i]), "backup: 7-bit pack / unpack round trip");
 ok(throws(() => bkUnpack([...bkPack(b.subarray(0, 14)), 0], 14)), "backup: trailing bytes refused");
 
-/* a device: objects by id, sample slots, the order of writes */
+/* a device: objects by id, wavetable slots, the order of writes */
 function device(objs, opt = {}) {
   const d = { objs: new Map(objs), log: [], staged: null };
   d.request = async ([cmd, a]) => {
@@ -109,6 +109,25 @@ ok(await athrows(() => captureBackup(device(objs.map(([i, v]) => [i, v.slice()])
   const bb = Uint8Array.from(wt); bb[700] ^= 1;
   bo.data = Buffer.from(bb).toString("base64"); bo.crc = bkCrc(bb);
   ok(throws(() => readBackup(badWt)), "backup: a wavetable whose data CRC is wrong is refused");
+  const wtTarget = device([]);
+  const wr = await restoreBackup(wtTarget.request, wf);
+  ok(wtTarget.log.includes(34) && wr.skipped.length === 0, "backup: a wavetable slot restores");
+}
+{
+  /* an older archive's FSMP sample slot: it reads, but restore skips it (the slots are wavetables now) */
+  const data = rnd(600, 35), smp = new Uint8Array(512 + data.length), sv = new DataView(smp.buffer);
+  smp.set(data, 512);
+  sv.setUint32(0, 0x504d5346, true); sv.setUint16(4, 1, true); smp[6] = 1;
+  sv.setUint32(16, data.length, true); sv.setUint32(20, bkCrc(data), true);
+  const sf = await captureBackup(device([...objs, [33, smp]]).request, "3.6");
+  const rd = readBackup(JSON.stringify(sf));
+  ok(rd.objects.find((o) => o.id === 33).sample === true, "backup: an older archive's FSMP sample slot is recognized");
+  const dst = device([]);
+  const res = await restoreBackup(dst.request, sf);
+  ok(!dst.log.includes(33) && !dst.objs.has(33) && res.skipped.length === 1 &&
+     res.skipped[0].id === 33 && res.skipped[0].kind === "sample" &&
+     dst.objs.get(0).every((v, i) => v === objs[0][1][i]),
+     "backup: restore skips an FSMP sample slot (the slots are wavetables)");
 }
 const bad = JSON.parse(JSON.stringify(file)); bad.objects[2].crc ^= 1;
 ok(throws(() => readBackup(bad)), "backup: a damaged file is refused");
@@ -121,7 +140,7 @@ const damaged = JSON.parse(JSON.stringify(file)); damaged.objects[6].crc ^= 1;
 ok(await athrows(() => restoreBackup(target.request, damaged)) && target.log.length === 0, "backup: restore validates every byte before the first write");
 await restoreBackup(target.request, file);
 const order = target.log.filter((x) => typeof x === "number");
-ok(order.at(-1) === 0 && order.at(-2) === 1 && order.indexOf(2) < order.indexOf(1), "backup: restore order: projects, banks, samples, settings, live music last");
+ok(order.at(-1) === 0 && order.at(-2) === 1 && order.indexOf(2) < order.indexOf(1), "backup: restore order: projects, banks, slots, settings, live music last");
 ok([0, 1, 2, 6].every((id) => target.objs.get(id).every((v, i) => v === objs.find((o) => o[0] === id)[1][i])), "backup: restored objects equal the source");
 {   /* an archive from another firmware: the restore asks first and writes nothing when declined */
   const declined = device([]);

@@ -237,16 +237,16 @@ int main(void)
     }
 
     /* SAMPLE SET 4 (PERC, the GM kit, retired after 1.0.2) -> the DRUM engine with its default kit: from flash (an
-     * older layout too), by UP_PUT; the rest of the sound; another SET stays SAMPLE */
+     * older layout too), by UP_PUT; the rest of the sound; another SET (FLUTE) -> the PHYS preset */
     {
-        static const int16_t KIT[8] = DRUM_KIT_E;
+        static const int16_t KIT[8] = DRUM_KIT_E, FLUTE[8] = PHYS_E_FLUTE;
         up_rec_t d = r, m = r, o = r, before;
         uint32_t k;
         d.engine = m.engine = o.engine = ENGI_SAMPLE;
         o.np = P_COUNT - 2u;                                /* an older layout: E0 at np - 8 */
         for (k = 0; k < 8u; k++) {
             up_set_value(&d, P_E0 + k, (int16_t)(k ? 30 + k : SMP_SET_PERC));
-            up_set_value(&m, P_E0 + k, (int16_t)(k ? 30 + k : 2));   /* FLUTE: stays SAMPLE */
+            up_set_value(&m, P_E0 + k, (int16_t)(k ? 30 + k : 2));   /* FLUTE: the PHYS preset */
             up_set_value(&o, o.np - 8u + k, (int16_t)(k ? 30 + k : SMP_SET_PERC));
         }
         *up_rec(19) = d;
@@ -255,14 +255,17 @@ int main(void)
         st_save(OBJ_UPRESET0 + 1, &up_bank[1], sizeof up_bank[1]);
         memset(up_bank, 0, sizeof up_bank);
         up_bank_check(1, st_load(OBJ_UPRESET0 + 1, &up_bank[1], sizeof up_bank[1]));
-        ok = up_used(19) && up_rec(19)->engine == ENGI_DRUM && up_used(20) && up_rec(20)->engine == ENGI_SAMPLE &&
-             !memcmp(up_rec(20)->p, m.p, sizeof m.p) && up_used(21) && up_rec(21)->engine == ENGI_DRUM &&
+        ok = up_used(19) && up_rec(19)->engine == ENGI_DRUM && up_used(20) && up_rec(20)->engine == ENGI_PHYS &&
+             up_used(21) && up_rec(21)->engine == ENGI_DRUM &&
              !memcmp(up_rec(19)->note, d.note, sizeof d.note) && !memcmp(up_rec(19)->flags, d.flags, sizeof d.flags);
         for (k = 0; k < 8u; k++)
-            ok &= up_value(up_rec(19), P_E0 + k) == KIT[k] && up_value(up_rec(21), o.np - 8u + k) == KIT[k];
+            ok &= up_value(up_rec(19), P_E0 + k) == KIT[k] &&
+                  up_value(up_rec(20), P_E0 + k) == FLUTE[k] &&
+                  up_value(up_rec(21), o.np - 8u + k) == KIT[k];
         for (k = 0; k < P_E0; k++)
-            ok &= up_value(up_rec(19), k) == up_value(&d, k);
-        bad += check("bank load: SAMPLE PERC -> DRUM kit, FLUTE kept", ok);
+            ok &= up_value(up_rec(19), k) == up_value(&d, k) &&
+                  up_value(up_rec(20), k) == up_value(&m, k);
+        bad += check("bank load: SAMPLE PERC -> DRUM kit, FLUTE -> PHYS", ok);
         before = *up_rec(19);
         up_migrate(up_rec(19));
         bad += check("  migrated again: as it is", !memcmp(up_rec(19), &before, sizeof before));
@@ -435,10 +438,38 @@ int main(void)
         bad += check("category: a version 3 grid -> 5 with it, values kept; one that cannot be packed keeps none",
                      ok && got.ver == 3u && up_cat_of(&got) == CAT_DRUM && !memcmp(&got, &r, sizeof r));
     }
-    {   /* GRAIN / SLICE / NOISE records stay as stored; load remaps in up_load */
-        uint8_t a[512]; uint32_t n, slot; up_rec_t r;
-        n = put_frame(a, 4, ENGI_GRAIN, "Old grain", 0);
-        bad += check("UP_PUT GRAIN: kept as stored", up_parse(a, n, &r, &slot) == 0 && r.engine == ENGI_GRAIN && up_valid(&r));
+    {   /* SAMPLE / GRAIN records migrate to the target PHYS preset; SLICE / NOISE stay as stored */
+        static const int16_t PIANO[8] = PHYS_E_PIANO, FLUTE[8] = PHYS_E_FLUTE, SAX[8] = PHYS_E_SAX;
+        uint8_t a[512]; uint32_t n, slot, k, at, u; up_rec_t r;
+        n = put_frame(a, 4, ENGI_GRAIN, "Old grain", 0);      /* SRC 0: PIANO */
+        ok = up_parse(a, n, &r, &slot) == 0 && r.engine == ENGI_PHYS && up_valid(&r);
+        for (k = 0; k < 8u; k++)
+            ok &= up_value(&r, P_E0 + k) == PIANO[k];
+        for (k = 0; k < P_E0; k++)
+            ok &= up_value(&r, k) == (int16_t)k;
+        bad += check("UP_PUT GRAIN PIANO -> PHYS PIANO", ok);
+        n = put_frame(a, 2, ENGI_SAMPLE, "Old flute", 0);    /* SAMPLE SET 2: FLUTE */
+        at = 4u + 9u + 2u * P_E0;
+        u = 2u + 8192u;
+        a[at - 1u] = u & 127u;
+        a[at] = (u >> 7) & 127u;
+        ok = up_parse(a, n, &r, &slot) == 0 && r.engine == ENGI_PHYS && up_valid(&r);
+        for (k = 0; k < 8u; k++)
+            ok &= up_value(&r, P_E0 + k) == FLUTE[k];
+        for (k = 0; k < P_E0; k++)
+            ok &= up_value(&r, k) == (int16_t)k;
+        bad += check("UP_PUT SAMPLE FLUTE -> PHYS FLUTE", ok);
+        n = put_frame(a, 3, ENGI_GRAIN, "Old sax", 0);       /* GRAIN SRC 3: SAX */
+        at = 4u + 7u + 2u * P_E0;
+        u = 3u + 8192u;
+        a[at - 1u] = u & 127u;
+        a[at] = (u >> 7) & 127u;
+        ok = up_parse(a, n, &r, &slot) == 0 && r.engine == ENGI_PHYS && up_valid(&r);
+        for (k = 0; k < 8u; k++)
+            ok &= up_value(&r, P_E0 + k) == SAX[k];
+        for (k = 0; k < P_E0; k++)
+            ok &= up_value(&r, k) == (int16_t)k;
+        bad += check("UP_PUT GRAIN SAX -> PHYS SAX", ok);
         n = put_frame(a, 5, ENGI_NOISE, "Old noise", 0);
         bad += check("UP_PUT NOISE: kept as stored", up_parse(a, n, &r, &slot) == 0 && r.engine == ENGI_NOISE);
         n = put_frame(a, 6, ENGI_SLICE, "Old slice", 0);

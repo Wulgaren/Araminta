@@ -4,7 +4,7 @@
 
 Strict UBSan exposes left shifts of negative audio/feedback values in the DC
 blocker, low-cut filter, FM6 velocity and sine-LFO scaling, and in the output
-scaling of ANALOG, PHASE, LOFI, NOISE, TRIO, WHEEL, FORMANT, GRAIN, SAMPLE, PHYS,
+scaling of ANALOG, PHASE, LOFI, NOISE, TRIO, WHEEL, FORMANT, PHYS,
 the drums and DRUM-X. It also finds signed multiplies that wrap in NOISE's pink
 and brown poles. Replace the bounded power-of-two scalings with multiplication or
 `shl()`, and the wrapping multiplies with `mul_wrap()`. Keep the existing

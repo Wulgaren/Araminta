@@ -49,6 +49,25 @@ static int dx_factory(const dx_lane_t *k)
     dx_kit_pack(d, DX_KIT_DEF, DX_LAY_DEF, DX_MDL_DEF);
     return !memcmp(k, d, sizeof d);
 }
+static int fx_order_has(const uint8_t ord[FX_LIST_N], uint32_t st)
+{
+    uint32_t i;
+    for (i = 0; i < FX_LIST_N; i++)
+        if (ord[i] == st)
+            return 1;
+    return 0;
+}
+/* P_E0.. of a track are the preset's (int8_t on the preset, int16_t in the store) */
+static int preset_e_is(const int16_t *p, const engine_t *en, uint32_t pi)
+{
+    uint32_t i;
+    if (pi >= en->npresets)
+        return 0;
+    for (i = 0; i < 8u; i++)
+        if (p[i] != en->presets[pi].e[i])
+            return 0;
+    return 1;
+}
 static void store_fun15_layout(project_store_t *st, uint32_t magic)
 {
     uint32_t at = 68u + NTRK * (P_COUNT + 1u + 2u + NSTEP * 9u), i, count = st->raw[at];
@@ -774,11 +793,107 @@ static int drums_lane_levels(void)
                  c.t[0].p[P_LN1] == 64 && c.t[0].p[P_LN2] == 127);
 }
 
+/* the PHYS preset a retired SAMPLE SET / GRAIN SRC loads as (core.h snd_retired_e); CR78: DRUM's CR78 DRUMS */
+static void sample_map(uint32_t set, uint32_t *eng, uint32_t *pi)
+{
+    if (set == SMP_SET_CR78) {
+        *eng = ENGI_DRUM; *pi = DRUM_P_CR78;
+    } else if (set == 2) {
+        *eng = ENGI_PHYS; *pi = PHYS_P_FLUTE;
+    } else if (set == 3) {
+        *eng = ENGI_PHYS; *pi = PHYS_P_SAX;
+    } else {
+        *eng = ENGI_PHYS; *pi = PHYS_P_PIANO;
+    }
+}
+static void grain_map(uint32_t src, uint32_t *eng, uint32_t *pi)
+{
+    *eng = ENGI_PHYS;
+    *pi = src == 2 ? PHYS_P_FLUTE : src == 3 ? PHYS_P_SAX : PHYS_P_PIANO;
+}
+/* every SAMPLE SET and GRAIN SRC: the engine and the target preset's E values, steps / LEVEL kept, EDIT motion
+ * dropped; a GRAIN track's chain has DELAY at 100 % mix; CR78 -> DRUM with the CR78 kit (or the existing kit).
+ * Idempotent on a second load */
+static int sample_grain_sets(void)
+{
+    static project_t a, c, d;
+    static project_store_t st;
+    static const uint8_t SETS[] = {0, 1, 2, 3, 5, 6, 7, SMP_SET_CR78};
+    static const uint8_t SRCS[] = {0, 1, 2, 3, 4, 5, 6, 7};
+    uint32_t k, i, e, pi;
+    int ok, bad = 0;
+    for (k = 0; k < NELEM(SETS) + NELEM(SRCS); k++) {
+        int grain = k >= NELEM(SETS);
+        uint32_t v = grain ? SRCS[k - NELEM(SETS)] : SETS[k];
+        memset(&a, 0, sizeof a);
+        a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
+        chain_defaults(&a.chain);
+        for (i = 0; i < NTRK; i++) {
+            uint32_t j;
+            for (j = 0; j < P_COUNT; j++)
+                a.t[i].p[j] = TP[j].def;
+            memcpy(a.fm6[i], FM6_INIT, FM6_PACKED);
+        }
+        a.t[0].engine = grain ? ENGI_GRAIN : ENGI_SAMPLE;
+        a.t[0].p[P_E0] = (int16_t)v;
+        a.t[0].preset = 3;                          /* a stored preset: the migration picks the target */
+        a.t[0].p[P_LEVEL] = 91;
+        a.t[0].step[0] = (step_t){{60, 64, 0, 0}, 2, ST_NOTE, SF_ACCENT, 100, 0, 0};
+        a.t[0].step[2] = (step_t){{0, 0, 0, 0}, 0, ST_REST, 0, 0, 0, 0};
+        a.motion.count = 2;
+        a.motion.event[0] = (motion_event_t){3u, P_E1, 20};              /* EDIT: dropped */
+        a.motion.event[1] = (motion_event_t){5u, P_REV, 60};             /* a send: kept */
+        a.sum = proj_sum(&a);
+        if (grain)
+            grain_map(v, &e, &pi);
+        else
+            sample_map(v, &e, &pi);
+        ok = proj_pack(&st, &a) && proj_import(&c, &st, sizeof st);
+        ok = ok && c.t[0].engine == e && c.t[0].preset == pi &&
+             preset_e_is(&c.t[0].p[P_E0], ENGINES[e], pi) &&
+             c.t[0].p[P_LEVEL] == 91 && !memcmp(c.t[0].step, a.t[0].step, sizeof a.t[0].step) &&
+             c.motion.count == 1u && c.motion.event[0].param == P_REV && proj_ok(&c);
+        if (grain)
+            ok = ok && c.t[0].p[P_DLY] == 127 && c.g[G_DLYOWN] == 1 &&
+                 fx_order_has(c.t[0].fx_order, INS_DLY);
+        if (!grain && v == SMP_SET_CR78) {
+            dx_lane_t want[8];
+            dx_kit_pack(want, DX_KITS[DX_NKIT - 1u].lane, DX_KITS[DX_NKIT - 1u].lay, DX_KITS[DX_NKIT - 1u].mdl);
+            ok = ok && !memcmp(c.dx, want, sizeof want);
+        }
+        ok = ok && proj_import(&d, &c, sizeof c) && !memcmp(&d, &c, sizeof d);
+        bad += check(grain ? "GRAIN -> PHYS PIANO / FLUTE / SAX, delay 100 %, steps kept" :
+                             "SAMPLE -> PHYS PIANO / FLUTE / SAX / DRUM CR78, steps kept", ok);
+    }
+    {   /* SAMPLE CR78 beside a DRUM-X track: the project's kit stays (one kit a project) */
+        dx_lane_t want[8];
+        memset(&a, 0, sizeof a);
+        a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
+        chain_defaults(&a.chain);
+        for (i = 0; i < NTRK; i++) {
+            uint32_t j;
+            for (j = 0; j < P_COUNT; j++)
+                a.t[i].p[j] = TP[j].def;
+            memcpy(a.fm6[i], FM6_INIT, FM6_PACKED);
+        }
+        a.t[0].engine = ENGI_SAMPLE;
+        a.t[0].p[P_E0] = SMP_SET_CR78;
+        a.t[1].engine = ENGI_DRUM;
+        dx_kit_pack(a.dx, DX_KITS[DX_NKIT - 2u].lane, DX_KITS[DX_NKIT - 2u].lay, DX_KITS[DX_NKIT - 2u].mdl);
+        a.sum = proj_sum(&a);
+        dx_kit_pack(want, DX_KITS[DX_NKIT - 2u].lane, DX_KITS[DX_NKIT - 2u].lay, DX_KITS[DX_NKIT - 2u].mdl);
+        ok = proj_pack(&st, &a) && proj_import(&c, &st, sizeof st) &&
+             c.t[0].engine == ENGI_DRUM && c.t[0].preset == DRUM_P_CR78 && !memcmp(c.dx, want, sizeof want);
+        bad += check("SAMPLE CR78 beside a DRUM-X track: the project's kit is kept", ok);
+    }
+    return bad;
+}
+
 int main(void)
 {
     static project_t q, q2, buf;
     uint32_t i, t;
-    int bad = fx_motion_wire() + tape_wire() + osc2_migration(), ok;
+    int bad = fx_motion_wire() + tape_wire() + osc2_migration() + sample_grain_sets(), ok;
 
     bad += check("layout: SLICER after DETUNE, then the matrix just before P_E0",
                  P_SLCR == P_DETUNE + 1 && P_SLDEPTH + 1 == P_M1SRC && P_M4AMT + 1 == P_FM1_ATK && P_FM4_LEVEL + 1 == P_CHRD && P_VOIC + 1 == P_LN0 &&
@@ -986,7 +1101,8 @@ int main(void)
 
     {   /* SAMPLE tracks of SET 4 (PERC, the GM kit, retired after 1.0.2) in FUN8 projects load as DRUM with its
          * default kit: the E values the kit's, the rest of the sound, the steps and the preset byte's meaning kept; their
-         * motion on the EDIT values goes, the rest stays; another SAMPLE set stays SAMPLE. Idempotent */
+         * motion on the EDIT values goes, the rest stays. Other SAMPLE sets now load as PHYS (engine 4 retired):
+         * FLUTE 2 as PHYS's FLUTE, PIANO 0 as its PIANO. Idempotent */
         project_t a, c, d;
         static project_store_t st;
         static const int16_t KIT[8] = DRUM_KIT_E;
@@ -1006,27 +1122,30 @@ int main(void)
         a.t[2].preset = 4;
         a.t[2].step[0] = (step_t){{36, 42, 0, 0}, 2, ST_NOTE, SF_ACCENT, 100, 0, 0};
         a.t[2].step[4] = (step_t){{38, 49, 0, 0}, 2, ST_NOTE, 0, 90, 0, 0};
-        a.t[0].p[P_E0] = 2;                             /* track 1: FLUTE stays */
+        a.t[0].p[P_E0] = 2;                             /* track 1: FLUTE -> PHYS FLUTE */
         a.motion.count = 3;
         a.motion.event[0] = (motion_event_t){2u << 6 | 3u, P_E4, 20};          /* track 3: CUT: goes */
         a.motion.event[1] = (motion_event_t){2u << 6 | 5u, P_REV, 60};         /* track 3: a send: stays */
-        a.motion.event[2] = (motion_event_t){0u << 6 | 3u, P_E4, 70};          /* track 1: stays */
+        a.motion.event[2] = (motion_event_t){0u << 6 | 3u, P_E4, 70};          /* track 1: its EDIT: goes too */
         a.sum = proj_sum(&a);
 #define PERC_OK(c) ((c).t[2].engine == ENGI_DRUM && (c).t[2].preset == 0u && !memcmp(&(c).t[2].p[P_E0], KIT, sizeof KIT) && \
                     !memcmp((c).t[2].p, a.t[2].p, P_E0 * sizeof(int16_t)) && \
                     !memcmp((c).t[2].step, a.t[2].step, sizeof a.t[2].step) && \
-                    (c).t[0].engine == ENGI_SAMPLE && (c).t[0].p[P_E0] == 2 && (c).t[1].engine == ENGI_SAMPLE)
+                    (c).t[0].engine == ENGI_PHYS && (c).t[0].preset == PHYS_P_FLUTE && \
+                    preset_e_is(&(c).t[0].p[P_E0], ENGINES[ENGI_PHYS], PHYS_P_FLUTE) && \
+                    (c).t[1].engine == ENGI_PHYS && (c).t[1].preset == PHYS_P_PIANO)
         ok = proj_pack(&st, &a) && proj_import(&c, &st, sizeof st);
         bad += check("FUN8 with a SAMPLE PERC track: DRUM's kit, the rest of the sound and the steps kept", ok && PERC_OK(c) &&
                      str_eq(ENGINES[ENGI_DRUM]->presets[0].name, "FM DRUMS") &&
                      !memcmp(ENGINES[ENGI_DRUM]->presets[0].e, (int8_t[8])DRUM_KIT_E, 8));
-        bad += check("  its motion on CUT goes; a send's and the other track's stay",
-                     c.motion.count == 2u && c.motion.event[0].param == P_REV && c.motion.event[1].place == 3u &&
+        bad += check("  its motion on CUT and a live SAMPLE track's go; the send's stays",
+                     c.motion.count == 1u && c.motion.event[0].param == P_REV &&
                      motion_valid(&c.motion) && proj_ok(&c));
-        bad += check("  imported again: as it is (DRUM now)", proj_import(&d, &c, sizeof c) && !memcmp(&d, &c, sizeof d));
+        bad += check("  imported again: as it is (DRUM / PHYS now)", proj_import(&d, &c, sizeof c) && !memcmp(&d, &c, sizeof d));
 #undef PERC_OK
     }
-    {   /* GRAIN / NOISE stay; SLICE -> DRUM (eng_retire.c). Idempotent. */
+    {   /* SAMPLE and GRAIN are retired: PHYS's PIANO, FLUTE or SAX (SAMPLE's CR78 kit: DRUM), NOISE stays; SLICE ->
+         * DRUM (eng_retire.c). A GRAIN track claims the project's DELAY as a CHAIN stage at 100 % mix. Idempotent. */
         project_t a, c;
         static project_store_t st;
         uint32_t i;
@@ -1045,12 +1164,15 @@ int main(void)
         a.t[3].engine = 0;
         a.sum = proj_sum(&a);
         ok = proj_pack(&st, &a) && proj_import(&c, &st, sizeof st);
-        bad += check("FUN11 GRAIN/NOISE stay, SLICE->DRUM kit; shared LEVEL kept",
-                     ok && c.t[0].engine == ENGI_GRAIN && c.t[0].p[P_LEVEL] == 88 &&
+        bad += check("FUN11 SAMPLE/GRAIN retire to PHYS; NOISE stays, SLICE->DRUM kit; shared LEVEL kept",
+                     ok && c.t[0].engine == ENGI_PHYS && c.t[0].p[P_LEVEL] == 88 &&
                      c.t[1].engine == ENGI_NOISE && c.t[1].p[P_LEVEL] == 77 &&
                      c.t[2].engine == ENGI_DRUM && c.t[2].preset == 0u &&
                      !memcmp(&c.t[2].p[P_E0], KIT, sizeof KIT) && c.t[2].p[P_LEVEL] == 66 &&
                      c.t[3].engine == 0u && proj_ok(&c));
+        bad += check("  its delay is a CHAIN stage at 100 % mix (the owner track)",
+                     c.t[0].p[P_DLY] == 127 && c.g[G_DLYOWN] == 1 && fx_order_ok(c.t[0].fx_order) &&
+                     fx_order_has(c.t[0].fx_order, INS_DLY));
         bad += check("  imported again: as it is",
                      proj_import(&a, &c, sizeof c) && !memcmp(&a, &c, sizeof c));
     }

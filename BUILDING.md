@@ -81,7 +81,7 @@ times slower.
 `./build.sh --release 1.0` makes a release build: the package identity becomes `FM-1_4210`
 and the version string `v1.0`; the package is `build/felucca-1.0.fwsc`, and
 `build/release-1.0/` holds what a release ships: the package, the app
-(`felucca-1.0-app.bin`), `SHA256SUMS`, the sample attribution, `LICENSE`, `LICENSING.md` and
+(`felucca-1.0-app.bin`), `SHA256SUMS`, the source-recording attribution, `LICENSE`, `LICENSING.md` and
 `LICENSES/` (the package contains Apache-2.0 SDK files, so the licence texts travel with it).
 
 Build options (environment, `0` or `1`; defaults in `firmware/src/felucca.c`, `core.h` and `icons.c`):
@@ -156,13 +156,12 @@ stores, sequencer, LCD) carries LLVM's `minsize`, which is what the JieLi clang 
 while anything an interrupt can reach keeps `-Os`. That changes the **flash image only**, never RAM
 (`.data+.bss`) or the pool. `FELUCCA_SIZE=0` builds everything at `-Os` for comparison.
 
-## Samples
+## Source recordings
 
-The CC0 instrument samples that the SAMPLE engine uses are in `assets/samples-cc0/`
-(Versilian Studios, see `ATTRIBUTION.txt` there). `tools/fetch_cc0.py` downloads them
-again from the source repositories. Without that folder the build still works, with no
-instrument sets in the SAMPLE engine: they play a plain sine at the note's pitch instead, and the
-screen says NO SAMPLE.
+The CC0 recordings the PIANO, FLUTE and SAX synth models were fitted to are in `assets/samples-cc0/`
+(Versilian Studios, see `ATTRIBUTION.txt` there). `tools/fetch_cc0.py` downloads them again from the
+source repositories. They are reference material for `tools/synth/`; the firmware build does not read
+them, and the synth models play from their fitted tables (`tools/gen_synth.py`).
 
 ## Browser emulator
 
@@ -178,7 +177,7 @@ Emscripten compiles it to WebAssembly (`build/emu/felucca.wasm`, with `index.htm
 settings) in the browser, and takes a complete backup from the editor (`Import backup`): every object goes through
 the firmware's own storage code, so the emulator holds what a device would. `Export project` writes the live project
 as a project file for one of the editor's slots. Not emulated: USB (audio,
-MIDI out, the editor, updates), TRS MIDI and the user sample slots. A build of it is on the site:
+MIDI out, the editor, updates), TRS MIDI and the user wavetable slots. A build of it is on the site:
 <https://wulgaren.github.io/Araminta/webapp/try/>.
 
 Every push to `dev` also republishes a preview at <https://wulgaren.github.io/Araminta/preview/dev/>: `dev-preview.yml`

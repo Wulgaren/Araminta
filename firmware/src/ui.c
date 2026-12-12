@@ -469,11 +469,6 @@ static void ui_say(const char *a, const char *b)
 }
 
 static void ui_message(const char *s) { ui_say(s, ""); }
-/* a message led by an icon: its first byte (ui_draw.c draw_head draws the icon, then the words) */
-#define MSG_NOFILE "\x01"                      /* the no-file icon (ICON_X_NOFILE) */
-/* a missing sample (ui_input.c sample_notice): NO SAMPLE (SAMPLE NOT FOUND, the SLICES page's, is 4 px too wide
- * for the header's 130 px after the icon) */
-#define MSG_NO_SAMPLE MSG_NOFILE "NO SAMPLE"
 
 static int chain_busy(void) { return chain.running || chain.armed; }
 /* Main loop only, with interrupts enabled. PLAY may be consumed between reads;
@@ -1209,8 +1204,6 @@ static void lane_rec_watch(void)
     lane_pass = (uint8_t)on;
 }
 
-static int param_kept(uint32_t i);
-
 /* SAVE held: what the loads changed (undo.what) and the copy change places, so held again = the loads
  * again. The sound: engine, preset, its parameters (not param_kept), and any replaced kit. The pattern: steps, LEN
  * DIV SWING GATE and generator controls. The mix (LEVEL PAN MUTE) stays: no load changes it */
@@ -1346,40 +1339,10 @@ static void track_defaults_steps(track_t *t)
         step_clear(&t->step[i]);
 }
 
-/* the track's settings, not the sound's: what a sound load (factory or user preset, an engine jump,
- * CLEAR INIT) leaves alone. The mix (LEVEL, PAN, MUTE: the TRACKS faders), the arpeggiator (ARP, ARP 2),
- * the scale and key map (SCL), the sequence parameters (LEN, DIV, SWING, GATE; 1.2: QUANTIZE) and the SLICER
- * insert, which chops whatever the track plays in time with its sequencer */
-static int param_kept(uint32_t i)
-{
-    return i == P_LEVEL || i == P_PAN || i == P_MUTE || (i >= P_AMODE && i <= P_SGATE) ||
-           (i >= P_SLCR && i <= P_SLDEPTH) || i == P_CHRD || i == P_VOIC || i == P_SQNT;
-}
+/* SAVE held: the track's settings, not the sound's: what a sound load (factory or user preset, an engine jump,
+ * CLEAR INIT) leaves alone (core.h param_kept: the mix, the arpeggiator, the scale and key map, the sequence
+ * parameters and the SLICER, which chops whatever the track plays in time with its sequencer) */
 
-/* browsing: SAMPLE aliases (TRANH, PERC) are skipped; they still load as their original (SMP_SET_ORIG) */
-static uint32_t preset_orig(const engine_t *e, uint32_t k)
-{
-    return e->presets == SMP_PRESET_TABLE && k < SMP_NSETS ? SMP_SET_ORIG[k] : k;
-}
-/* the presets of engine e that browsing shows before preset k (k = npresets: all of them) */
-static uint32_t preset_rank(const engine_t *e, uint32_t k)
-{
-    uint32_t i, n = 0;
-    if (e->presets != SMP_PRESET_TABLE)
-        return k;
-    for (i = 0; i < k && i < e->npresets; i++)
-        n += preset_orig(e, i) == i;
-    return n;
-}
-#define preset_shown(e) (ENGINES[e]->npresets - (ENGINES[e]->presets == SMP_PRESET_TABLE ? SMP_NALIAS : 0u))
-/* the index of engine e's n-th preset that browsing shows (n < preset_shown(e)), the aliases skipped */
-static uint32_t preset_nth(uint32_t e, uint32_t n)
-{
-    uint32_t k;
-    for (k = 0; preset_orig(ENGINES[e], k) != k || n--; k++)
-        ;
-    return k;
-}
 
 static void set_engine_of(track_t *t, uint32_t ei);
 /* preset pi of the engine the track asked for: the sound only (not the steps, not param_kept) */
@@ -1387,11 +1350,6 @@ static void apply_preset_to(track_t *t, uint32_t pi)
 {
     const engine_t *e = ENGINES[t->eng_req % NENGINES];
     uint32_t i;
-    /* SAMPLE preset 4 was PERC (GM kit): load as DRUM (core.h drum_from_perc), not PIANO */
-    if (t->eng_req % NENGINES == ENGI_SAMPLE && pi % (e->npresets ? e->npresets : 1u) == SMP_SET_PERC) {
-        set_engine_of(t, ENGI_DRUM);
-        return;
-    }
     if (eng_retired(t->eng_req % NENGINES)) {
         set_engine_of(t, eng_play_as(t->eng_req % NENGINES));
         return;
@@ -1405,7 +1363,7 @@ static void apply_preset_to(track_t *t, uint32_t pi)
         load_end(t);
         return;
     }
-    pi = preset_orig(e, pi % e->npresets);
+    pi %= e->npresets;
     t->preset = (uint8_t)pi;
     for (i = 0; i < P_E0; i++)                        /* the rest of the sound to its defaults: a preset */
         if (!param_kept(i))                           /* sounds the same after any edit */
@@ -1489,7 +1447,7 @@ static void apply_preset(uint32_t pi)                 /* the selected track's so
 static void set_engine(uint32_t ei) { set_engine_of(TSEL, ei); }
 
 /* MIDI Program Change (1.5.1, #179 by renebohne): program n on track t, as the PRESETS list numbers the engine's sounds
- * from 0: its n-th preset, the aliases skipped (preset_orig), loaded as from there (the track's own settings kept, one
+ * from 0: its n-th preset, loaded as from there (the track's own settings kept, one
  * undo for a run of them). DRUM-X: its factory presets (the knobs; the kit stays, as in JIANT: browsing loads kits). FM6: its presets
  * (F1..F16), then the voice bank's B1..B32 through SLOT as the knob loads them (fm6_poll; the rest of the sound stays),
  * an empty one ignored. A program past the last is ignored, not wrapped: a number is always the same sound */
@@ -1498,13 +1456,13 @@ static volatile int8_t *const cc_step = ui.cc_step;   /* midi_control.c cc_step:
 static void midi_pc_load(track_t *t, uint32_t n)
 {
     uint32_t e = t->eng_req % NENGINES;
-    if (n >= preset_shown(e)) {
-        int32_t s = (int32_t)(FM6_OWN + 1u + n - preset_shown(e));
+    if (n >= ENGINES[e]->npresets) {
+        int32_t s = (int32_t)(FM6_OWN + 1u + n - ENGINES[e]->npresets);
         if (e == ENGI_FM6 && fm6_bank_slot(s) >= 0 && fm6_slot_ok(s))
             t->p[P_E7] = (int16_t)s;
         return;
     }
-    apply_preset_to(t, preset_nth(e, n));
+    apply_preset_to(t, n);
 }
 static void midi_pc_poll(void)                       /* main loop (ui_input) */
 {
@@ -1624,8 +1582,8 @@ static uint32_t preset_all_pos(uint32_t *total)          /* list index of the se
     for (r = 0; r < NENG_SHOWN; r++) {                  /* (engines.c ENGINE_ORDER) */
         const engine_t *en = ENGINES[e = eng_vis(r)];
         if (e == TSEL->eng_req && !TSEL->user)
-            cur = n + preset_rank(en, preset_orig(en, TSEL->preset % (en->npresets ? en->npresets : 1u)));
-        n += preset_shown(e);
+            cur = n + TSEL->preset % (en->npresets ? en->npresets : 1u);
+        n += ENGINES[e]->npresets;
     }
     if (user_of(TSEL) < UP_SLOTS)
         cur = n + up_rank(user_of(TSEL));
@@ -1637,11 +1595,11 @@ static uint32_t preset_all_pos(uint32_t *total)          /* list index of the se
 static uint32_t preset_all_at(uint32_t n, uint32_t *k)
 {
     uint32_t e = 0, r;
-    for (r = 0; r < NENG_SHOWN && n >= preset_shown(eng_vis(r)); r++)
-        n -= preset_shown(eng_vis(r));
+    for (r = 0; r < NENG_SHOWN && n >= ENGINES[eng_vis(r)]->npresets; r++)
+        n -= ENGINES[eng_vis(r)]->npresets;
     if (r < NENG_SHOWN) {
         e = eng_vis(r);
-        *k = preset_nth(e, n);
+        *k = n;
         return e;
     }
     *k = up_nth(n);
@@ -1757,9 +1715,8 @@ static void preset_go(uint32_t n)                    /* load list index n into t
 static uint32_t eng_list_pos(uint32_t *total)
 {
     const engine_t *en = ENGINES[TSEL->eng_req % NENGINES];
-    uint32_t e = TSEL->eng_req % NENGINES, np = preset_shown(e), u = user_of(TSEL), k, n = 0;
-    uint32_t cur = np ? preset_rank(en, preset_orig(en, TSEL->preset % en->npresets)) : 0u;   /* (#124: the aliases
-                                        * skipped, as on PRESETS: SAMPLE 1 loads as 0, so counting it stuck KNOB 2) */
+    uint32_t e = TSEL->eng_req % NENGINES, np = ENGINES[e]->npresets, u = user_of(TSEL), k, n = 0;
+    uint32_t cur = np ? TSEL->preset % en->npresets : 0u;
     for (k = 0; k < UP_SLOTS; k++)
         if (up_used(k) && up_engine(k) == e) {
             if (k == u)
@@ -1772,12 +1729,12 @@ static uint32_t eng_list_pos(uint32_t *total)
 
 static void eng_list_step(int32_t direction)         /* the next / previous sound of the engine (wraps) */
 {
-    uint32_t total, cur = eng_list_pos(&total), e = TSEL->eng_req % NENGINES, np = preset_shown(e), k, n;
+    uint32_t total, cur = eng_list_pos(&total), e = TSEL->eng_req % NENGINES, np = ENGINES[e]->npresets, k, n;
     if (total < 2u)
         return;
     n = (cur + (direction > 0 ? 1u : total - 1u)) % total;
     if (n < np) {
-        apply_preset(preset_nth(e, n));
+        apply_preset(n);
     } else {
         n -= np;
         for (k = 0; k < UP_SLOTS; k++)

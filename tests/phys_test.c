@@ -27,7 +27,7 @@
 #endif
 
 static int fails;
-static const char *const MN[PM_COUNT] = {"MODAL", "STRING", "MEMB", "SYMP", "BOWED"};
+static const char *const MN[PM_COUNT] = {"MODAL", "STRING", "MEMB", "SYMP", "BOWED", "PIANO", "FLUTE", "SAX"};
 
 /* ------------------------------------------------------------ stability --- */
 typedef struct { int32_t peak; int64_t sum; uint32_t n, clamp; int32_t tail; } st_t;
@@ -74,6 +74,12 @@ static void stab_render(uint32_t md, uint32_t note, const int32_t *q, uint32_t n
             px_string_block(&B, &S.u.s, f0, q[0], q[1], q[2], q[4], q[5], q[3]);
             px_string_excite(&B, &S.u.s, ax, CTL);
             px_string_run(&B, &S.u.s, ax, y, CTL);
+        } else if (md >= PM_PIANO) {                 /* NOIS TONE RING VIB ACC SCOOP EXC */
+            px_add_blk_t B;
+            px_add_block(&B, &S.u.a, md - PM_PIANO, note, f0, (int32_t)(q[0] >> 9), (int32_t)(q[1] >> 9),
+                         (int32_t)(q[2] >> 9), (int32_t)(q[5] >> 9), (int32_t)(q[4] >> 9),
+                         (int32_t)(q[3] >> 9), (int32_t)(q[6] >> 9), 0, 100, CTL);
+            px_add_run(&B, &S.u.a, y, ax, CTL);
         } else {
             px_string_blk_t B;
             px_string_block(&B, &S.u.y.s, f0, q[5] ? 0 : 16384, q[1], q[2], q[4], 0, 0);
@@ -125,7 +131,9 @@ static void stability(void)
                                 if (note >= 24u && llabs(r.sum / (int64_t)r.n) > r.peak / 50 + 64)
                                     snprintf(why + strlen(why), sizeof why - strlen(why), " DC %.4f (peak %.3f);",
                                              (double)(r.sum / (int64_t)r.n) / 1048576.0, r.peak / 1048576.0);
-                                if (note >= 48u && !c && (!e || md >= PM_MEMB) && r.tail * (md == PM_SYMP ? 5 : 10) > r.peak && r.tail > 64)
+                                /* (PIANO / FLUTE / SAX: the flute and sax loops sustain by design) */
+                                if (note >= 48u && !c && md < PM_PIANO && (!e || md >= PM_MEMB) &&
+                                    r.tail * (md == PM_SYMP ? 5 : 10) > r.peak && r.tail > 64)
                                     snprintf(why + strlen(why), sizeof why - strlen(why), " not decayed (tail %.4f of %.4f);",
                                              r.tail / 1048576.0, r.peak / 1048576.0);
                                 if (why[0]) {
@@ -150,6 +158,199 @@ static uint32_t preset_of(uint32_t md)
         if ((uint32_t)ENG_PHYS.presets[i].e[0] == md)
             return i;
     return 0;
+}
+
+static uint32_t preset_by_name(const char *name)
+{
+    uint32_t i;
+    for (i = 0; i < ENG_PHYS.npresets; i++)
+        if (!strcmp(ENG_PHYS.presets[i].name, name))
+            return i;
+    return 0;
+}
+
+/* ------------------------------------------------- additive: pitch, table --- */
+/* one model straight from the tables (phys_render's DSP, no voice gain, FX or ADSR) into out Q20 */
+static void add_render(uint32_t md, uint32_t note, const int16_t *e, uint32_t vel, uint32_t frames, int32_t *out)
+{
+    static px_add_t A;
+    uint32_t i, k, f0 = pitch_inc(note * 16u > 2047u ? 2047u : note * 16u);
+    int32_t y[CTL], ax[CTL];
+    px_add_init(&A, 0x13579u + note * 7u + md);
+    for (i = 0; i < frames; i += CTL) {
+        px_add_blk_t B;
+        px_add_block(&B, &A, md - PM_PIANO, note, f0, e[1], e[2], e[3], e[4], e[5], e[6], e[7], 0, vel,
+                     CTL);
+        px_add_run(&B, &A, y, ax, CTL);
+        for (k = 0; k < CTL; k++)
+            out[i + k] = y[k];
+    }
+}
+
+/* The fit's phase-offset curves move the partials' instantaneous frequency by several Hz (keys.py adds
+ * shift(age) to 2 pi t hz), so a plain DFT peak reads both the amplitude and the pitch wrong. Demodulate by
+ * the table's own offset first: z = x exp(-i shift(age)), then the partial is a clean tone at its nominal
+ * frequency. The age follows the reference's speed and loop; the flute's per-wrap phase continuation is
+ * not needed in these windows (the age stays below loop_b). */
+static void demod(const int32_t *x, uint32_t n, const syn_voice_t *V, const syn_zone_t *Z, uint32_t p,
+                  double speed, uint32_t start, double *zr, double *zi, double *wsum)
+{
+    uint32_t i;
+    *wsum = 0.0;
+    for (i = 0; i < n; i++) {
+        double t = (double)(start + i) / FS, age = t * speed * 1000.0, win, shift;
+        uint32_t k, fr;
+        int32_t ph;
+        if (V->loop_b_ms) {
+            double lb = (double)V->loop_b_ms, per = (double)(V->loop_b_ms - V->loop_a_ms);
+            while (age >= lb)
+                age -= per;
+        } else {
+            double last = (double)V->knot_ms[V->nknot - 1u];
+            if (age > last)
+                age = last;
+        }
+        px_add_at(V, (uint32_t)(age * 65536.0 + 0.5), &k, &fr);
+        ph = px_add_lerp16(Z->ph, V->nknot, p, k, fr);
+        shift = 2.0 * M_PI * (double)ph / 4096.0;
+        win = 0.5 - 0.5 * cos(2.0 * M_PI * (double)i / (double)(n - 1u));
+        zr[i] = win * (double)x[start + i] * cos(shift);
+        zi[i] = -win * (double)x[start + i] * sin(shift);
+        *wsum += win;
+    }
+}
+
+/* amplitude of the tone at f in a demodulated window (complex Goertzel), scaled like the signal */
+static double zmag(const double *zr, const double *zi, uint32_t n, double f, double wsum)
+{
+    double w = 2.0 * M_PI * f / FS, c = 2.0 * cos(w), s1r = 0.0, s1i = 0.0, s2r = 0.0, s2i = 0.0;
+    double re, im;
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        double s0r = zr[i] + c * s1r - s2r, s0i = zi[i] + c * s1i - s2i;
+        s2r = s1r;
+        s1r = s0r;
+        s2i = s1i;
+        s1i = s0i;
+    }
+    re = s1r - cos(w) * s2r - sin(w) * s2i;
+    im = s1i - cos(w) * s2i + sin(w) * s2r;
+    return 2.0 * sqrt(re * re + im * im) / wsum;
+}
+
+/* 1. pitch: PIANO / FLUTE / SAX at each zone root and at root + 5 semitones, VIB and SCOOP 0, within 3 cents */
+static void pitch_test(void)
+{
+    uint32_t md, zi, oi, bad = 0, cases = 0, frames = (FS * 3u / 5u) / CTL * CTL;
+    int32_t *buf = malloc(frames * sizeof(int32_t));
+    uint32_t a = FS * 12u / 100u, len = FS * 2u / 5u;
+    double *zr = malloc(4u * len * sizeof(double)), *zi2 = malloc(4u * len * sizeof(double));
+    double wsum[4];
+    for (md = PM_PIANO; md < PM_COUNT; md++) {
+        const syn_voice_t *V = md == PM_PIANO ? &SYN_PIANO : md == PM_FLUTE ? &SYN_FLUTE : &SYN_SAX;
+        int16_t e[8];
+        uint32_t i;
+        for (i = 0; i < 8u; i++)
+            e[i] = ENG_PHYS.presets[preset_of(md)].e[i];
+        e[1] = 0;                                       /* NOIS */
+        e[4] = 0;                                       /* VIB */
+        e[5] = 0;                                       /* ACC */
+        e[6] = 0;                                       /* SCOOP */
+        e[7] = 0;                                       /* EXC */
+        for (zi = 0; zi < V->nzone; zi++)
+            for (oi = 0; oi < 2u; oi++) {
+                uint32_t note = (uint32_t)V->zone[zi].root + (oi ? 5u : 0u);
+                double target = 440.0 * pow(2.0, ((double)note - 69.0) / 12.0);
+                const syn_zone_t *Z = &V->zone[zi];
+                double ratio = pow(2.0, ((double)note - (double)Z->root) / 12.0);
+                double speed = md == PM_SAX ? ratio : floor(256.0 * ratio) / 256.0;
+                double best = -1.0, bestc = 0.0, cents;
+                uint32_t j, p, np = Z->npart < 4u ? Z->npart : 4u;
+                if (note > 127u)
+                    continue;
+                add_render(md, note, e, 100, frames, buf);
+                for (p = 0; p < np; p++)
+                    demod(buf, len, V, Z, p, speed, a, zr + p * len, zi2 + p * len, &wsum[p]);
+                /* the fitted fundamental can be far below the second partial (piano low zones), so the
+                 * common pitch is the sum of the first partials' projections, not the fundamental alone */
+                for (j = 0; j <= 100u; j++) {
+                    double c = -5.0 + 10.0 * (double)j / 100.0, sum = 0.0;
+                    for (p = 0; p < np; p++) {
+                        double f = target * (double)Z->hz_q8[p] / (double)Z->hz_q8[0] *
+                                   pow(2.0, c / 1200.0);
+                        double m = zmag(zr + p * len, zi2 + p * len, len, f, wsum[p]);
+                        sum += m * m;
+                    }
+                    if (sum > best) {
+                        best = sum;
+                        bestc = c;
+                    }
+                }
+                cents = bestc;
+                cases++;
+                if (fabs(cents) > 3.0) {
+                    bad++;
+                    printf("phys_test: PITCH FAIL %s note %u: %+.2f cents\n", MN[md], note, cents);
+                }
+            }
+    }
+    printf("phys_test: pitch (%u zone roots and +5 semitones, VIB/SCOOP 0): %s\n", cases, bad ? "FAIL" : "ok");
+    fails += bad != 0;
+    free(buf);
+    free(zr);
+    free(zi2);
+}
+
+/* 2. table: at each zone root, the first four partials over 80..180 ms against the table at 130 ms (NOIS 0) */
+static void table_test(void)
+{
+    uint32_t md, zi, bad = 0, cases = 0, frames = (FS * 3u / 10u) / CTL * CTL;
+    int32_t *buf = malloc(frames * sizeof(int32_t));
+    uint32_t a = FS * 8u / 100u, len = FS / 10u;
+    double *zr = malloc(len * sizeof(double)), *zi2 = malloc(len * sizeof(double));
+    for (md = PM_PIANO; md < PM_COUNT; md++) {
+        const syn_voice_t *V = md == PM_PIANO ? &SYN_PIANO : md == PM_FLUTE ? &SYN_FLUTE : &SYN_SAX;
+        int16_t e[8];
+        uint32_t i;
+        for (i = 0; i < 8u; i++)
+            e[i] = ENG_PHYS.presets[preset_of(md)].e[i];
+        e[1] = 0;                                       /* NOIS */
+        e[5] = 0;                                       /* ACC (velocity brightness, not the table) */
+        for (zi = 0; zi < V->nzone; zi++) {
+            const syn_zone_t *Z = &V->zone[zi];
+            uint32_t note = Z->root, k, fr, p, np = Z->npart < 4u ? Z->npart : 4u;
+            double target = 440.0 * pow(2.0, ((double)note - 69.0) / 12.0);
+            double meas[4], ref[4];
+            add_render(md, note, e, 100, frames, buf);
+            px_add_at(V, 130u << 16, &k, &fr);
+            for (p = 0; p < np; p++) {
+                double wsum;
+                int32_t lv = Z->lvl[p * V->nknot + k];   /* 130 ms is a knot (fr 0) */
+                double hz = target * (double)Z->hz_q8[p] / (double)Z->hz_q8[0];
+                demod(buf, len, V, Z, p, 1.0, a, zr, zi2, &wsum);
+                meas[p] = zmag(zr, zi2, len, hz, wsum);
+                ref[p] = lv;                             /* level code; the ratio follows below */
+            }
+            for (p = 1; p < np && ref[0] > 0; p++) {
+                double rel, exp_db;
+                if (ref[p] <= 0 || ref[p] - ref[0] < -64)
+                    continue;                            /* inaudible / silent: nothing to measure */
+                rel = 20.0 * log10((meas[p] + 1e-9) / (meas[0] + 1e-9));
+                exp_db = (ref[p] - ref[0]) * (20.0 * log10(2.0) / 16.0);
+                cases++;
+                if (fabs(rel - exp_db) > 1.5) {
+                    bad++;
+                    printf("phys_test: TABLE FAIL %s root %u partial %u: %.2f dB vs %.2f dB\n", MN[md], note,
+                           p + 1u, rel, exp_db);
+                }
+            }
+        }
+    }
+    printf("phys_test: table (first 4 partials at each zone root, 80..180 ms): %s\n", bad ? "FAIL" : "ok");
+    fails += bad != 0;
+    free(buf);
+    free(zr);
+    free(zi2);
 }
 
 /* the whole engine (phys_note_on / phys_render through voice.c): every parameter and the pitch swept, a new
@@ -264,6 +465,10 @@ static void cost(void)
         {"SYMP, 3 sympathetic strings", PM_SYMP, {PM_SYMP, 64, 127, 127, 127, 127, 0, 127}},
         {"SYMP, curved bridge", PM_SYMP, {PM_SYMP, 127, 127, 127, 127, 127, 127, 127}},
         {"BOWED, body, rosin", PM_BOW, {PM_BOW, 127, 127, 127, 127, 127, 127, 127}},
+        /* PIANO / FLUTE / SAX: NOIS 127, 8 notes asked -> the lowest zones, the most partials */
+        {"PIANO, 21 partials, noise", PM_PIANO, {PM_PIANO, 127, 64, 64, 0, 0, 0, 0}},
+        {"FLUTE, 12 partials, noise", PM_FLUTE, {PM_FLUTE, 127, 64, 64, 0, 0, 0, 0}},
+        {"SAX, 32 partials, noise", PM_SAX, {PM_SAX, 127, 64, 64, 0, 0, 0, 0}},
     };
     uint32_t i, ok = 1;
     double idle = cpu(0, 0, 0, 0), wire = cpu(2, 5, 0, 8) - idle, worst = 0, modal = 0;
@@ -313,8 +518,9 @@ static void demo_write(const char *dir, const char *name, uint32_t secs, void (*
     fclose(w);
 }
 
-/* a phrase per preset: (time in 1/8 s, note, length in 1/8 s, velocity); chords share a time */
-#define NPHRASE 13
+/* a phrase per preset: (time in 1/8 s, note, length in 1/8 s, velocity); chords share a time.
+ * PHRASE_DIV 2 means the row is on a 1/16 s grid (the additive phrases, so 0.4375 s is 7 steps). */
+#define NPHRASE 16
 static const uint8_t PHRASE[NPHRASE][24][4] = {
     {{0, 84, 6, 110}, {6, 91, 6, 80}, {12, 96, 6, 100}, {20, 88, 8, 70}, {28, 79, 10, 110}, {29, 86, 10, 90},
      {30, 91, 10, 90}, {44, 84, 12, 120}},                                                  /* BELL TREE */
@@ -350,22 +556,61 @@ static const uint8_t PHRASE[NPHRASE][24][4] = {
      {16, 50, 5, 112}, {16, 62, 5, 106}, {16, 66, 5, 100}, {24, 43, 5, 116}, {24, 55, 5, 110}, {24, 67, 5, 104},
      {32, 48, 2, 102}, {34, 55, 2, 92}, {36, 60, 2, 102}, {38, 64, 2, 92}, {40, 67, 4, 112}},
                                                                                             /* ACOUSTIC GTR */
+    /* 1/16 s grid: keys.py / tenor.py, one note every 0.5 s from 0.125 s, held 0.4375 s (the last 1 s) */
+    {{2, 48, 7, 100}, {10, 55, 7, 80}, {18, 60, 7, 95}, {26, 64, 7, 87}, {34, 67, 7, 108}, {42, 60, 16, 95}},
+                                                                                            /* PIANO */
+    {{2, 72, 7, 100}, {10, 76, 7, 80}, {18, 79, 7, 95}, {26, 77, 7, 87}, {34, 74, 7, 108}, {42, 72, 16, 95}},
+                                                                                            /* FLUTE */
+    {{2, 53, 7, 100}, {10, 57, 7, 80}, {18, 60, 7, 95}, {26, 63, 7, 87}, {34, 60, 7, 108}, {42, 53, 16, 95}},
+                                                                                            /* SAX */
 };
+static const uint8_t PHRASE_DIV[NPHRASE] = {[13] = 2, [14] = 2, [15] = 2};
 static void play_preset(uint32_t f, uint32_t pi)
 {
-    uint32_t k;
+    uint32_t k, step = FS / (8u * (PHRASE_DIV[pi] ? PHRASE_DIV[pi] : 1u));
     if (!f) {
         host_tracks_init();
         host_preset(&trk[0], 9, pi);
     }
-    if (f % (FS / 8u) >= CTL)
+    if (f % step >= CTL)
         return;
     for (k = 0; k < 24u && PHRASE[pi][k][3]; k++) {
-        uint32_t t = PHRASE[pi][k][0] * (FS / 8u);
-        if (f / (FS / 8u) == PHRASE[pi][k][0] && f >= t)
+        uint32_t t = PHRASE[pi][k][0] * step;
+        if (f / step == PHRASE[pi][k][0] && f >= t)
             trk_note_on(&trk[0], PHRASE[pi][k][1], PHRASE[pi][k][3]);
-        if (f / (FS / 8u) == (uint32_t)PHRASE[pi][k][0] + PHRASE[pi][k][2])
+        if (f / step == (uint32_t)PHRASE[pi][k][0] + PHRASE[pi][k][2])
             trk_note_off(&trk[0], PHRASE[pi][k][1]);
+    }
+}
+
+/* tenor.py's solo event list: (start ms, length ms, note, velocity), played legato on the SAX preset */
+static const struct { uint16_t ms, len; uint8_t note, vel; } SAX_SOLO[] = {
+    {100, 420, 53, 79}, {495, 210, 56, 86}, {690, 815, 58, 98}, {1610, 280, 60, 74},
+    {1870, 195, 61, 83}, {2050, 230, 60, 87}, {2265, 915, 58, 100}, {3490, 145, 53, 78},
+    {3650, 185, 56, 88}, {3850, 250, 58, 105}, {4075, 330, 61, 109}, {4390, 830, 65, 112},
+    {5330, 410, 63, 83}, {5710, 200, 61, 90}, {5900, 205, 60, 88}, {6080, 1450, 58, 95},
+};
+static void play_sax_solo(uint32_t f, uint32_t arg)
+{
+    uint32_t i, n = NELEM(SAX_SOLO), ms = FS / 1000u;
+    (void)arg;
+    if (!f) {
+        host_tracks_init();
+        host_preset(&trk[0], 9, preset_by_name("SAX"));
+        trk[0].p[P_SUS] = 127;
+    }
+    for (i = 0; i < n; i++) {                           /* the next note first: legato keeps the old one */
+        uint32_t s = SAX_SOLO[i].ms * ms;
+        if (f <= s && s < f + CTL)
+            trk_note_on(&trk[0], SAX_SOLO[i].note, SAX_SOLO[i].vel);
+    }
+    for (i = 0; i < n; i++) {
+        uint32_t e = (SAX_SOLO[i].ms + SAX_SOLO[i].len) * ms;
+        uint32_t nx = (i + 1u < n ? SAX_SOLO[i + 1u].ms : 8000u) * ms;
+        if (e > nx)
+            e = nx;                                     /* a joined note lasts until the next one */
+        if (f <= e && e < f + CTL)
+            trk_note_off(&trk[0], SAX_SOLO[i].note);
     }
 }
 /* a model's defaults (edit[] def) over C1 .. C7: a note every 0.6 s, one octave apart */
@@ -388,7 +633,8 @@ static void play_model(uint32_t f, uint32_t md)
 
 static void demos(const char *dir)
 {
-    static const char *const MD[PM_COUNT] = {"model_modal", "model_string", "model_memb", "model_symp", "model_bowed"};
+    static const char *const MD[PM_COUNT] = {"model_modal", "model_string", "model_memb", "model_symp", "model_bowed",
+                                             "model_piano", "model_flute", "model_sax"};
     uint32_t i;
     char name[64];
     for (i = 0; i < ENG_PHYS.npresets && i < NPHRASE; i++) {
@@ -400,6 +646,7 @@ static void demos(const char *dir)
     }
     for (i = 0; i < PM_COUNT; i++)
         demo_write(dir, MD[i], 5, play_model, i);
+    demo_write(dir, "sax_solo", 8, play_sax_solo, 0);
     printf("phys_test: demos in %s: %u presets, %u models\n", dir, ENG_PHYS.npresets, (uint32_t)PM_COUNT);
 }
 
@@ -412,6 +659,8 @@ int main(int argc, char **argv)
     if (!getenv("NOCOST"))
         cost();                                         /* first: its children start from a clean state */
     stability();
+    pitch_test();
+    table_test();
     torture();
     if (argc > 1)
         demos(argv[1]);

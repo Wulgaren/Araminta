@@ -2798,11 +2798,10 @@ static __attribute__((noinline)) int32_t duck_ramp(int32_t lvl, int32_t *dl)
     *dl = ((((lvl * (duck_g1 >> 3)) >> 12) << 8) - l0) >> CTL_LOG2;
     return l0;
 }
-/* the sidechain ducks the other parts: a kit track (DRUM-X, a SAMPLE kit) is never ducked by its own kick */
+/* the sidechain ducks the other parts: a kit track (DRUM-X) is never ducked by its own kick */
 static int duck_own_kit(const track_t *t)
 {
-    const engine_t *e = ENGINES[t->engine];
-    return e == &ENG_DRUM || (e == &ENG_SAMPLE && AUDIO_FAR(smp_is_kit)(t));
+    return ENGINES[t->engine] == &ENG_DRUM;
 }
 
 /* SPREAD (#148): a POLY or UNISON part whose SPRD is above 0. Its voices start left and right of PAN in turn (voice.c

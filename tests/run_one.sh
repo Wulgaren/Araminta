@@ -24,6 +24,7 @@ Targets for the edit loop (not the final gate):
   ui_render   UI draw / layout lint                          tests/ui_render.c
   editor      editor protocol and MENU settings              tests/editor_test.c
   project     project formats and migration                  tests/project_test.c
+  drum        DRUM-X voices, kit, keys, cost, demos            tests/drum_test.c
   param       parameter contract                             tests/param_contract_test.c
   sound15     ANALOG filter TYPE and ENV SYNC                tests/sound15_test.c
   inschain    insert chain order, MIX 0 bypass, migration    tests/inschain_test.c
@@ -96,6 +97,13 @@ do_project() {
     compile project "$OUT/project_test" tests/project_test.c \
         -w -Ibuild/gen -Ifirmware/src -lm || return 1
     run_bin project "$OUT/project_test"
+}
+
+do_drum() {
+    compile drum "$OUT/drum_test" tests/drum_test.c \
+        -O2 -w -Ibuild/gen -Ifirmware/src -lm || return 1
+    mkdir -p build/drum_demo || return 1
+    run_bin drum "$OUT/drum_test" build/drum_demo
 }
 
 do_param() {
@@ -201,6 +209,7 @@ run_target() {
         ui_render) do_ui_render ;;
         editor) do_editor ;;
         project) do_project ;;
+        drum) do_drum ;;
         param) do_param ;;
         sound15) do_sound15 ;;
         inschain) do_inschain ;;
@@ -225,7 +234,7 @@ fi
 need_tables=0
 for t in "$@"; do
     case $t in
-        motion|ui|ui_render|editor|project|param|sound15|inschain|fxroute|pfxclock|perform|punch|laws|laws-emu|regress|target_budget|web) need_tables=1 ;;
+        motion|ui|ui_render|editor|project|drum|param|sound15|inschain|fxroute|pfxclock|perform|punch|laws|laws-emu|regress|target_budget|web) need_tables=1 ;;
         flash|all|list) ;;
         *)
             usage >&2
