@@ -57,9 +57,10 @@
 enum { PM_MODAL, PM_STRING, PM_MEMB, PM_SYMP, PM_BOW, PM_PIANO, PM_FLUTE, PM_SAX, PM_COUNT };
 #define PHYS_POLY 3
 /* output: model 1.0 -> this (VOICE_FS scale), then a soft knee; per model (a strike of all the modes in
- * phase peaks high but is short). PIANO / FLUTE / SAX, C4 at velocity 100 through the track, peak / rms over
- * 0.1..0.9 s: VIOLA 14056 / 1960, PIANO 17046 / 1886, FLUTE 22912 / 4972, SAX 23032 / 6844 */
-static const int32_t PHYS_GAIN[PM_COUNT] = {28000, 12000, 90000, 12000, 28000, 12000, 19500, 12000};
+ * phase peaks high but is short). C4 at velocity 100 through the track, peak / rms over 0.1..0.9 s: VIOLA
+ * 14056 / 1960, PIANO 17046 / 1886, FLUTE 16214 / 3519, SAX 16315 / 4848 (FLUTE / SAX scaled from the
+ * measured 22912 / 4972 and 23032 / 6844 of their earlier gains) */
+static const int32_t PHYS_GAIN[PM_COUNT] = {28000, 12000, 90000, 12000, 28000, 12000, 13800, 8500};
 
 typedef struct {
     uint8_t model;               /* PM_* the state belongs to */
