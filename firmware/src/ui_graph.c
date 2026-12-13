@@ -1120,6 +1120,12 @@ static uint32_t graph_signature(void)
             h = (h ^ pr_held()) * 16777619u;
         }
     }
+    if (pg->graph == GR_SONG) {                      /* the song, its section, track and entry cursor */
+        h = fnv(h, &arr, sizeof arr);
+        h = fnv(h, &arr_ui_sec, 1);
+        h = fnv(h, &arr_ui_trk, 1);
+        h = fnv(h, &arr_ui_ent, 1);
+    }
     return h;
 }
 /* 4-letter engine tags of the preset list */
@@ -1459,6 +1465,78 @@ static void graph_events(void)
             GFX_HOOK_ALIGN(0, y, 0, y + 16, AL_V, "list row text centred up/down");
             cv_free_text(EV_NX, y + LIST_TY, &AF_M, nm, sel ? T_INK : T_TEXT, bg, x - 8 - EV_NX);
         }
+    }
+}
+/* SONG (GLO 2/2): the selected section as a proportional timeline. A header ("SEC 1/2" left, "N STEPS" right),
+ * then a lane per track: its name, and its list as blocks as wide as each entry lasts (a sequence RAISE with its
+ * number, a pause SURF outlined MID and named "-n"), the cursor entry THEME outlined ACCENT; the empty track keeps
+ * a RAISE guide, the append point (cursor at ADD) a 1 px ACCENT tick. */
+static void graph_song(void)
+{
+    int32_t gh = (int32_t)graph_h(), x0 = 32, x1 = 228, lane_h = (gh - 17 - 3 - 3 * 3) / 4, t, i, px;
+    uint32_t sec = arr_ui_sec, curtrk = arr_ui_trk, total = arr_sec_steps(sec);
+    uint64_t total_time = arr_sec_time(sec);
+    char b[16];
+    px = cv_text_on(10, 3, &AF_S, "SEC ", T_MID, T_SURF);
+    fmt_int(b, (int32_t)sec + 1);
+    px = cv_text_on(px, 3, &AF_S, b, T_TEXT, T_SURF);
+    b[0] = '/';
+    fmt_int(b + 1, (int32_t)arr.nsec);
+    cv_text_on(px, 3, &AF_S, b, T_MID, T_SURF);
+    fmt_int(b, (int32_t)total);
+    str_cpy(b + str_len(b), " STEPS", sizeof b - str_len(b));
+    cv_text_r(228, 3, &AF_S, b, T_DIM, T_SURF);
+    for (t = 0; t < (int32_t)NTRK; t++) {
+        int32_t ly = 17 + t * (lane_h + 3), x = x0, n = (int32_t)arr_list_n(sec, (uint32_t)t);
+        int32_t cur = (uint32_t)t == curtrk ? (int32_t)arr_ui_ent : -1;   /* (the cursor draws on its track only) */
+        uint64_t unit = (uint64_t)div_samples((uint32_t)trk[(uint32_t)t].p[P_SDIV]);
+        b[0] = 'T';
+        b[1] = (char)('1' + t);
+        b[2] = 0;
+        GFX_HOOK_ALIGN(0, ly, 0, ly + lane_h, AL_V, "song track label centred up/down");
+        cv_text_on(10, ly + CAP_IN(S, lane_h), &AF_S, b, (uint32_t)t == curtrk ? T_ACCENT : T_DIM, T_SURF);
+        cv_rect(x0, ly + lane_h, x1 - x0, 1, T_RAISE);
+        if (!n) {
+            if (lane_h >= AF_S.asc) {
+                GFX_HOOK_ALIGN(0, ly, 0, ly + lane_h, AL_V, "song silent label centred up/down");
+                cv_text_on(x0 + 2, ly + CAP_IN(S, lane_h), &AF_S, "SILENT", T_DIM, T_SURF);
+            }
+            if (cur == n)                              /* the empty list's append point */
+                cv_rect(x0, ly, 1, lane_h, T_ACCENT);
+            continue;
+        }
+        for (i = 0; i < n; i++) {
+            uint32_t e = arr_entry(&arr.sec[sec][(uint32_t)t], (uint32_t)i);
+            uint64_t et = (uint64_t)arr_ent_len(sec, (uint32_t)t, (uint32_t)i) * unit;
+            int32_t w = (int32_t)(et * (uint64_t)(x1 - x0) / total_time), bw, tw;
+            uint16_t fill = i == cur ? T_THEME : e >= PB_N ? T_SURF : T_RAISE;
+            uint16_t lc = i == cur ? T_INK : e >= PB_N ? T_DIM : T_TEXT;
+            if (w < 1)
+                w = 1;
+            if (x + w > x1)
+                w = x1 - x;
+            bw = w > 1 ? w - 1 : 1;
+            cv_rect(x, ly, bw, lane_h, fill);
+            if (i == cur)
+                cv_frame(x, ly, bw, lane_h, T_ACCENT);
+            else if (e >= PB_N)
+                cv_frame(x, ly, bw, lane_h, T_MID);
+            if (e < PB_N) {
+                b[0] = (char)('1' + e);
+                b[1] = 0;
+            } else {
+                b[0] = '-';
+                fmt_int(b + 1, (int32_t)ARR_PAUSE[e - PB_N]);
+            }
+            tw = text_w(&AF_S, b);
+            if (w >= tw + 6) {
+                GFX_HOOK_ALIGN(0, ly, 0, ly + lane_h, AL_V, "song entry label centred up/down");
+                cv_text_on(x + (w - tw) / 2, ly + CAP_IN(S, lane_h), &AF_S, b, lc, fill);
+            }
+            x += w;
+        }
+        if (cur == n && n < (int32_t)ARR_ENT)
+            cv_rect(x, ly, 1, lane_h, T_ACCENT);
     }
 }
 /* project slots: the name (none: USED) / EMPTY, the selected one filled */
@@ -2099,8 +2177,9 @@ static void draw_graph(void)
             cv_oy = 0;
             graph_user();
             break;
-        case GR_SONG:                                /* (nothing drawn yet) */
+        case GR_SONG:
             cv_oy = 0;
+            graph_song();
             break;
         case GR_EVENTS:
             cv_oy = 0;

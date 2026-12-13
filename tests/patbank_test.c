@@ -633,6 +633,104 @@ int main(void)
         bad += check("song: a 1/8 track cut in its step starts the next section on time; all empty: 16 steps", ok);
     }
 
+    {   /* the SONG page API (arrange.c): a default song, an edit, the cursor inside the song */
+        reset();
+        ok = arr_default_p();
+        arr_ent_set(0, 0, 0, 5);
+        ok &= !arr_default_p();
+        bad += check("song page: a fresh song is the default one, an edit makes it not", ok);
+    }
+    {   /* append at i == n marks the song, keeps the wire valid */
+        uint8_t w[ARR_WIRE_MAX];
+        uint32_t len, g;
+        reset();
+        g = pb_gen;
+        arr_ent_set(0, 1, 1, 3);
+        len = arr_put(w);
+        ok = arr_list_n(0, 1) == 2u && arr_entry(&arr.sec[0][1], 1) == 3u &&
+             (pb_dirty >> PB_SONG_O & 1u) && pb_gen > g && arr_wire_ok(w, len);
+        bad += check("song page: append at i == n adds the entry, marks the song, the wire stays valid", ok);
+    }
+    {   /* replace at i < n sets the entry, n stays */
+        reset();
+        arr_ent_set(0, 0, 0, 5);
+        ok = arr_list_n(0, 0) == 1u && arr_entry(&arr.sec[0][0], 0) == 5u;
+        bad += check("song page: replace at i < n sets the entry, n stays", ok);
+    }
+    {   /* a list fills to ARR_ENT; one more append is refused */
+        uint8_t w[ARR_WIRE_MAX];
+        reset();
+        for (i = 1; i < ARR_ENT; i++)
+            arr_ent_set(0, 0, i, 3);
+        arr_ent_set(0, 0, ARR_ENT, 3);
+        ok = arr_list_n(0, 0) == ARR_ENT && arr_wire_ok(w, arr_put(w));
+        bad += check("song page: appending stops at ARR_ENT entries, the wire stays valid", ok);
+    }
+    {   /* delete shifts the entries down, the nibbles past n clear */
+        uint8_t w[ARR_WIRE_MAX];
+        uint32_t k2;
+        reset();
+        arr_ent_set(0, 0, 1, 1);
+        arr_ent_set(0, 0, 2, 2);
+        arr_ent_set(0, 0, 3, 3);
+        arr_ent_del(0, 0, 1);
+        ok = arr_list_n(0, 0) == 3u && arr_entry(&arr.sec[0][0], 0) == 0u &&
+             arr_entry(&arr.sec[0][0], 1) == 2u && arr_entry(&arr.sec[0][0], 2) == 3u;
+        for (k2 = 3; k2 < ARR_ENT; k2++)
+            ok &= arr_entry(&arr.sec[0][0], k2) == 0u;
+        ok &= arr_wire_ok(w, arr_put(w));
+        bad += check("song page: delete removes and shifts down, the nibbles past n are 0", ok);
+    }
+    {   /* a pause entry lasts its steps */
+        reset();
+        song_list(0, 0, "abcdefgh");                    /* entry 8..15: 1 2 3 4 5 8 16 32 steps */
+        ok = arr_ent_len(0, 0, 0) == 1u && arr_ent_len(0, 0, 7) == 32u && arr_ent_len(0, 0, 8) == 0u;
+        bad += check("song page: a pause entry lasts its steps (entry 8: 1, entry 15: 32)", ok);
+    }
+    {   /* the section's clock is its longest list in time (steps x DIV), ARR_SILENT when every list is empty */
+        reset();
+        song_list(0, 0, "23");
+        song_list(0, 1, "23");
+        song_list(0, 2, "");
+        song_list(0, 3, "");
+        pb_len[1] = 20; pb_len[2] = 20;                 /* (track 0: 40 steps) */
+        pb_len[PB_N + 1] = 33; pb_len[PB_N + 2] = 33;   /* (track 1: 66 steps) */
+        ok = arr_sec_steps(0) == 66u;                   /* (same DIV: the longest list) */
+        trk[0].p[P_SDIV] = 2; trk[1].p[P_SDIV] = 6;     /* (track 1's DIV slower: its list takes longer) */
+        ok &= arr_sec_steps(0) == 66u;
+        pb_len[PB_N + 1] = 5; pb_len[PB_N + 2] = 5;     /* (track 1: 10 steps, still the clock in time) */
+        ok &= arr_sec_steps(0) == 10u && arr_sec_time(0) == (uint64_t)10u * div_samples(6);
+        song_list(0, 0, ""); song_list(0, 1, "");
+        ok &= arr_sec_steps(0) == ARR_SILENT && arr_sec_time(0) == 0u;
+        bad += check("song page: the section's clock is its longest list in time (steps x DIV), ARR_SILENT when empty", ok);
+    }
+    {   /* add copies lists, del removes them; both stop at the ends */
+        reset();
+        arr_ent_set(0, 0, 1, 7);
+        arr_sec_add(0);
+        ok = arr.nsec == 2u && arr_list_n(1, 0) == 2u && arr_entry(&arr.sec[1][0], 1) == 7u;
+        while (arr.nsec < ARR_SEC)
+            arr_sec_add(0);
+        arr_sec_add(0);
+        ok &= arr.nsec == ARR_SEC;
+        arr_sec_del(0);
+        ok &= arr.nsec == ARR_SEC - 1u && arr_list_n(0, 0) == 2u && arr_entry(&arr.sec[0][0], 1) == 7u;
+        while (arr.nsec > 1u)
+            arr_sec_del(0);
+        arr_sec_del(0);
+        ok &= arr.nsec == 1u;
+        bad += check("song page: add copies a section (up to 16), del removes one (down to 1)", ok);
+    }
+    {   /* the cursor stays inside the song and the selected list */
+        reset();
+        arr_ent_set(0, 1, 1, 6);
+        arr_ent_set(0, 1, 2, 6);                        /* (track 2: three entries) */
+        arr_ui_sec = 9; arr_ui_trk = 5; arr_ui_ent = 9;
+        arr_cur_clamp();
+        ok = arr_ui_sec == 0u && arr_ui_trk == 1u && arr_ui_ent == 3u;
+        bad += check("song page: the cursor is clamped inside the song and its list", ok);
+    }
+
     printf(bad ? "patbank test FAILED\n" : "patbank test passed\n");
     return bad != 0;
 }

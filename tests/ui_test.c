@@ -9542,6 +9542,81 @@ static int test_drums_user_load(void)
     return bad;
 }
 
+/* SONG (GLO 2/2): the knobs, the keys, OCT±, PLAY and CLEAR, through the actual handlers */
+static int test_song_input(void)
+{
+    int bad = 0, ok;
+    uint32_t n, e0, gen;
+    ui_power_on();
+    pb_clear_all();                                   /* one section, each track its sequence (arr_default) */
+    go_page(GR_SONG);
+    frame();
+    /* 1: K2 track, K3 to ADD, a white key appends its sequence there and the cursor stays at ADD */
+    turn(EN_K2, 1);
+    turn(EN_K3, 1);
+    ok = arr_ui_trk == 1u && arr_ui_ent == 1u && arr_list_n(0, 1) == 1u;
+    tap_key(4);                                       /* the third white key: sequence 3 (value 2) */
+    ok &= arr_list_n(0, 1) == 2u && arr_entry(&arr.sec[0][1], 1) == 2u &&
+          arr_ui_ent == arr_list_n(0, 1) && arr_ui_ent == 2u;
+    bad += check("SONG: K2 track, K3 to ADD, a key appends its sequence (cursor stays at ADD)", ok);
+    /* 2: K4 steps a real entry, K4 left at ADD appends PAUSE 32 (entry 15) */
+    turn(EN_K3, -1);
+    turn(EN_K3, -1);                                  /* back to entry 0 */
+    ok = arr_ui_ent == 0u && arr_entry(&arr.sec[0][1], 0) == 0u;
+    turn(EN_K4, 1);
+    ok &= arr_entry(&arr.sec[0][1], 0) == 1u;
+    turn(EN_K3, 1);
+    turn(EN_K3, 1);                                   /* ADD (n 2) */
+    turn(EN_K4, -1);
+    ok &= arr_list_n(0, 1) == 3u && arr_entry(&arr.sec[0][1], 2) == 15u;
+    bad += check("SONG: K4 steps an entry (0 -> 1); K4 left at ADD appends PAUSE 32", ok);
+    /* 3: OCT- deletes the entry under the cursor, the rest shift down */
+    press(B_OCTDN);
+    ok = arr_list_n(0, 1) == 2u && arr_entry(&arr.sec[0][1], 0) == 1u && arr_entry(&arr.sec[0][1], 1) == 2u;
+    bad += check("SONG: OCT- deletes the cursor's entry, the rest shift", ok);
+    /* 4: K1 right copies the section; OCT+ asks, OCT+ deletes it */
+    turn(EN_K1, 1);
+    ok = arr.nsec == 2u && arr_ui_sec == 1u;
+    press(B_OCTUP);
+    ok &= ui.confirm == CF_SONG_SEC && ui.confirm_trk == 1u;
+    press(B_OCTUP);
+    ok &= arr.nsec == 1u && !act_ready() && msg_is("SECTION DELETED");
+    bad += check("SONG: K1 right copies the section; OCT+ asks then deletes (ONE SECTION after)", ok);
+    /* 5: a second section, the cursor on it: PLAY cues the song from that section */
+    turn(EN_K1, 1);
+    press(B_PLAY);
+    ok = arr.nsec == 2u && arr_ui_sec == 1u && arr_run.nsec == 1u && transport_req == 1u;
+    stop_transport();
+    bad += check("SONG: PLAY from section 2 cues arr_cue(1) (the transport request set)", ok);
+    /* 6: while the song plays, a key and a knob change nothing; the knob says STOP TO EDIT */
+    n = arr_list_n(0, 1);
+    e0 = arr_entry(&arr.sec[0][1], 0);
+    song.playing = 1;
+    tap_key(4);
+    turn(EN_K2, 1);
+    ok = arr_list_n(0, 1) == n && arr_entry(&arr.sec[0][1], 0) == e0 && arr_ui_trk == 1u &&
+         msg_is("STOP TO EDIT");
+    song.playing = 0;
+    bad += check("SONG: while playing, a key and a knob change nothing (STOP TO EDIT)", ok);
+    /* 7: CLEAR SONG resets the order (the song was not the default one) and touches the live store */
+    ok = !arr_default_p();
+    confirm_open(CF_CLEAR_SONG, 0);
+    frame();
+    gen = pb_gen;
+    pb_dirty &= (uint8_t)~(1u << PB_SONG_O);
+    press(B_OCTUP);
+    ok &= arr_default_p() && msg_is("SONG CLEARED") && arr.nsec == 1u;
+    ok &= (pb_dirty >> PB_SONG_O & 1u) != 0u && pb_gen > gen;
+    bad += check("SONG: CLEAR SONG accepts, resets the order and touches the store (SONG CLEARED)", ok);
+    /* 8: a multi-detent turn applies every detent: K2 two tracks, K4 two values */
+    turn(EN_K2, 2);
+    ok = arr_ui_trk == 2u;
+    turn(EN_K4, 2);
+    ok &= arr_entry(&arr.sec[0][2], 0) == 2u;
+    bad += check("SONG: a multi-detent turn applies every detent (TRACK two, PLAYS two)", ok);
+    return bad;
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -9648,6 +9723,7 @@ int main(void)
     bad += test_wt_graph();
     bad += test_tape_locks();
     bad += test_fm4_retired();
+    bad += test_song_input();
 
     if (getenv("UI_SCREEN_DIR")) chain_screens(getenv("UI_SCREEN_DIR"));
     printf(bad ? "ui: %d FAILED\n" : "ui: all passed\n", bad);

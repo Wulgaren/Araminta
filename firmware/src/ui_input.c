@@ -324,6 +324,47 @@ static int idle_leds(void)
         fm1_led_anim_stop();
     return 0;
 }
+/* SONG (GLO 2/2): the white keys are sequences 1..8, the black keys pauses 1..8 (ARR_PAUSE) */
+static const uint8_t SONG_WK[8] = {0, 2, 4, 6, 7, 9, 11, 12}, SONG_BK[8] = {1, 3, 5, 8, 10, 13, 15, 17};
+/* a SONG page key writes entry e at the cursor: it replaces a real entry, appends at ADD; the cursor then moves on */
+static void song_type(uint32_t e)
+{
+    uint32_t sec = arr_ui_sec, t = arr_ui_trk, n = arr_list_n(sec, t);
+    if (arr_ui_ent > n)
+        arr_ui_ent = (uint8_t)n;
+    if (arr_ui_ent == n && n >= ARR_ENT)
+        return;
+    arr_ent_set(sec, t, arr_ui_ent, e);
+    if (arr_ui_ent < arr_list_n(sec, t))
+        arr_ui_ent++;
+    ui.force = 1;
+}
+static void song_keys(uint32_t pressed)                /* white keys sequence j, black keys pause j */
+{
+    uint32_t j;
+    for (j = 0; j < 8u; j++)
+        if ((pressed >> SONG_WK[j]) & 1u)
+            song_type(j);
+    for (j = 0; j < 8u; j++)
+        if ((pressed >> SONG_BK[j]) & 1u)
+            song_type(8u + j);
+}
+/* SONG: every sequence and pause key lit; the cursor entry's key breathes (*br) */
+static uint32_t song_leds(uint32_t *br)
+{
+    uint32_t j, m = 0, n = arr_list_n(arr_ui_sec, arr_ui_trk);
+    for (j = 0; j < 8u; j++)
+        m |= (1u << SONG_WK[j]) | (1u << SONG_BK[j]);
+    if (br) {
+        *br = 0;
+        if (arr_ui_ent < n) {
+            uint32_t e = arr_entry(&arr.sec[arr_ui_sec][arr_ui_trk], arr_ui_ent);
+            *br = 1u << (e < 8u ? SONG_WK[e] : SONG_BK[e - 8u]);
+        }
+    }
+    return m;
+}
+
 /* the key LEDs, bit k = key k: NAME's keys, the layer's map, the DRUM grid, else the keys held and the notes
  * the selected track's sequencer, ARP and MIDI IN play, on STEP while stopped the cursor step's notes (#89; and
  * on SLICES the keys of the selected slice) */
@@ -333,6 +374,7 @@ static uint32_t key_leds(uint32_t *br)                 /* (*br: a layer's keys t
     if (br)
         *br = 0;
     c = name_on() && !ui.menu ? name_leds() : ui.layer ? layer_leds(br) : grid_on() ? grid_leds() :
+                 !ui.home && !ui.menu && !ui.confirm && cur_page()->graph == GR_SONG ? song_leds(br) :
                  (fm1_in.notes & ~kb_layer) | play_leds() | step_leds();
     return c;
 }
@@ -1100,6 +1142,68 @@ static void generation_knob(uint32_t slot, int32_t steps)
     ui.force = 1;
 }
 
+/* the SONG page's knobs: SECTION, TRACK, ENTRY (ADD past the last), PLAYS (the entry's value, a new one at ADD) */
+static void song_knob(uint32_t k, int32_t s)
+{
+    uint32_t n;
+    int32_t i, d = s < 0 ? -s : s;
+    if (song.playing || seq_counting()) {                 /* the song's cursor is the stopped page's */
+        ui_message("STOP TO EDIT");
+        return;
+    }
+    if (!arr.nsec)                                        /* (before pb_clear_all: nothing to edit) */
+        return;
+    switch (k) {
+    case 0:                                               /* SECTION: the last, a copy after it, else wrap */
+        for (i = 0; i < d; i++) {
+            if (s > 0) {
+                if (arr_ui_sec + 1u < arr.nsec)
+                    arr_ui_sec++;
+                else if (arr.nsec < ARR_SEC) {
+                    arr_sec_add(arr_ui_sec);
+                    arr_ui_sec = (uint8_t)(arr.nsec - 1u);
+                } else
+                    arr_ui_sec = 0;
+            } else
+                arr_ui_sec = arr_ui_sec ? (uint8_t)(arr_ui_sec - 1u) : (uint8_t)(arr.nsec - 1u);
+        }
+        break;
+    case 1:                                               /* TRACK */
+        for (i = 0; i < d; i++)
+            arr_ui_trk = (uint8_t)((arr_ui_trk + (s > 0 ? 1u : NTRK - 1u)) % NTRK);
+        break;
+    case 2:                                               /* ENTRY, and ADD after the last */
+        n = arr_list_n(arr_ui_sec, arr_ui_trk);
+        for (i = 0; i < d; i++) {
+            if (s > 0)
+                arr_ui_ent = (uint8_t)(arr_ui_ent >= n ? 0u : arr_ui_ent + 1u);
+            else
+                arr_ui_ent = (uint8_t)(arr_ui_ent == 0u ? n : arr_ui_ent - 1u);
+        }
+        break;
+    default: {                                            /* PLAYS */
+        int32_t e;
+        n = arr_list_n(arr_ui_sec, arr_ui_trk);
+        if (arr_ui_ent >= n && n < ARR_ENT) {             /* ADD: a new entry, SEQ 1 right / PAUSE 32 left */
+            arr_ent_set(arr_ui_sec, arr_ui_trk, n, s > 0 ? 0u : 15u);
+            arr_ui_ent = (uint8_t)n;
+            d--;                                          /* the remaining detents step the new value */
+        }
+        n = arr_list_n(arr_ui_sec, arr_ui_trk);
+        if (d > 0 && arr_ui_ent < n) {
+            e = (int32_t)arr_entry(&arr.sec[arr_ui_sec][arr_ui_trk], arr_ui_ent);
+            e = (e + (s > 0 ? d : -d)) % 16;
+            if (e < 0)
+                e += 16;
+            arr_ent_set(arr_ui_sec, arr_ui_trk, arr_ui_ent, (uint32_t)e);
+        }
+        break;
+    }
+    }
+    arr_cur_clamp();
+    ui.force = 1;
+}
+
 static void edit_param(uint32_t slot, int32_t steps)
 {
     int16_t *vp;
@@ -1125,8 +1229,10 @@ static void edit_param(uint32_t slot, int32_t steps)
         ev_knob(slot, steps);
         return;
     }
-    if (pg->graph == GR_SONG)                         /* the SONG page's knobs do nothing */
+    if (pg->graph == GR_SONG) {                        /* the SONG page's cursor and entries */
+        song_knob(slot, steps);
         return;
+    }
     if (pg->scope == SC_STEP) {
         step_edit(slot, steps);
         return;
@@ -1366,9 +1472,13 @@ static void act_do(void)
         ev_oct();
         return;
     }
-    if (cur_page()->graph == GR_SONG) {
-        if (song.playing || seq_counting()) transport_req = 2;
-        else { arr_cue(0); transport_req = 1; }
+    if (cur_page()->graph == GR_SONG) {                   /* OCT+: delete the section the cursor is on */
+        if (song.playing || seq_counting())
+            ui_message("STOP TO EDIT");
+        else if (arr.nsec <= 1u)
+            ui_message("ONE SECTION");
+        else
+            confirm_open(CF_SONG_SEC, arr_ui_sec);
         return;
     }
     if (cur_page()->graph == GR_USER) {                   /* 1 LOAD, 2 ERASE, 3 SAVE (the NAME screen first) */
@@ -2004,6 +2114,24 @@ static void ui_input(void)
                 pfx_lane_clear();
                 undo.trk = 0;
                 ui_message("ALL AUTOMATION CLEARED");
+            } else if (kind == CF_SONG_SEC) {
+                if (song.playing || seq_counting()) {
+                    ui_message("STOP TO EDIT");         /* (MIDI Start can begin between the ask and the answer) */
+                } else {
+                    arr_sec_del(ui.confirm_trk);
+                    arr_cur_clamp();
+                    ui.force = 1;
+                    ui_message("SECTION DELETED");
+                }
+            } else if (kind == CF_CLEAR_SONG) {
+                if (song.playing || seq_counting()) {
+                    ui_message("STOP TO EDIT");
+                } else {
+                    arr_default(pb_cur);
+                    arr_touch();
+                    ui.force = 1;
+                    ui_message("SONG CLEARED");
+                }
             } else {
                 track_t *t = &trk[ui.confirm_trk % NTRK];
                 load_begin(t, UNDO_STEPS);
@@ -2050,7 +2178,7 @@ static void ui_input(void)
             if (song.playing || seq_counting())         /* (a count-in: PLAY stops it) */
                 transport_req = 2;
             else {
-                arr_cue(0);
+                arr_cue((!ui.home && cur_page()->graph == GR_SONG) ? arr_ui_sec : 0u);
                 transport_req = 1;
             }
             break;
@@ -2087,8 +2215,16 @@ static void ui_input(void)
             page_tap(panel_btn_of(id));
     if (act_cols() && (oct & 2u)) {                     /* action pages: OCT+ does the picked action, */
         act_do();
-    } else if (act_cols() && (oct & 1u)) {              /* OCT- deletes on AUTOMATION, else drops the */
-        if (cur_page()->graph == GR_EVENTS)             /* picked action, or (none picked) goes HOME */
+    } else if (act_cols() && (oct & 1u)) {              /* OCT- deletes on SONG / AUTOMATION, else drops the */
+        if (cur_page()->graph == GR_SONG) {             /* picked action, or (none picked) goes HOME */
+            if (song.playing || seq_counting())
+                ui_message("STOP TO EDIT");
+            else {
+                arr_ent_del(arr_ui_sec, arr_ui_trk, arr_ui_ent);
+                arr_cur_clamp();
+                ui.force = 1;
+            }
+        } else if (cur_page()->graph == GR_EVENTS)
             ev_delete();
         else if (ui.act)
             ui.act = 0;
@@ -2116,6 +2252,9 @@ static void ui_input(void)
             ui.entry_open = 0;
         else
             seq_entry(notes);                           /* armed and stopped: step recording at the cursor */
+    } else if (!ui.home && !ui.menu && !ui.confirm && !song.playing && !seq_counting() &&
+               cur_page()->graph == GR_SONG) {          /* SONG: the keys write sequence / pause entries */
+        song_keys(notes);
     }
 
     /* #102: the knobs a layer took above are not read again here. The TIMER5 scan (10 kHz) counts detents while this

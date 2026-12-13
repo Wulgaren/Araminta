@@ -691,8 +691,8 @@ static void foot_hint(char *a, char *b)
     uint32_t c = act_col();
     str_cpy(a, "OCT+ ", 8);
     str_cpy(a + 5, c ? act_name(c - 1u) : "--", 8);
-    if (!ui.home && cur_page()->graph == GR_EVENTS)
-        str_cpy(b, "OCT- DELETE", 16);                  /* AUTOMATION: the row's record goes (ui_events.c) */
+    if (!ui.home && (cur_page()->graph == GR_EVENTS || cur_page()->graph == GR_SONG))
+        str_cpy(b, "OCT- DELETE", 16);                  /* AUTOMATION: the row's record; SONG: the entry (ui_input.c) */
     else
         str_cpy(b, ui.act ? "OCT- CANCEL" : "OCT- BACK", 16);
 }
@@ -861,6 +861,43 @@ static int card_inactive(const track_t *t, const int16_t *vp)
            (vp == &t->p[P_LPHASE] && t->p[P_LTRIG] && !t->p[P_LSYNC]) ||   /* FREE: nothing restarts at PHS */
            arp_drone_frozen(t, vp);                             /* a frozen ARP drone */
 }
+/* SONG (GLO 2/2): SECTION TRACK ENTRY PLAYS of the page's cursor; the four values DIM while the song plays */
+static void song_cards(void)
+{
+    char val[12];
+    uint32_t sec = arr_ui_sec, t = arr_ui_trk, n = arr_list_n(sec, t), e, nsec = arr.nsec ? arr.nsec : 1u;
+    fmt_int(val, (int32_t)sec + 1);
+    str_cpy(val + str_len(val), "/", 4);
+    fmt_int(val + str_len(val), (int32_t)nsec);
+    draw_column(0, "SECTION", val, "", song.playing ? T_DIM : VAL(0u),
+                (int32_t)(sec + 1u) * 1000 / (int32_t)nsec, ICON_NONE);
+    val[0] = 'T';
+    fmt_int(val + 1, (int32_t)t + 1);
+    draw_column(1, "TRACK", val, "", song.playing ? T_DIM : VAL(1u),
+                (int32_t)(t + 1u) * 1000 / (int32_t)NTRK, ICON_NONE);
+    if (arr_ui_ent < n) {
+        fmt_int(val, (int32_t)arr_ui_ent + 1);
+        str_cpy(val + str_len(val), "/", 4);
+        fmt_int(val + str_len(val), (int32_t)n);
+    } else {
+        str_cpy(val, "ADD", sizeof val);
+    }
+    draw_column(2, "ENTRY", val, "", song.playing ? T_DIM : VAL(2u),
+                n ? (int32_t)arr_ui_ent * 1000 / (int32_t)n : -1, ICON_NONE);
+    if (arr_ui_ent >= n) {
+        draw_column(3, "PLAYS", "--", "", song.playing ? T_DIM : VAL(3u), -1, ICON_NONE);
+        return;
+    }
+    e = arr_entry(&arr.sec[sec][t], arr_ui_ent);
+    if (e < PB_N) {
+        str_cpy(val, "SEQ ", sizeof val);
+        fmt_int(val + 4, (int32_t)e + 1);
+    } else {
+        str_cpy(val, "PAUSE ", sizeof val);
+        fmt_int(val + 6, (int32_t)ARR_PAUSE[e - PB_N]);
+    }
+    draw_column(3, "PLAYS", val, "", song.playing ? T_DIM : VAL(3u), (int32_t)e * 1000 / 15, ICON_NONE);
+}
 static void draw_columns(void)
 {
     uint32_t c;
@@ -1015,6 +1052,10 @@ static void draw_columns(void)
         if (id == MFX_TIME) fmt_int(val, v - DTIME_FREE);
         draw_column(3, k == EVK_ADD ? "VALUE" : (motion.event[c & 0xFFu].param & MOTION_LOCK) ? "LOCK" : "AUTO", val, unit,
                     k != EVK_ADD ? VAL(3u) : T_DIM, RATIO(d, enum_rank(d, v)), param_icon(d, v));
+        return;
+    }
+    if (cur_page()->graph == GR_SONG) {                /* GLO 2/2: the song's cursor */
+        song_cards();
         return;
     }
     if (cur_page()->scope == SC_TRK) {                 /* LEVEL PAN REV PLAY of the selected track */
@@ -1483,6 +1524,11 @@ static void confirm_text(char *a, char *b)
         break;
     case CF_CLEAR_SONG:
         str_cpy(a, "CLEAR SONG ORDER?", 24);
+        break;
+    case CF_SONG_SEC:
+        str_cpy(a, "DELETE SECTION ", 24);
+        fmt_int(a + str_len(a), (int32_t)k + 1);
+        str_cpy(a + str_len(a), "?", 2);
         break;
     case CF_INIT_SOUND:
         str_cpy(a, "INITIALIZE SOUND?", 24);

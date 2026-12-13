@@ -984,7 +984,7 @@ static int clear_ready(uint32_t kind)
             if (motion_count(&trk[i]))
                 return 1;
         return 0;
-    case CF_CLEAR_SONG: return 0;
+    case CF_CLEAR_SONG: return !arr_default_p();
     default: return 0;
     }
 }

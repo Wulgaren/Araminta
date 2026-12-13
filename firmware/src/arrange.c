@@ -19,12 +19,15 @@ static struct {
 } arr;
 #define ARR_WIRE_MAX (ARR_HDR + ARR_SEC * NTRK * sizeof(arr_list_t))
 
+static uint8_t arr_ui_sec, arr_ui_trk, arr_ui_ent;   /* the SONG page cursor: section 0..nsec-1, track 0..NTRK-1, entry 0..n (n = ADD) */
+
 /* one section, track t playing sequence cur[t] */
 static void arr_default(const uint8_t *cur)
 {
     uint32_t t;
     memset(&arr, 0, sizeof arr);
     arr.nsec = 1;
+    arr_ui_sec = arr_ui_trk = arr_ui_ent = 0;
     for (t = 0; t < NTRK; t++) {
         arr.sec[0][t].n = 1;
         arr.sec[0][t].e[0] = cur[t];
@@ -59,6 +62,8 @@ static int arr_wire_ok(const uint8_t *w, uint32_t n)
     return 1;
 }
 
+static void arr_cur_clamp(void);              /* (the page's cursor, below) */
+
 /* w (n bytes) -> the song; 0 when it does not parse (the song is left as it was) */
 static int arr_get(const uint8_t *w, uint32_t n)
 {
@@ -67,6 +72,178 @@ static int arr_get(const uint8_t *w, uint32_t n)
     memset(&arr, 0, sizeof arr);
     arr.nsec = w[3];
     memcpy(arr.sec, w + ARR_HDR, n - ARR_HDR);
+    arr_cur_clamp();                          /* a loaded song may have fewer sections */
+    return 1;
+}
+
+/* ------------------------------------------------------- the SONG page API --- */
+/* The SONG page reads and edits the song through these (it draws nothing here): a list's entries and their steps, a
+ * section's length, the sections themselves and the page's cursor. Every edit touches PB_SONG_O so the live store
+ * writes the song. Main loop only. */
+static const uint8_t ARR_PAUSE[8] = {1, 2, 3, 4, 5, 8, 16, 32};   /* the steps of a pause, entry 8..15 */
+#define ARR_SILENT 16u                   /* an empty list: a silent track, round 16 steps (every list empty: the section) */
+static uint32_t arr_entry(const arr_list_t *l, uint32_t i);   /* (the player: entry i of a list) */
+static uint32_t arr_steps(uint32_t sec, uint32_t t);          /* (the player: the steps of a list) */
+
+/* the song changed: the live store's song object and the autosave's signature */
+static void arr_touch(void)
+{
+    pb_dirty |= (uint8_t)(1u << PB_SONG_O);
+    pb_gen++;
+}
+/* the entries of track t's list in section sec (0: no such section) */
+static uint32_t arr_list_n(uint32_t sec, uint32_t t)
+{
+    return sec < arr.nsec ? arr.sec[sec][t].n : 0u;
+}
+/* how many steps entry i of track t's list in section sec lasts (0: out of range); a 0 LEN is one step */
+static uint32_t arr_ent_len(uint32_t sec, uint32_t t, uint32_t i)
+{
+    const arr_list_t *l;
+    uint32_t e, len;
+    if (sec >= arr.nsec)
+        return 0;
+    l = &arr.sec[sec][t];
+    if (i >= l->n)
+        return 0;
+    e = arr_entry(l, i);
+    len = e >= PB_N ? ARR_PAUSE[e - PB_N] : e == pb_cur[t] ? (uint32_t)trk[t].p[P_SLEN] : pb_len[t * PB_N + e];
+    return len ? len : 1u;
+}
+/* the section's length: its clock track's steps (the longest list in time, steps x DIV, as arr_ready picks it;
+ * ties keep the first track), or ARR_SILENT when every list is empty */
+static uint32_t arr_sec_steps(uint32_t sec)
+{
+    uint32_t t, n, steps = 0;
+    uint64_t time, best = 0;
+    if (sec >= arr.nsec)
+        return ARR_SILENT;
+    for (t = 0; t < NTRK; t++) {
+        if (!(n = arr_steps(sec, t)))
+            continue;
+        time = (uint64_t)n * div_samples((uint32_t)trk[t].p[P_SDIV]);
+        if (time > best) {
+            best = time;
+            steps = n;
+        }
+    }
+    return best ? steps : ARR_SILENT;
+}
+/* the section's length in samples: its clock track's, 0 when every list is empty */
+static uint64_t arr_sec_time(uint32_t sec)
+{
+    uint32_t t, n;
+    uint64_t time, best = 0;
+    if (sec >= arr.nsec)
+        return 0;
+    for (t = 0; t < NTRK; t++) {
+        if (!(n = arr_steps(sec, t)))
+            continue;
+        time = (uint64_t)n * div_samples((uint32_t)trk[t].p[P_SDIV]);
+        if (time > best)
+            best = time;
+    }
+    return best;
+}
+/* the cursor inside the song: its section, and its track's list */
+static void arr_cur_clamp(void)
+{
+    if (!arr.nsec) {                              /* (before pb_clear_all: no section or entry to point at) */
+        arr_ui_sec = arr_ui_ent = 0;
+        arr_ui_trk = (uint8_t)(arr_ui_trk % NTRK);
+        return;
+    }
+    if (arr_ui_sec >= arr.nsec)
+        arr_ui_sec = (uint8_t)(arr.nsec - 1u);
+    arr_ui_trk = (uint8_t)(arr_ui_trk % NTRK);
+    if (arr_ui_ent > arr_list_n(arr_ui_sec, arr_ui_trk))
+        arr_ui_ent = (uint8_t)arr_list_n(arr_ui_sec, arr_ui_trk);
+}
+/* entry i of a list in its nibble (i & 1 of e[i / 2], low first), the other nibble kept */
+static void arr_nib(arr_list_t *l, uint32_t i, uint32_t e)
+{
+    uint8_t m = (uint8_t)((i & 1u) ? 0x0Fu : 0xF0u);
+    l->e[i / 2u] = (uint8_t)((l->e[i / 2u] & m) | (uint8_t)((e & 15u) << (i & 1u) * 4u));
+}
+/* entry i of track t's list in section sec set to e: replace i < n, append at i == n, nothing else */
+static void arr_ent_set(uint32_t sec, uint32_t t, uint32_t i, uint32_t e)
+{
+    arr_list_t *l;
+    uint8_t v[ARR_ENT];
+    uint32_t k, n;
+    if (sec >= arr.nsec || t >= NTRK || e > 15u)
+        return;
+    l = &arr.sec[sec][t];
+    n = l->n;
+    for (k = 0; k < n; k++)
+        v[k] = (uint8_t)arr_entry(l, k);
+    if (i < n) {
+        if (v[i] == e)
+            return;
+        v[i] = (uint8_t)e;
+    } else if (i == n && n < ARR_ENT)
+        v[n++] = (uint8_t)e;
+    else
+        return;
+    memset(l->e, 0, sizeof l->e);
+    for (k = 0; k < n; k++)
+        arr_nib(l, k, v[k]);
+    l->n = (uint8_t)n;
+    arr_touch();
+}
+/* entry i of track t's list in section sec removed, the rest shifted down */
+static void arr_ent_del(uint32_t sec, uint32_t t, uint32_t i)
+{
+    arr_list_t *l;
+    uint8_t v[ARR_ENT];
+    uint32_t k, n;
+    if (sec >= arr.nsec || t >= NTRK)
+        return;
+    l = &arr.sec[sec][t];
+    n = l->n;
+    if (i >= n)
+        return;
+    for (k = 0; k < n; k++)
+        v[k] = (uint8_t)arr_entry(l, k);
+    for (k = i; k + 1u < n; k++)
+        v[k] = v[k + 1u];
+    n--;
+    memset(l->e, 0, sizeof l->e);
+    for (k = 0; k < n; k++)
+        arr_nib(l, k, v[k]);
+    l->n = (uint8_t)n;
+    arr_touch();
+}
+/* a section copied after the last one (from of the existing ones) */
+static void arr_sec_add(uint32_t from)
+{
+    if (arr.nsec >= ARR_SEC || from >= arr.nsec)
+        return;
+    memcpy(&arr.sec[arr.nsec], &arr.sec[from], sizeof arr.sec[0]);
+    arr.nsec++;
+    arr_touch();
+}
+/* section sec removed, the sections after it down one */
+static void arr_sec_del(uint32_t sec)
+{
+    uint32_t k;
+    if (arr.nsec <= 1u || sec >= arr.nsec)
+        return;
+    for (k = sec; k + 1u < arr.nsec; k++)
+        memcpy(&arr.sec[k], &arr.sec[k + 1u], sizeof arr.sec[k]);
+    arr.nsec--;
+    memset(&arr.sec[arr.nsec], 0, sizeof arr.sec[0]);
+    arr_touch();
+}
+/* the song is the default one: one section, each track playing its sequence */
+static int arr_default_p(void)
+{
+    uint32_t t;
+    if (arr.nsec != 1u)
+        return 0;
+    for (t = 0; t < NTRK; t++)
+        if (arr.sec[0][t].n != 1u || arr_entry(&arr.sec[0][t], 0) != pb_cur[t])
+            return 0;
     return 1;
 }
 
@@ -78,8 +255,6 @@ static int arr_get(const uint8_t *w, uint32_t n)
  * section's first entry, and the audio ISR (seq.c arr_boundary) starts every track on its step 1. One section: no end,
  * each track loops its list on its own. PLAY: arr_cue readies the section to start from; a start it did not ready
  * (MIDI Start, the free take) starts section 1, each track's first entry put in a pass late. */
-static const uint8_t ARR_PAUSE[8] = {1, 2, 3, 4, 5, 8, 16, 32};   /* the steps of a pause, entry 8..15 */
-#define ARR_SILENT 16u                   /* an empty list: a silent track, round 16 steps (every list empty: the section) */
 static struct {
     uint8_t ent[NTRK];                   /* the entry of its list track t plays */
     uint8_t base[NTRK];                  /* seq_nstart[t] before its step 1: the entry's steps started are seq_nstart - base */
@@ -92,13 +267,13 @@ static uint32_t arr_entry(const arr_list_t *l, uint32_t i) { return (uint32_t)(l
 /* the steps of track t's list in section sec (0: empty) */
 static uint32_t arr_steps(uint32_t sec, uint32_t t)
 {
-    const arr_list_t *l = &arr.sec[sec][t];
-    uint32_t i, e, n = 0, len;
-    for (i = 0; i < l->n; i++) {
-        e = arr_entry(l, i);
-        len = e >= PB_N ? ARR_PAUSE[e - PB_N] : e == pb_cur[t] ? (uint32_t)trk[t].p[P_SLEN] : pb_len[t * PB_N + e];
-        n += len ? len : 1u;
-    }
+    const arr_list_t *l;
+    uint32_t i, n = 0;
+    if (sec >= arr.nsec)
+        return 0;
+    l = &arr.sec[sec][t];
+    for (i = 0; i < l->n; i++)
+        n += arr_ent_len(sec, t, i);
     return n;
 }
 /* section sec is the one the next start or section end begins: its clock and steps for the ISR (seq.c arr_run) */
