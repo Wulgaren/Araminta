@@ -690,7 +690,7 @@ static void foot_hint(char *a, char *b)
 {
     uint32_t c = act_col();
     str_cpy(a, "OCT+ ", 8);
-    str_cpy(a + 5, c ? act_name(c - 1u) : "--", 8);
+    str_cpy(a + 5, c ? act_name(c - 1u) : "--", 15);
     if (!ui.home && (cur_page()->graph == GR_EVENTS || cur_page()->graph == GR_SONG))
         str_cpy(b, "OCT- DELETE", 16);                  /* AUTOMATION: the row's record; SONG: the entry (ui_input.c) */
     else
@@ -746,7 +746,7 @@ static void draw_foot(void)
               ui.bank * 7u + (uint32_t)t->p[P_SLEN] * 13u;
     }
     if (act_cols()) {                                  /* the hint, and whether OCT+ would act */
-        char ha[16], hb[16];
+        char ha[20], hb[20];
         foot_hint(ha, hb);
         sig += str_hash(str_hash(act_ready() ? 7u : 3u, ha), hb) + foot_rename() * 7717u;
     }
@@ -757,7 +757,7 @@ static void draw_foot(void)
     ui.foot_sig = sig;
     cv_begin(240, H_FOOT, T_BG);
     if (act_cols()) {                                 /* row 1: the OCT+ / OCT- hint in place of the steps */
-        char ha[16], hb[16];
+        char ha[20], hb[20];
         khint_t kh[3];
         uint32_t rn = foot_rename();
         foot_hint(ha, hb);                            /* "OCT+ LOAD", "OCT- BACK": keycaps and their words */
@@ -861,19 +861,21 @@ static int card_inactive(const track_t *t, const int16_t *vp)
            (vp == &t->p[P_LPHASE] && t->p[P_LTRIG] && !t->p[P_LSYNC]) ||   /* FREE: nothing restarts at PHS */
            arp_drone_frozen(t, vp);                             /* a frozen ARP drone */
 }
-/* SONG (GLO 2/2): SECTION TRACK ENTRY PLAYS of the page's cursor; the four values DIM while the song plays */
+/* SONG (GLO 2/2): SECTION TRACK ENTRY PLAYS of the page's cursor; the four values DIM only on the section the
+ * song is playing (a section being edited stays lit while another plays) */
 static void song_cards(void)
 {
     char val[12];
     uint32_t sec = arr_ui_sec, t = arr_ui_trk, n = arr_list_n(sec, t), e, nsec = arr.nsec ? arr.nsec : 1u;
+    int locked = arr_sec_locked(sec);
     fmt_int(val, (int32_t)sec + 1);
     str_cpy(val + str_len(val), "/", 4);
     fmt_int(val + str_len(val), (int32_t)nsec);
-    draw_column(0, "SECTION", val, "", song.playing ? T_DIM : VAL(0u),
+    draw_column(0, "SECTION", val, "", locked ? T_DIM : VAL(0u),
                 (int32_t)(sec + 1u) * 1000 / (int32_t)nsec, ICON_NONE);
     val[0] = 'T';
     fmt_int(val + 1, (int32_t)t + 1);
-    draw_column(1, "TRACK", val, "", song.playing ? T_DIM : VAL(1u),
+    draw_column(1, "TRACK", val, "", locked ? T_DIM : VAL(1u),
                 (int32_t)(t + 1u) * 1000 / (int32_t)NTRK, ICON_NONE);
     if (arr_ui_ent < n) {
         fmt_int(val, (int32_t)arr_ui_ent + 1);
@@ -882,10 +884,10 @@ static void song_cards(void)
     } else {
         str_cpy(val, "ADD", sizeof val);
     }
-    draw_column(2, "ENTRY", val, "", song.playing ? T_DIM : VAL(2u),
+    draw_column(2, "ENTRY", val, "", locked ? T_DIM : VAL(2u),
                 n ? (int32_t)arr_ui_ent * 1000 / (int32_t)n : -1, ICON_NONE);
     if (arr_ui_ent >= n) {
-        draw_column(3, "PLAYS", "--", "", song.playing ? T_DIM : VAL(3u), -1, ICON_NONE);
+        draw_column(3, "PLAYS", "--", "", locked ? T_DIM : VAL(3u), -1, ICON_NONE);
         return;
     }
     e = arr_entry(&arr.sec[sec][t], arr_ui_ent);
@@ -896,7 +898,7 @@ static void song_cards(void)
         str_cpy(val, "PAUSE ", sizeof val);
         fmt_int(val + 6, (int32_t)ARR_PAUSE[e - PB_N]);
     }
-    draw_column(3, "PLAYS", val, "", song.playing ? T_DIM : VAL(3u), (int32_t)e * 1000 / 15, ICON_NONE);
+    draw_column(3, "PLAYS", val, "", locked ? T_DIM : VAL(3u), (int32_t)e * 1000 / 15, ICON_NONE);
 }
 static void draw_columns(void)
 {

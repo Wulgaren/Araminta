@@ -9588,16 +9588,28 @@ static int test_song_input(void)
     ok = arr.nsec == 2u && arr_ui_sec == 1u && arr_run.nsec == 1u && transport_req == 1u;
     stop_transport();
     bad += check("SONG: PLAY from section 2 cues arr_cue(1) (the transport request set)", ok);
-    /* 6: while the song plays, a key and a knob change nothing; the knob says STOP TO EDIT */
+    /* 6: the lock is the playing section: the cursor moves off it, and nothing on it is edited */
+    song.playing = 1;
+    arr_run.sec = 0;                                  /* section 1 plays, the cursor on the other one */
+    turn(EN_K1, -1);
+    ok = arr_ui_sec == 0u;
+    turn(EN_K1, 1);
+    ok &= arr_ui_sec == 1u;
+    turn(EN_K2, 1);
+    ok &= arr_ui_trk == 2u && !msg_is("STOP TO EDIT");
+    turn(EN_K1, -1);                                  /* the cursor on the playing section */
+    ok &= arr_ui_sec == 0u;
     n = arr_list_n(0, 1);
     e0 = arr_entry(&arr.sec[0][1], 0);
-    song.playing = 1;
-    tap_key(4);
-    turn(EN_K2, 1);
-    ok = arr_list_n(0, 1) == n && arr_entry(&arr.sec[0][1], 0) == e0 && arr_ui_trk == 1u &&
-         msg_is("STOP TO EDIT");
+    gen = pb_gen;
+    tap_key(4);                                       /* a key on it changes nothing */
+    ok &= arr_list_n(0, 1) == n && arr_entry(&arr.sec[0][1], 0) == e0 && pb_gen == gen;
+    turn(EN_K4, 1);                                   /* a knob on it says STOP TO EDIT */
+    ok &= msg_is("STOP TO EDIT") && arr_entry(&arr.sec[0][1], 0) == e0;
+    press(B_OCTDN);                                   /* so does OCT- */
+    ok &= msg_is("STOP TO EDIT") && arr_list_n(0, 1) == n;
     song.playing = 0;
-    bad += check("SONG: while playing, a key and a knob change nothing (STOP TO EDIT)", ok);
+    bad += check("SONG: the lock is the playing section", ok);
     /* 7: CLEAR SONG resets the order (the song was not the default one) and touches the live store */
     ok = !arr_default_p();
     confirm_open(CF_CLEAR_SONG, 0);
@@ -9614,6 +9626,71 @@ static int test_song_input(void)
     turn(EN_K4, 2);
     ok &= arr_entry(&arr.sec[0][2], 0) == 2u;
     bad += check("SONG: a multi-detent turn applies every detent (TRACK two, PLAYS two)", ok);
+    /* 9: a key, PLAYS, OCT- and OCT+ edit another section while the song plays */
+    stop_transport();
+    frame();
+    turn(EN_K1, 1);                                   /* two sections, the cursor on section 2 */
+    song.playing = 1;
+    arr_run.sec = 0;                                  /* section 1 plays */
+    arr_run.bound = 1;
+    ok = arr.nsec == 2u && arr_ui_sec == 1u;
+    turn(EN_K2, 1);                                   /* TRACK 4 */
+    ok &= arr_ui_trk == 3u;
+    turn(EN_K3, 1);                                   /* ADD (the copied section has one entry) */
+    ok &= arr_ui_ent == 1u && arr_list_n(1, 3) == 1u;
+    gen = pb_gen;
+    tap_key(4);                                       /* appends SEQ 3 */
+    ok &= arr_list_n(1, 3) == 2u && arr_entry(&arr.sec[1][3], 1) == 2u && pb_gen != gen;
+    gen = pb_gen;
+    turn(EN_K4, 1);                                   /* at ADD: appends SEQ 1 */
+    ok &= arr_list_n(1, 3) == 3u && pb_gen != gen;
+    turn(EN_K3, -1);                                  /* back on entry 1 */
+    gen = pb_gen;
+    turn(EN_K4, 1);                                   /* steps it to SEQ 4 */
+    ok &= arr_entry(&arr.sec[1][3], 1) == 3u && pb_gen != gen;
+    /* the playing section: a key, a knob and OCT- change nothing, and say STOP TO EDIT */
+    turn(EN_K1, -1);
+    ok &= arr_ui_sec == 0u;
+    n = arr_list_n(0, 3);
+    gen = pb_gen;
+    tap_key(4);
+    turn(EN_K4, 1);
+    ok &= msg_is("STOP TO EDIT");
+    press(B_OCTDN);
+    ok &= msg_is("STOP TO EDIT") && arr_list_n(0, 3) == n && pb_gen == gen;
+    press(B_OCTUP);                                   /* no confirm from a locked section */
+    ok &= msg_is("STOP TO EDIT") && ui.confirm == 0u;
+    /* OCT- and OCT+ on the free section while playing */
+    turn(EN_K1, 1);
+    ok &= arr_ui_sec == 1u;
+    n = arr_list_n(1, 3);
+    press(B_OCTDN);                                   /* deletes the cursor's entry */
+    ok &= arr_list_n(1, 3) == n - 1u;
+    press(B_OCTUP);                                   /* asks, then deletes the section */
+    ok &= ui.confirm == CF_SONG_SEC && ui.confirm_trk == 1u;
+    press(B_OCTUP);
+    ok &= arr.nsec == 1u && msg_is("SECTION DELETED");
+    song.playing = 0;
+    bad += check("SONG: a key, PLAYS, OCT- and OCT+ edit another section while the song plays", ok);
+    /* 10: the count-in locks only the cued section */
+    song.playing = 0;
+    turn(EN_K1, 1);                                   /* two sections, the cursor on section 2 */
+    ok = arr.nsec == 2u && arr_ui_sec == 1u;
+    cin_left = 4;                                     /* the count-in running */
+    arr_run.nsec = 1;                                 /* section 2 cued */
+    n = arr_list_n(1, 3);
+    gen = pb_gen;
+    turn(EN_K4, 1);                                   /* the cued section: STOP TO EDIT */
+    ok &= msg_is("STOP TO EDIT") && arr_list_n(1, 3) == n && pb_gen == gen;
+    tap_key(4);
+    ok &= pb_gen == gen;
+    turn(EN_K1, -1);                                  /* section 1 is not cued: its edits go through */
+    ok &= arr_ui_sec == 0u;
+    gen = pb_gen;
+    turn(EN_K4, 1);
+    ok &= pb_gen != gen;
+    cin_left = 0;
+    bad += check("SONG: the count-in locks only the cued section", ok);
     return bad;
 }
 

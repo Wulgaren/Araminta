@@ -196,6 +196,49 @@ static void song_run(uint32_t sec, uint32_t steps)
     mix_block(o, CTL);
     arr_poll();
 }
+/* as song_run, but once track 1 has started its `at`-th step the main loop applies edit() between blocks */
+static void song_run_edit(uint32_t sec, uint32_t steps, uint32_t at, void (*edit)(void))
+{
+    int32_t o[2 * CTL];
+    uint32_t t, blk, n[NTRK] = {0};
+    uint8_t seen[NTRK];
+    for (t = 0; t < NTRK; t++) {
+        trace[t][0] = 0;
+        seen[t] = seq_nstart[t];
+    }
+    arr_cue(sec);
+    transport_req = 1;
+    for (blk = 0; n[0] < steps && blk < 1000000u; blk++) {
+        mix_block(o, CTL);
+        for (t = 0; t < NTRK; t++) {
+            if (seen[t] == seq_nstart[t])
+                continue;
+            seen[t] = seq_nstart[t];
+            at_blk[t][n[t] < 63u ? n[t] : 63u] = blk;
+            n[t]++;
+            sprintf(trace[t] + strlen(trace[t]), "%c%u%s ", seq_pause[t] ? '-' : (char)('1' + pb_cur[t]),
+                    trk[t].seq_idx, seq_pause[t] && trk[t].seq_n ? "!" : "");
+        }
+        arr_poll();
+        if (edit && n[0] == at) {
+            edit();
+            edit = 0;
+        }
+    }
+    transport_req = 2;
+    mix_block(o, CTL);
+    arr_poll();
+}
+/* the player edits: an entry of the pre-readied section, a section appended then edited, a section deleted */
+static void song_edit_ent(void) { arr_ent_set(1, 0, 0, 1); }
+static void song_edit_add(void) { arr_sec_add(0); arr_ent_set(1, 0, 0, 1); }
+static int song_del_ok;
+static void song_edit_del(void)
+{
+    arr_sec_del(0);
+    song_del_ok = arr_run.sec < arr.nsec && arr_run.nsec < arr.nsec;
+}
+static void song_edit_del_next(void) { arr_sec_del(1); }
 static int same_blocks(uint32_t t, uint32_t k, uint32_t t0, uint32_t k0) { return at_blk[t][k] == at_blk[t0][k0]; }
 static void as_run(uint32_t ms)
 {
@@ -631,6 +674,77 @@ int main(void)
              same_blocks(1, 3, 0, 6) && same_blocks(1, 4, 0, 8) && same_blocks(1, 12, 0, 24);
         if (!ok) printf("  T1 %s\n  T2 %s\n", trace[0], trace[1]);
         bad += check("song: a 1/8 track cut in its step starts the next section on time; all empty: 16 steps", ok);
+    }
+
+    {   /* an edit of the next section while it is already readied: the section plays the edited sequence */
+        reset();
+        mkseq(0, 1, 4); mkseq(0, 0, 4);                 /* sequence 2 (index 1) then sequence 1 (index 0) selected last */
+        song_list(0, 0, "1"); song_list(0, 1, ""); song_list(0, 2, ""); song_list(0, 3, "");
+        song_list(1, 0, "1"); song_list(1, 1, ""); song_list(1, 2, ""); song_list(1, 3, "");
+        song_run_edit(0, 12, 2, song_edit_ent);         /* (after 2 steps: section 1 already readied) */
+        ok = !strcmp(trace[0], "10 11 12 13 20 21 22 23 10 11 12 13 ");
+        if (!ok) printf("  T1 %s\n", trace[0]);
+        bad += check("song, edit: an edit of the pre-readied section lands when it plays", ok);
+    }
+    {   /* a section appended mid-run joins at the natural end of the pass, not the add */
+        reset();
+        mkseq(0, 1, 2); mkseq(0, 0, 4);                 /* the 2-step sequence 2 then the 4-step sequence 1 selected last */
+        song_list(0, 0, "1"); song_list(0, 1, ""); song_list(0, 2, ""); song_list(0, 3, "");
+        song_run_edit(0, 10, 1, song_edit_add);         /* (one section, 4 steps; after 1 step) */
+        ok = !strcmp(trace[0], "10 11 12 13 20 21 10 11 12 13 ");
+        if (!ok) printf("  T1 %s\n", trace[0]);
+        bad += check("song, edit: a section appended mid-run joins at the pass's natural end", ok);
+    }
+    {   /* deleting an earlier section shifts the player: the running one keeps its own content to its end */
+        reset();
+        mkseq(0, 2, 2); mkseq(0, 1, 3); mkseq(0, 0, 2); /* 2, 3, 2 steps: the 2-step sequence 1 selected last */
+        song_list(0, 0, "1"); song_list(0, 1, ""); song_list(0, 2, ""); song_list(0, 3, "");
+        song_list(1, 0, "2"); song_list(2, 0, "3");     /* (PLAY from section 2 = index 1) */
+        song_del_ok = 0;
+        song_run_edit(1, 10, 2, song_edit_del);         /* (after 2 steps: delete section 1) */
+        ok = song_del_ok && !strcmp(trace[0], "20 21 22 30 31 20 21 22 30 31 ");
+        if (!ok) printf("  T1 %s\n", trace[0]);
+        bad += check("song, edit: deleting an earlier section keeps the running one on its own end", ok);
+    }
+    {   /* the wrapped next section: deleting an earlier one while the last plays keeps both indices in range */
+        reset();
+        mkseq(0, 2, 2); mkseq(0, 1, 3); mkseq(0, 0, 2);
+        song_list(0, 0, "1"); song_list(0, 1, ""); song_list(0, 2, ""); song_list(0, 3, "");
+        song_list(1, 0, "2"); song_list(2, 0, "3");
+        song_del_ok = 0;
+        song_run_edit(2, 9, 1, song_edit_del);          /* (the last section plays; delete section 1 after 1 step) */
+        ok = song_del_ok && !strcmp(trace[0], "30 31 20 21 22 30 31 20 21 ");
+        if (!ok) printf("  T1 %s\n", trace[0]);
+        bad += check("song, edit: deleting before the last (playing) section wraps the next one in range", ok);
+    }
+    {   /* an edit on the priming step: the next section, already entered, plays the edited entry */
+        reset();
+        mkseq(0, 1, 4); mkseq(0, 0, 4);
+        song_list(0, 0, "1"); song_list(0, 1, ""); song_list(0, 2, ""); song_list(0, 3, "");
+        song_list(1, 0, "1"); song_list(1, 1, ""); song_list(1, 2, ""); song_list(1, 3, "");
+        song_run_edit(0, 8, 4, song_edit_ent);          /* (after the final step's arr_poll primed section 2) */
+        ok = !strcmp(trace[0], "10 11 12 13 20 21 22 23 ");
+        if (!ok) printf("  T1 %s\n", trace[0]);
+        bad += check("song, edit: an edit on the priming step lands in the next section", ok);
+    }
+    {   /* deleting the next section on the current one's last step: one section left, its list from the top */
+        reset();
+        mkseq(0, 1, 1); mkseq(0, 0, 1);
+        song_list(0, 0, "12"); song_list(0, 1, ""); song_list(0, 2, ""); song_list(0, 3, "");
+        song_list(1, 0, "1");
+        song_run_edit(0, 8, 2, song_edit_del_next);     /* (the playing section is 2 steps; edit on its last) */
+        ok = !strcmp(trace[0], "10 20 10 20 10 20 10 20 ");
+        if (!ok) printf("  T1 %s\n", trace[0]);
+        bad += check("song, edit: deleting the next section on the last step keeps the remaining one playing", ok);
+    }
+    {   /* appending on the clock's final step: the pass ends there, the appended section starts at step 5 */
+        reset();
+        mkseq(0, 1, 4); mkseq(0, 0, 4);
+        song_list(0, 0, "1"); song_list(0, 1, ""); song_list(0, 2, ""); song_list(0, 3, "");
+        song_run_edit(0, 8, 4, song_edit_add);          /* (one section latched: the append lands on its final step) */
+        ok = !strcmp(trace[0], "10 11 12 13 20 21 22 23 ");
+        if (!ok) printf("  T1 %s\n", trace[0]);
+        bad += check("song, edit: appending on the clock's final step starts it without an extra pass", ok);
     }
 
     {   /* the SONG page API (arrange.c): a default song, an edit, the cursor inside the song */

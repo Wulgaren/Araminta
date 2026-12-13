@@ -1147,10 +1147,6 @@ static void song_knob(uint32_t k, int32_t s)
 {
     uint32_t n;
     int32_t i, d = s < 0 ? -s : s;
-    if (song.playing || seq_counting()) {                 /* the song's cursor is the stopped page's */
-        ui_message("STOP TO EDIT");
-        return;
-    }
     if (!arr.nsec)                                        /* (before pb_clear_all: nothing to edit) */
         return;
     switch (k) {
@@ -1183,6 +1179,10 @@ static void song_knob(uint32_t k, int32_t s)
         break;
     default: {                                            /* PLAYS */
         int32_t e;
+        if (arr_sec_locked(arr_ui_sec)) {                 /* the section playing is not edited */
+            ui_message("STOP TO EDIT");
+            return;
+        }
         n = arr_list_n(arr_ui_sec, arr_ui_trk);
         if (arr_ui_ent >= n && n < ARR_ENT) {             /* ADD: a new entry, SEQ 1 right / PAUSE 32 left */
             arr_ent_set(arr_ui_sec, arr_ui_trk, n, s > 0 ? 0u : 15u);
@@ -1473,7 +1473,7 @@ static void act_do(void)
         return;
     }
     if (cur_page()->graph == GR_SONG) {                   /* OCT+: delete the section the cursor is on */
-        if (song.playing || seq_counting())
+        if (arr_sec_locked(arr_ui_sec))
             ui_message("STOP TO EDIT");
         else if (arr.nsec <= 1u)
             ui_message("ONE SECTION");
@@ -2115,7 +2115,7 @@ static void ui_input(void)
                 undo.trk = 0;
                 ui_message("ALL AUTOMATION CLEARED");
             } else if (kind == CF_SONG_SEC) {
-                if (song.playing || seq_counting()) {
+                if (arr_sec_locked(ui.confirm_trk)) {
                     ui_message("STOP TO EDIT");         /* (MIDI Start can begin between the ask and the answer) */
                 } else {
                     arr_sec_del(ui.confirm_trk);
@@ -2217,7 +2217,7 @@ static void ui_input(void)
         act_do();
     } else if (act_cols() && (oct & 1u)) {              /* OCT- deletes on SONG / AUTOMATION, else drops the */
         if (cur_page()->graph == GR_SONG) {             /* picked action, or (none picked) goes HOME */
-            if (song.playing || seq_counting())
+            if (arr_sec_locked(arr_ui_sec))
                 ui_message("STOP TO EDIT");
             else {
                 arr_ent_del(arr_ui_sec, arr_ui_trk, arr_ui_ent);
@@ -2252,7 +2252,7 @@ static void ui_input(void)
             ui.entry_open = 0;
         else
             seq_entry(notes);                           /* armed and stopped: step recording at the cursor */
-    } else if (!ui.home && !ui.menu && !ui.confirm && !song.playing && !seq_counting() &&
+    } else if (!ui.home && !ui.menu && !ui.confirm && !arr_sec_locked(arr_ui_sec) &&
                cur_page()->graph == GR_SONG) {          /* SONG: the keys write sequence / pause entries */
         song_keys(notes);
     }

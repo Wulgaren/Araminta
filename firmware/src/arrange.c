@@ -4,7 +4,10 @@
  * track a list of up to ARR_ENT entries, played left to right: entry e < 8 is sequence e + 1 (it plays once, its
  * own steps), entry e >= 8 a pause of 1, 2, 3, 4, 5, 8, 16 or 32 steps. An empty list is a silent track.
  * There is always at least one section: new music has the default song (arr_default), one section where each track
- * plays its sequence. The store of a project or of the live music keeps it as its own object (patbank_store.c PB_SONG_O),
+ * plays its sequence. While the song runs the playing section (or the one a count-in will start) is locked in the UI
+ * (arr_sec_locked), and an edit of any other section re-readies the next one from the new data (arr_edit_done); an edit
+ * of a song latched as one section that appends a section makes the playing one end on its clock track.
+ * The store of a project or of the live music keeps it as its own object (patbank_store.c PB_SONG_O),
  * the wire written by arr_put and read back by arr_get. Main loop only. */
 #define ARR_SEC 16u
 #define ARR_ENT 16u
@@ -85,11 +88,23 @@ static const uint8_t ARR_PAUSE[8] = {1, 2, 3, 4, 5, 8, 16, 32};   /* the steps o
 static uint32_t arr_entry(const arr_list_t *l, uint32_t i);   /* (the player: entry i of a list) */
 static uint32_t arr_steps(uint32_t sec, uint32_t t);          /* (the player: the steps of a list) */
 
+static void arr_edit_done(void);              /* (the player, below: an edit while the song runs) */
+static void arr_enter(uint32_t t, uint32_t sec, uint32_t i, uint32_t prime);
 /* the song changed: the live store's song object and the autosave's signature */
 static void arr_touch(void)
 {
     pb_dirty |= (uint8_t)(1u << PB_SONG_O);
     pb_gen++;
+    arr_edit_done();
+}
+/* the song runs and sec is the section it is in (playing, or cued for a count-in): the page locks it */
+static int arr_sec_locked(uint32_t sec)
+{
+    if (song.playing)
+        return sec == arr_run.sec;
+    if (seq_counting())
+        return sec == arr_run.nsec;
+    return 0;
 }
 /* the entries of track t's list in section sec (0: no such section) */
 static uint32_t arr_list_n(uint32_t sec, uint32_t t)
@@ -110,40 +125,38 @@ static uint32_t arr_ent_len(uint32_t sec, uint32_t t, uint32_t i)
     len = e >= PB_N ? ARR_PAUSE[e - PB_N] : e == pb_cur[t] ? (uint32_t)trk[t].p[P_SLEN] : pb_len[t * PB_N + e];
     return len ? len : 1u;
 }
-/* the section's length: its clock track's steps (the longest list in time, steps x DIV, as arr_ready picks it;
- * ties keep the first track), or ARR_SILENT when every list is empty */
+/* the section's clock track (the longest list in time, steps x DIV; ties keep the first track): its track and steps,
+ * both 0 when there is no such section or every list is empty; returns its time in samples */
+static uint64_t arr_clock(uint32_t sec, uint32_t *clk, uint32_t *steps)
+{
+    uint32_t t, n, c = 0, s = 0;
+    uint64_t time, best = 0;
+    if (sec < arr.nsec)
+        for (t = 0; t < NTRK; t++) {
+            if (!(n = arr_steps(sec, t)))
+                continue;
+            time = (uint64_t)n * div_samples((uint32_t)trk[t].p[P_SDIV]);
+            if (time > best) {
+                best = time;
+                c = t;
+                s = n;
+            }
+        }
+    *clk = c;
+    *steps = s;
+    return best;
+}
+/* the section's length: its clock track's steps, or ARR_SILENT when every list is empty */
 static uint32_t arr_sec_steps(uint32_t sec)
 {
-    uint32_t t, n, steps = 0;
-    uint64_t time, best = 0;
-    if (sec >= arr.nsec)
-        return ARR_SILENT;
-    for (t = 0; t < NTRK; t++) {
-        if (!(n = arr_steps(sec, t)))
-            continue;
-        time = (uint64_t)n * div_samples((uint32_t)trk[t].p[P_SDIV]);
-        if (time > best) {
-            best = time;
-            steps = n;
-        }
-    }
-    return best ? steps : ARR_SILENT;
+    uint32_t clk, steps;
+    return arr_clock(sec, &clk, &steps) ? steps : ARR_SILENT;
 }
 /* the section's length in samples: its clock track's, 0 when every list is empty */
 static uint64_t arr_sec_time(uint32_t sec)
 {
-    uint32_t t, n;
-    uint64_t time, best = 0;
-    if (sec >= arr.nsec)
-        return 0;
-    for (t = 0; t < NTRK; t++) {
-        if (!(n = arr_steps(sec, t)))
-            continue;
-        time = (uint64_t)n * div_samples((uint32_t)trk[t].p[P_SDIV]);
-        if (time > best)
-            best = time;
-    }
-    return best;
+    uint32_t clk, steps;
+    return arr_clock(sec, &clk, &steps);
 }
 /* the cursor inside the song: its section, and its track's list */
 static void arr_cur_clamp(void)
@@ -223,16 +236,24 @@ static void arr_sec_add(uint32_t from)
     arr.nsec++;
     arr_touch();
 }
-/* section sec removed, the sections after it down one */
+/* section sec removed, the sections after it down one; the player's indices follow while the song runs */
 static void arr_sec_del(uint32_t sec)
 {
-    uint32_t k;
+    uint32_t k, f;
     if (arr.nsec <= 1u || sec >= arr.nsec)
         return;
     for (k = sec; k + 1u < arr.nsec; k++)
         memcpy(&arr.sec[k], &arr.sec[k + 1u], sizeof arr.sec[k]);
+    f = motion_guard();
     arr.nsec--;
     memset(&arr.sec[arr.nsec], 0, sizeof arr.sec[0]);
+    if (song.playing) {
+        if (sec < arr_run.sec)
+            arr_run.sec--;
+        arr_run.nsec = (uint8_t)((arr_run.sec + 1u) % arr.nsec);   /* the player always advances in order */
+    } else if (seq_counting() && sec < arr_run.nsec)
+        arr_run.nsec--;
+    motion_unguard(f);
     arr_touch();
 }
 /* the song is the default one: one section, each track playing its sequence */
@@ -279,17 +300,11 @@ static uint32_t arr_steps(uint32_t sec, uint32_t t)
 /* section sec is the one the next start or section end begins: its clock and steps for the ISR (seq.c arr_run) */
 static void arr_ready(uint32_t sec)
 {
-    uint32_t t, k, n, clk = 0, steps = ARR_SILENT, best = 0, multi = arr.nsec > 1u, f;
-    uint64_t time;
+    uint32_t t, k, clk, steps, multi = arr.nsec > 1u, f;
+    (void)arr_clock(sec, &clk, &steps);
     for (t = 0; t < NTRK; t++) {
-        if (!(n = arr_steps(sec, t)))
+        if (!arr_steps(sec, t))
             continue;
-        time = (uint64_t)n * div_samples((uint32_t)trk[t].p[P_SDIV]);
-        if (time > best) {
-            best = (uint32_t)(time > 0xFFFFFFFFu ? 0xFFFFFFFFu : time);
-            clk = t;
-            steps = n;
-        }
         for (k = 0; k < arr.nsec && !multi; k++)
             multi = arr.sec[k][t].n != 1u || arr_entry(&arr.sec[k][t], 0) >= PB_N;
     }
@@ -297,9 +312,52 @@ static void arr_ready(uint32_t sec)
     arr_run.nsec = (uint8_t)sec;
     arr_run.bound = (uint8_t)(arr.nsec > 1u);
     arr_run.nclk = (uint8_t)(arr_run.bound ? clk : 0u);    /* (one section: no clock, the tracks tick in their order) */
-    arr_run.nleft = (uint16_t)(arr_run.bound ? steps : 0u);
+    arr_run.nleft = (uint16_t)(arr_run.bound ? (steps ? steps : ARR_SILENT) : 0u);
     arr_run.multi = (uint8_t)multi;
     motion_unguard(f);
+}
+/* an edit while the song runs: the playing section (or the cued one) keeps its course and the next one is readied from
+ * the new data; a section appended to a one-section song makes the playing one end on its clock track */
+static void arr_edit_done(void)
+{
+    uint32_t cur, clk, steps, e, n, i, t, len, started, remaining = 0, f;
+    if (!song.playing && !seq_counting())
+        return;
+    if (song.playing && !arr_run.bound && arr.nsec > 1u) {
+        if (arr_run.nsec == arr_run.sec)                 /* (latched as one section: ready the section appended) */
+            arr_run.nsec = (uint8_t)((arr_run.sec + 1u) % arr.nsec);
+        cur = arr_run.sec;
+        (void)arr_clock(cur, &clk, &steps);
+        e = arr_play.ent[clk];
+        n = arr_list_n(cur, clk);
+        started = (uint8_t)(seq_nstart[clk] - arr_play.base[clk]);
+        if (e == 0u && started == 0u)
+            remaining = 0u;                              /* (the clock's final step: the pass just wrapped) */
+        else {
+            if (e < n) {
+                len = arr_ent_len(cur, clk, e);
+                remaining = len > started ? len - started : 0u;
+            }
+            for (i = e + 1u; i < n; i++)
+                remaining += arr_ent_len(cur, clk, i);
+        }
+        f = motion_guard();
+        arr_run.clk = (uint8_t)clk;
+        arr_run.left = (uint16_t)remaining;
+        motion_unguard(f);
+    }
+    arr_ready(arr_run.nsec);
+    if (song.playing)
+        for (t = 0; t < NTRK; t++)
+            if (arr_play.cut[t]) {
+                if (arr_run.bound)
+                    arr_enter(t, arr_run.nsec, 0, 1);         /* (re-prime a track already entered the next section) */
+                else {                                        /* (one section left: it goes on from its list's top) */
+                    arr_enter(t, arr_run.sec, 0, 1);
+                    arr_play.ent[t] = 0;
+                    arr_play.cut[t] = 0;
+                }
+            }
 }
 /* entry i of track t's list in section sec goes in. prime: the track's next step is the entry's step 1 (its playhead on
  * the entry's last step); else (late) the entry goes on from the step the track is on */

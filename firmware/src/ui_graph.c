@@ -1467,29 +1467,49 @@ static void graph_events(void)
         }
     }
 }
-/* SONG (GLO 2/2): the selected section as a proportional timeline. A header ("SEC 1/2" left, "N STEPS" right),
- * then a lane per track: its name, and its list as blocks as wide as each entry lasts (a sequence RAISE with its
- * number, a pause SURF outlined MID and named "-n"), the cursor entry THEME outlined ACCENT; the empty track keeps
- * a RAISE guide, the append point (cursor at ADD) a 1 px ACCENT tick. */
+/* a small infinity mark: two diamonds sharing a vertex, SONG_INF_W px wide, centred on cy at x */
+#define SONG_INF_W 8
+static void song_inf(int32_t x, int32_t cy, uint16_t c)
+{
+    cv_line(x, cy, x + 1, cy - 2, c); cv_line(x + 1, cy - 2, x + 3, cy, c);
+    cv_line(x + 3, cy, x + 1, cy + 2, c); cv_line(x + 1, cy + 2, x, cy, c);
+    cv_line(x + 4, cy, x + 5, cy - 2, c); cv_line(x + 5, cy - 2, x + 7, cy, c);
+    cv_line(x + 7, cy, x + 5, cy + 2, c); cv_line(x + 5, cy + 2, x + 4, cy, c);
+}
+/* diagonal 1 px lines 4 px apart inside the box (x, y, w, h), clear of its 1 px border */
+static void song_hatch(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
+{
+    int32_t x0 = x + 1, x1 = x + w - 1, y0 = y + 1, y1 = y + h - 2, k;
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    for (k = x0 + y0 + 1; k < x1 + y1; k += 4) {
+        int32_t ax = k - y1 > x0 ? k - y1 : x0, ay = k - ax;
+        int32_t bx = x1 < k - y0 ? x1 : k - y0, by = k - bx;
+        cv_line(ax, ay, bx, by, c);
+    }
+}
+/* SONG (GLO 2/2): the selected section as a proportional timeline. A header ("N STEPS" right, and a short
+ * "CAN'T EDIT" left while the section the song plays is locked), then a lane per track: its name, and its list as
+ * blocks as wide as each entry lasts (a sequence RAISE with its number, a pause SURF outlined MID and named "-n"),
+ * the cursor entry THEME outlined ACCENT; the empty track keeps a RAISE guide, the append point (cursor at ADD) a
+ * 1 px ACCENT tick. A list shorter than the section loops on its own: its repeats draw DIM and hatched, the
+ * numbers kept, an infinity mark on the first repeat of each pass, so the space after its own entries reads as a
+ * loop, not silence. */
 static void graph_song(void)
 {
-    int32_t gh = (int32_t)graph_h(), x0 = 32, x1 = 228, lane_h = (gh - 17 - 3 - 3 * 3) / 4, t, i, px;
+    int32_t gh = (int32_t)graph_h(), x0 = 32, x1 = 228, lane_h = (gh - 17 - 3 - 3 * 3) / 4, t, i;
     uint32_t sec = arr_ui_sec, curtrk = arr_ui_trk, total = arr_sec_steps(sec);
     uint64_t total_time = arr_sec_time(sec);
     char b[16];
-    px = cv_text_on(10, 3, &AF_S, "SEC ", T_MID, T_SURF);
-    fmt_int(b, (int32_t)sec + 1);
-    px = cv_text_on(px, 3, &AF_S, b, T_TEXT, T_SURF);
-    b[0] = '/';
-    fmt_int(b + 1, (int32_t)arr.nsec);
-    cv_text_on(px, 3, &AF_S, b, T_MID, T_SURF);
+    if (arr_sec_locked(sec))
+        cv_text_on(10, 3, &AF_S, "CAN'T EDIT", T_MID, T_SURF);
     fmt_int(b, (int32_t)total);
     str_cpy(b + str_len(b), " STEPS", sizeof b - str_len(b));
     cv_text_r(228, 3, &AF_S, b, T_DIM, T_SURF);
     for (t = 0; t < (int32_t)NTRK; t++) {
         int32_t ly = 17 + t * (lane_h + 3), x = x0, n = (int32_t)arr_list_n(sec, (uint32_t)t);
         int32_t cur = (uint32_t)t == curtrk ? (int32_t)arr_ui_ent : -1;   /* (the cursor draws on its track only) */
-        uint64_t unit = (uint64_t)div_samples((uint32_t)trk[(uint32_t)t].p[P_SDIV]);
+        uint64_t unit = (uint64_t)div_samples((uint32_t)trk[(uint32_t)t].p[P_SDIV]), cyc;
         b[0] = 'T';
         b[1] = (char)('1' + t);
         b[2] = 0;
@@ -1537,6 +1557,38 @@ static void graph_song(void)
         }
         if (cur == n && n < (int32_t)ARR_ENT)
             cv_rect(x, ly, 1, lane_h, T_ACCENT);
+        for (i = 0, cyc = 0; i < n; i++)
+            cyc += (uint64_t)arr_ent_len(sec, (uint32_t)t, (uint32_t)i) * unit;
+        if (cyc >= total_time)
+            continue;                              /* its own entries fill the section: no loop */
+        for (i = 0; x < x1; i = (i + 1) % n) {     /* the list repeats on its own (arrange.c): DIM, hatched */
+            uint32_t e = arr_entry(&arr.sec[sec][(uint32_t)t], (uint32_t)i);
+            uint64_t et = (uint64_t)arr_ent_len(sec, (uint32_t)t, (uint32_t)i) * unit;
+            int32_t w = (int32_t)(et * (uint64_t)(x1 - x0) / total_time), bw, tw, gx;
+            if (w < 1)
+                w = 1;
+            if (x + w > x1)
+                w = x1 - x;
+            bw = w > 1 ? w - 1 : 1;
+            cv_frame(x, ly, bw, lane_h, T_RAISE);
+            song_hatch(x, ly, bw, lane_h, T_RAISE);
+            if (e < PB_N) {
+                b[0] = (char)('1' + e);
+                b[1] = 0;
+            } else {
+                b[0] = '-';
+                fmt_int(b + 1, (int32_t)ARR_PAUSE[e - PB_N]);
+            }
+            tw = text_w(&AF_S, b);
+            gx = i == 0 ? SONG_INF_W + 2 : 0;      /* a pass starts on the infinity mark */
+            if (w >= tw + gx + 6) {
+                int32_t tx = x + (w - tw - gx) / 2;
+                if (i == 0)
+                    song_inf(tx, ly + CAP_IN(S, lane_h) + AF_S_CAP_H / 2, T_DIM);
+                cv_text_on(tx + gx, ly + CAP_IN(S, lane_h), &AF_S, b, T_DIM, T_SURF);
+            }
+            x += w;
+        }
     }
 }
 /* project slots: the name (none: USED) / EMPTY, the selected one filled */

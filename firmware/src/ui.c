@@ -1795,7 +1795,7 @@ static uint32_t act_cols(void)                   /* the columns that are actions
         return 0;
     if (pg->graph == GR_EVENTS) return 16u;     /* AUTOMATION: no knob is an action; OCT+ by the row (ev_oct) */
     if (pg->graph == GR_SONG)
-        return 1u;                               /* OCT+ DEL SEC (PLAY is the PLAY button) */
+        return 1u;                               /* OCT+ DEL SECTION (PLAY is the PLAY button) */
     if (pg->graph == GR_USER)
         return 14u;                              /* LOAD ERASE SAVE */
     if (pg->scope == SC_GLOBAL)
@@ -1819,7 +1819,7 @@ static const char *act_name(uint32_t c)          /* column c's action (the foote
     uint32_t id = cur_page()->id[c & 3u];
     if (cur_page()->graph == GR_EVENTS) return ev_act_name();
     if (cur_page()->graph == GR_SONG)
-        return "DEL SEC";
+        return "DEL SECTION";
     if (cur_page()->graph == GR_USER)
         return UP_GO[(c + 2u) % 3u];
     return id == G_LOAD ? "LOAD" : "SAVE";
