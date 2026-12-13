@@ -404,10 +404,60 @@ EXPORT int32_t web_knob_max(uint32_t k)
     const param_desc_t *d = web_knob_param(k, &vp);
     return d ? d->max : 0;
 }
-EXPORT int32_t web_knob_value(uint32_t k)
+/* the value at one end of the shown range (an ordered list's first / last, else its min / max) */
+static int32_t web_knob_end(const param_desc_t *d, int up)
+{
+    const uint8_t *o = enum_order(d);
+    if (o)
+        return o[up ? enum_order_n(d) - 1 : 0] + d->min;
+    return up ? d->max : d->min;
+}
+/* a value as the card writes it: "355 Hz", "1.0 ms", "SIN" */
+static void web_knob_fmt(const param_desc_t *d, int32_t v, char *out)
+{
+    char val[8];
+    const char *unit, *p;
+    param_format(d, v, val, &unit);
+    for (p = val; *p; p++)
+        *out++ = *p;
+    if (*unit) {
+        *out++ = ' ';
+        for (p = unit; *p; p++)
+            *out++ = *p;
+    }
+    *out = 0;
+}
+static char web_knob_txt[2][4][12];     /* [min|max][knob] */
+static const char *web_knob_end_text(uint32_t k, int up)
 {
     int16_t *vp;
-    return web_knob_param(k, &vp) ? *vp : 0;
+    const param_desc_t *d = web_knob_param(k, &vp);
+    char *out = web_knob_txt[up][k & 3u];
+    if (!d)
+        out[0] = 0;
+    else
+        web_knob_fmt(d, web_knob_end(d, up), out);
+    return out;
+}
+EXPORT const char *web_knob_min_text(uint32_t k) { return web_knob_end_text(k, 0); }
+EXPORT const char *web_knob_max_text(uint32_t k) { return web_knob_end_text(k, 1); }
+/* where the knob's value sits in its shown range, 0..1000 (an ordered list by its place, else by its value) */
+EXPORT int32_t web_knob_pos(uint32_t k)
+{
+    int16_t *vp;
+    const param_desc_t *d = web_knob_param(k, &vp);
+    const uint8_t *o;
+    int32_t v, n;
+    if (!d)
+        return 0;
+    v = *vp;
+    o = enum_order(d);
+    if (o) {
+        n = enum_order_n(d);
+        return n > 1 ? (enum_rank(d, v) - d->min) * 1000 / (n - 1) : 0;
+    }
+    v = v < d->min ? d->min : v > d->max ? d->max : v;
+    return (v - d->min) * 1000 / (d->max - d->min);
 }
 /* the card one of the page's four knobs is drawn in, "LABEL VALUE" (ui_draw.c draw_column's ui.col cache): the
  * page's slider shows it. Empty before the first draw. */
@@ -522,20 +572,33 @@ EXPORT void web_enc(uint32_t role, int32_t n)
         web_enc_steps[panel.enc[role] % 7u] += n * panel.dir[role];
 }
 EXPORT void web_master(uint32_t v) { web_master_adc = v > 1023u ? 1023u : v; }
-/* the page's slider: move a page knob to a value. The detents are the knob turn's own (edit_param's clamps, lists,
- * ESYNC and CRUSH), but without acceleration: a thumb's place is the value it names. */
-EXPORT void web_knob_abs(uint32_t k, int32_t target)
+/* the page's slider: stop a page knob at a place in its range, 0..1000 (web_knob_pos). The detents are the knob
+ * turn's own (edit_param's clamps, lists, ESYNC and CRUSH), but without acceleration: a thumb's place is the value
+ * it names. An ordered list moves by its place; anything else searches the fewest detents to the value. */
+EXPORT void web_knob_abs(uint32_t k, int32_t pos)
 {
     int16_t *vp;
     const param_desc_t *d = web_knob_param(k, &vp);
-    int32_t v, lo, hi, n, up;
+    const uint8_t *o;
+    int32_t v, target, lo, hi, n, up;
     if (!d)
         return;
-    if (target < d->min)
-        target = d->min;
-    if (target > d->max)
-        target = d->max;
+    pos = pos < 0 ? 0 : pos > 1000 ? 1000 : pos;
     v = *vp;
+    o = enum_order(d);
+    if (o) {
+        n = enum_order_n(d);
+        if (n < 2)
+            return;
+        n = (pos * (n - 1) + 500) / 1000 - (enum_rank(d, v) - d->min);
+        if (!n)
+            return;
+        web_enc(EN_K1 + (k & 3u), n);
+        web_abs_role = EN_K1 + (k & 3u);
+        web_no_accel = 1;
+        return;
+    }
+    target = d->min + (pos * (d->max - d->min) + 500) / 1000;
     if (target == v)
         return;
     up = target > v;

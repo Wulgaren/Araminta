@@ -106,7 +106,7 @@ if (typeof registerProcessor === "function") {
       if (!ex) return;
       if (m.type === "buttons" || m.type === "keys") this.queue.push(m);
       else if (m.type === "enc") { ex.web_enc(m.role, m.n | 0); this.recEvent({ type: "enc", role: m.role, n: m.n }); }
-      else if (m.type === "encabs") { ex.web_knob_abs(m.k | 0, m.value | 0); this.recEvent({ type: "encabs", k: m.k, value: m.value }); }
+      else if (m.type === "encabs") { ex.web_knob_abs(m.k | 0, m.pos | 0); this.recEvent({ type: "encabs", k: m.k, pos: m.pos }); }
       else if (m.type === "master") { ex.web_master(m.value | 0); this.recEvent({ type: "master", value: m.value }); }
       else if (m.type === "midi") { ex.web_midi(m.data[0] | 0, m.data[1] | 0, m.data[2] | 0); this.recEvent({ type: "midi", data: [m.data[0], m.data[1], m.data[2]] }); }
       else if (m.type === "visible") { this.period = m.on ? 1 / 30 : 1 / 4; this.recEvent({ type: "visible", on: m.on }); }
@@ -175,13 +175,20 @@ if (typeof registerProcessor === "function") {
         msg.fb = new Uint16Array(mem, ex.web_screen(), 240 * 240).slice();
         transfer.push(msg.fb.buffer);
       }
-      if (ex.web_card) {                              // the four knobs' cards and ranges, for the page's slider
-        const cards = [0, 1, 2, 3].map((k) => {
-          const u = new Uint8Array(mem, ex.web_card(k), 32);
+      if (ex.web_card) {                              // the four knobs' cards, ends and places, for the page's slider
+        const str = (p, max) => {
+          const u = new Uint8Array(mem, p, max);
           let s = "", n = 0;
-          while (n < 32 && u[n]) s += String.fromCharCode(u[n++]);
-          return { text: s, min: ex.web_knob_min(k), max: ex.web_knob_max(k), value: ex.web_knob_value(k) };
-        });
+          while (n < max && u[n]) s += String.fromCharCode(u[n++]);
+          return s;
+        };
+        const cards = [0, 1, 2, 3].map((k) => ({
+          text: str(ex.web_card(k), 32),
+          min: str(ex.web_knob_min_text(k), 12),
+          max: str(ex.web_knob_max_text(k), 12),
+          num: ex.web_knob_max(k) > ex.web_knob_min(k),
+          pos: ex.web_knob_pos(k),
+        }));
         const ck = JSON.stringify(cards);
         if (ck !== this.sentCards) { this.sentCards = ck; msg.cards = cards; }
       }

@@ -435,7 +435,8 @@ let slide = null, cards = null;                            // cards: the page's 
 
 function cardIndex(k) { return k.role - EN["KNOB 1"]; }
 function cardOf(k) {
-  if (k.role === "master") return { text: "MASTER " + masterValue, min: 0, max: 1023, value: masterValue };
+  if (k.role === "master")
+    return { text: "MASTER " + masterValue, min: "0", max: "1023", num: true, pos: masterValue * 1000 / 1023 };
   const i = cardIndex(k);
   return i >= 0 && i < 4 && cards ? cards[i] : null;
 }
@@ -444,17 +445,15 @@ function setThumb(t) {
   slide.thumb = Math.max(0, Math.min(1, t));
   sthumb.style.left = (slide.thumb * 100) + "%";
 }
-// the knob's text and, when the page gives it a numeric parameter, its range and the thumb's place in it
+// the knob's text and, when the page gives it a numeric parameter, that parameter's ends and the thumb's place
 function sliderValue() {
   if (!slide) return;
   const c = cardOf(slide.k);
-  slide.abs = !!c && c.max > c.min;
+  slide.abs = !!c && c.num;
   if (slide.abs) {
-    slide.min = c.min;
-    slide.max = c.max;
-    setThumb((c.value - c.min) / (c.max - c.min));
-    sendL.textContent = String(c.min);
-    sendR.textContent = String(c.max);
+    setThumb(c.pos / 1000);
+    sendL.textContent = c.min;
+    sendR.textContent = c.max;
   } else {
     sendL.textContent = "";
     sendR.textContent = "";
@@ -474,9 +473,10 @@ function placeSlider(k) {
   }
 }
 function openSlider(k) {
-  slide = { k, thumb: 0.5, drag: null, abs: false, min: 0, max: 0 };
+  slide = { k, thumb: 0.5, drag: null, abs: false };
   knobSlider.classList.add("open");
   placeSlider(k);
+  setThumb(0.5);
   sliderValue();
 }
 function closeSlider() { slide = null; knobSlider.classList.remove("open"); }
@@ -488,14 +488,14 @@ function seek(x) {
   const w = r.width || 1;
   const t = Math.max(0, Math.min(1, (x - r.left) / w));
   if (slide.abs) {
-    const v = Math.round(slide.min + t * (slide.max - slide.min));
+    const pos = Math.round(t * 1000);
     setThumb(t);
     if (slide.k.role === "master") {
-      masterValue = v;
+      masterValue = Math.round(pos * 1023 / 1000);
       angle.MASTER = -135 + 270 * masterValue / 1023;
       drawKnob(slide.k);
-      send({ type: "master", value: v });
-    } else send({ type: "encabs", k: cardIndex(slide.k), value: v });
+      send({ type: "master", value: masterValue });
+    } else send({ type: "encabs", k: cardIndex(slide.k), pos });
   } else {                                                   // no numeric parameter: the old relative drag
     const d = (t - slide.thumb) * w;
     setThumb(t);
