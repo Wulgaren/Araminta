@@ -33,9 +33,6 @@ static void pb_ev_to(motion_event_t *e, uint32_t t, const pb_ev_t *s) { e->place
 static uint8_t pb_cur[NTRK];             /* the sequence each track plays, 0..7 */
 static uint8_t pb_len[PB_NSEQ];          /* LEN of each (the playing one's is the track's P_SLEN) */
 static pb_mo_t pb_mo[PB_NSEQ];           /* (the playing sequence's: motion) */
-static uint8_t pb_next[NTRK];            /* a switch waiting for the end of the sequence playing: the slot + 1, 0 none (SEQ SWITCH END) */
-static uint8_t pb_last[NTRK];            /* the step each track was on when pb_due last looked */
-static uint8_t pb_fired[NTRK];           /* a switch happened on this pass's last step: not again until the pass is under way */
 static uint8_t pb_ready;
 static uint8_t pb_dirty;                 /* bit o: the live store's object o (track o's sequences, 4 the meta) is older than the mirror */
 static uint32_t pb_gen;                  /* + 1 per change (autosave_sig) */
@@ -340,9 +337,6 @@ static void pb_clear_all(void)
     memset(pb_asz, 0, sizeof pb_asz);                   /* (every sequence of the arena empty) */
     memset(pb_mo, 0, sizeof pb_mo);
     memset(pb_cur, 0, sizeof pb_cur);
-    memset(pb_next, 0, sizeof pb_next);
-    memset(pb_fired, 0, sizeof pb_fired);
-    memset(pb_last, 0, sizeof pb_last);
     for (q = 0; q < PB_NSEQ; q++)
         pb_len[q] = (uint8_t)TP[P_SLEN].def;
     pb_ready = 1;
@@ -462,86 +456,9 @@ static int pb_select(uint32_t t, uint32_t slot)
     if (undo.trk == t + 1u)                             /* (UNDO's copy is the old sequence: SAVE held would write it over this one) */
         undo.trk = 0;
     pb_cur[t] = (uint8_t)slot;
-    pb_next[t] = 0;
     pb_dirty |= (uint8_t)(1u << t | 1u << PB_META_O);
     pb_gen++;
     return 0;
-}
-
-/* the sequence a knob step starts from: the one waiting (SEQ SWITCH END) if there is one, else the one playing. Stepping from
- * the playing one made every step land on the same neighbour while a switch waited: a far sequence could not be reached */
-static uint32_t pb_target(uint32_t t)
-{
-    t %= NTRK;
-    return pb_next[t] ? (uint32_t)pb_next[t] - 1u : pb_cur[t];
-}
-
-/* a sequence chosen for track t (SEQ > SEQUENCE's knobs, SEQ held + C5..G5). SEQ SWITCH: NOW at once; END (end != 0), while
- * the music plays, at the end of the sequence playing (pb_due). 0 switched, 1 waits, 2 it is the one playing (a
- * waiting switch is called off), < 0 pb_select's rc, negated */
-static int pb_request(uint32_t t, uint32_t s, int end)
-{
-    int rc;
-    t %= NTRK;
-    pb_need();
-    if (s == pb_cur[t]) {
-        pb_next[t] = 0;
-        return 2;
-    }
-    if (end && song.playing && s < PB_N) {
-        pb_next[t] = (uint8_t)(s + 1u);
-        return 1;
-    }
-    rc = pb_select(t, s);
-    return rc ? -rc : 0;
-}
-/* main loop, every pass, per track: at the end of the sequence playing, a waiting switch (SEQ SWITCH END) happens: on the
- * last step (the playhead is put on the new one's last step, so the next step is its step 0 whatever the two LENs), at once for a waiting one when the music is stopped, and late (a wrap seen) when a pass
- * missed the last step. PLAY is no wrap: stopped, the step seen is forgotten. 1 switched, 0 nothing (yet), < 0
- * pb_select's rc, negated (the switch is dropped) */
-static int pb_due(uint32_t t)
-{
-    track_t *tr = &trk[t];
-    uint32_t idx = tr->seq_idx, run = song.playing && tr->seq_pos < 0x7FFFFFFFu, last = pb_last[t];
-    uint32_t len = (uint32_t)tr->p[P_SLEN], f;
-    int rc;
-    pb_last[t] = run ? (uint8_t)idx : 0u;
-    if (!run)
-        pb_fired[t] = 0;                                /* (stopped: the next start is a new pass) */
-    if (pb_fired[t]) {                                  /* this boundary was handled: wait for the pass to be under way */
-        if (len <= 1u || idx + 1u < len)
-            pb_fired[t] = 0;
-        return 0;
-    }
-    if (!pb_next[t])
-        return 0;
-    if (run && !(idx + 1u >= len || idx < last))
-        return 0;
-    rc = pb_select(t, (uint32_t)pb_next[t] - 1u);
-    pb_next[t] = 0;
-    pb_fired[t] = (uint8_t)run;
-    if (!rc && run && idx + 1u >= len) {
-        f = motion_guard();
-        if (tr->seq_idx == idx)                         /* (still on the old one's last step) */
-            tr->seq_idx = (uint16_t)(tr->p[P_SLEN] - 1);
-        motion_unguard(f);
-    }
-    return rc ? -rc : 1;
-}
-/* main loop, every pass (main.c): a song plays its own projects' sequences, so while it runs a switch is refused and a
- * waiting one is dropped */
-static void pb_poll(void)
-{
-    uint32_t t;
-    for (t = 0; t < NTRK; t++) {
-        if (pb_next[t] && chain_busy()) {
-            pb_next[t] = 0;
-            continue;
-        }
-        if (chain_busy())
-            continue;
-        (void)pb_due(t);
-    }
 }
 
 /* the music was loaded (project.c project_restore_runtime): every track plays sequence 1 of an empty bank, the loaded
