@@ -341,7 +341,7 @@ static void lane_mute_toggle(track_t *t, uint32_t l)
     ui_say(drum_lane_name(t, l), (drum_mute[k] >> l) & 1u ? " MUTED" : " ON");
     ui.force = 1;
 }
-/* SEQ TOOLS: white key place p's action on the selected track (ui_tools.c), "STOP TO EDIT" while a song plays.
+/* SEQ TOOLS: white key place p's action on the selected track (ui_tools.c).
  * F4 MUTE toggles the selected drum lane and is not a pattern edit */
 static void tools_key(uint32_t p)
 {
@@ -349,10 +349,6 @@ static void tools_key(uint32_t p)
     char n[4];
     int a = tl2_at(TSEL, p);
     if (a >= 0) {                                       /* stored-note edits */
-        if (chain_busy()) {
-            ui_message("STOP TO EDIT");
-            return;
-        }
         if (!(m = tl2_do(TSEL, (uint32_t)a)))
             return;
         ui_message(m);
@@ -361,10 +357,6 @@ static void tools_key(uint32_t p)
             return;
         if (p == TL_MUTE) {
             lane_mute_toggle(TSEL, ui.lane);
-            return;
-        }
-        if (chain_busy()) {
-            ui_message("STOP TO EDIT");
             return;
         }
         if (!(m = tl_do(TSEL, p, ui.lane)))
@@ -483,11 +475,11 @@ static uint32_t eqa_sig(void)
 enum {
     CL_PAT = 0, CL_SND, CL_MOT, CL_FX,                   /* F3 G3 A3 B3 */
     CL_ALLPAT = 4, CL_ALLSND, CL_ALLMOT, CL_FXALL,        /* C4 D4 E4 F4 */
-    CL_SEC = 8, CL_SONG,                                  /* G4 A4 */
+    CL_SONG = 9,                                          /* A4 */
     CL_ALL_BLACK = 16, CL_ALL4_BLACK                      /* F#3 G#3 */
 };
 static const char *const CL_CELL[16] = {
-    "PAT", "SND", "MOT", "FX", "PATS", "SNDS", "MOTS", "FXS", "SEC", "SONG", "", "", "", "", "", ""
+    "PAT", "SND", "MOT", "FX", "PATS", "SNDS", "MOTS", "FXS", "", "SONG", "", "", "", "", "", ""
 };
 static const char *const CL_BLACK_CELL[2] = {"ALL", "ALL4"};
 static void clear_key(uint32_t p);                       /* SAVE > CLEAR sticky map */
@@ -518,8 +510,6 @@ static void layer_key(uint32_t l, uint32_t k)
     } else if (l == LAYER_EDIT && !key_black(k)) {
         if (p < NENG_SHOWN && p < LY_INIT)
             edit_load(eng_vis(p), 0);
-        else if (p == LY_INIT && chain_busy())
-            ui_message("STOP TO EDIT");
         else if (p == LY_INIT)
             confirm_open(CF_INIT_SOUND, song.sel);      /* (the dialog closes the layer) */
     } else if (l == LAYER_EDIT) {
@@ -610,7 +600,7 @@ static void layer_knob(uint32_t k, int32_t s)
 /* OCT+ held + PLAY: RESTART (from the top while playing); stopped: PLAY. 1 = done here. */
 static int layer_play(void)
 {
-    if (!(fm1_in.buttons & (1u << panel.btn[B_OCTUP])) || chain_busy())
+    if (!(fm1_in.buttons & (1u << panel.btn[B_OCTUP])))
         return 0;
     if (song.g[G_CLOCK] && song.playing) {
         ui_message("RESTART: CLK IS EXT");
@@ -650,22 +640,18 @@ static uint32_t layer_oct(uint32_t pressed, uint32_t oct)
                 ui_message("MUTES PUT BACK");
         } else if (lys.l == LAYER_SEQ) {
             track_t *t = &trk[lys.trk % NTRK];
-            if (lys.loaded && chain_busy()) {
-                ui_message("STOP TO EDIT");
-            } else {
-                if (lys.loaded) {                       /* (SAVE held then: the tools again) */
-                    tl_undo_take(t);
-                    memcpy(t->step, tl_open.step, sizeof t->step);
-                    if (motion_replace_track(t, &tl_open.mo))
-                        motion_full = 1;
-                }
-                for (k = 0; k < 4u; k++)
-                    t->p[P_SLEN + k] = lys.v[k];
-                t->p[P_SQNT] = tl_open.sqnt;            /* (HUMAN switches QUANTIZE off) */
-                lys.loaded = 0;
-                lys.cook = 0;
-                ui_message("SEQUENCE PUT BACK");
+            if (lys.loaded) {                           /* (SAVE held then: the tools again) */
+                tl_undo_take(t);
+                memcpy(t->step, tl_open.step, sizeof t->step);
+                if (motion_replace_track(t, &tl_open.mo))
+                    motion_full = 1;
             }
+            for (k = 0; k < 4u; k++)
+                t->p[P_SLEN + k] = lys.v[k];
+            t->p[P_SQNT] = tl_open.sqnt;            /* (HUMAN switches QUANTIZE off) */
+            lys.loaded = 0;
+            lys.cook = 0;
+            ui_message("SEQUENCE PUT BACK");
         } else if (lys.l == LAYER_GLO) {
             for (k = 0; k < NTRK; k++) {
                 trk[k].p[P_MUTE] = lys.v[k];
@@ -711,22 +697,22 @@ static uint32_t layer_leds(uint32_t *br)
             can = (mask >> e) & 1u;
         } else if (l == LAYER_EDIT && !b) {             /* the engine lit, the others and INIT breathe */
             on = p < NENG_SHOWN && p < LY_INIT && eng_vis(p) == TSEL->eng_req % NENGINES;
-            can = p < NENG_SHOWN && p < LY_INIT ? 1u : p == LY_INIT && !chain_busy();
+            can = p < NENG_SHOWN && p < LY_INIT ? 1u : p == LY_INIT;
         } else if (l == LAYER_EDIT && (a = eqa_of(TSEL, p)) != 0) {   /* the quick actions: on lit (DRUM: sounding), */
             on = a->on(TSEL, a->arg) != 0u;             /* a HOLD one off breathes, none dark */
             can = a->kind == LK_HOLD;
-        } else if (l == LAYER_SEQ) {                    /* the tools breathe (not while a song plays); DRUM: the lane */
+        } else if (l == LAYER_SEQ) {                    /* the tools breathe; DRUM: the lane */
             int drum = drum_track(TSEL);                /* lit, the other lanes breathe; F4 lit while that lane is muted */
             uint32_t mu = drum ? (drum_mute[trk_index(TSEL) % NPART] >> (ui.lane % NLANE)) & 1u : 0u;
             int a = !b ? tl2_at(TSEL, p) : -1;
             if (a >= 0) {
-                can = !chain_busy();
+                can = 1;
             } else if (!b && p == TL_MUTE) {
                 on = drum && mu;
                 can = drum && !mu;
             } else {
                 on = b && p < NLANE && drum && p == ui.lane;
-                can = b ? p < NLANE && drum : tl_cell(TSEL, p) && !chain_busy();
+                can = b ? p < NLANE && drum : tl_cell(TSEL, p);
             }
         } else if (l == LAYER_CLR && !b) {              /* white keys with an action breathe when ready */
             uint32_t kind = clear_kind(p);
@@ -948,7 +934,7 @@ static void layer_edit(void)                            /* the engines from F3, 
             lcell(x, y, (int32_t)h, 0, engine_icon(en->name), 0, h > 24u ? en->name : eng_abbr(en->name),
                   eng_vis(i) == TSEL->eng_req % NENGINES ? LS_SEL : LS_OFF, 0);
         else
-            lcell(x, y, (int32_t)h, 0, ICON_X_WARN, 0, "INIT", chain_busy() ? LS_DIM : LS_OFF, 0);
+            lcell(x, y, (int32_t)h, 0, ICON_X_WARN, 0, "INIT", LS_OFF, 0);
     }
     if (na)                                             /* the black keys' quick actions in the sound's place (KNOB 2 */
         eqa_row(na);                                    /* still shows its number) */
@@ -965,7 +951,6 @@ static uint32_t clear_kind(uint32_t p)
     case CL_ALLPAT: return CF_CLEAR_ALL_SEQ;
     case CL_ALLSND: return CF_INIT_ALL_SOUND;
     case CL_ALLMOT: return CF_CLEAR_ALL_MOTION;
-    case CL_SEC: return CF_DEL_ROW;
     case CL_SONG: return CF_CLEAR_SONG;
     case CL_FX: return CF_CLEAR_FX;
     case CL_FXALL: return CF_CLEAR_ALL_FX;
@@ -977,8 +962,6 @@ static uint32_t clear_kind(uint32_t p)
 static int clear_ready(uint32_t kind)
 {
     uint32_t i;
-    if (chain_busy())
-        return 0;
     switch (kind) {
     case CF_CLEAR_SEQ: return !seq_is_empty(TSEL) || motion_count(TSEL);
     case CF_INIT_SOUND:
@@ -1000,8 +983,7 @@ static int clear_ready(uint32_t kind)
             if (motion_count(&trk[i]))
                 return 1;
         return 0;
-    case CF_DEL_ROW: return ui.song_row < chain_config.count;
-    case CF_CLEAR_SONG: return chain_config.count != 0u;
+    case CF_CLEAR_SONG: return 0;
     default: return 0;
     }
 }
@@ -1010,12 +992,11 @@ static void clear_key(uint32_t p)
     uint32_t kind = clear_kind(p);
     if (!kind)
         return;
-    if (chain_busy()) { ui_message("STOP TO EDIT"); return; }
     if (!clear_ready(kind)) {
-        ui_message(kind == CF_DEL_ROW ? "NOTHING TO DEL" : "NOTHING TO CLEAR");
+        ui_message("NOTHING TO CLEAR");
         return;
     }
-    confirm_open(kind, kind == CF_DEL_ROW ? ui.song_row : song.sel);
+    confirm_open(kind, song.sel);
 }
 static void layer_clr(void)
 {
@@ -1025,14 +1006,14 @@ static void layer_clr(void)
         if (!CL_CELL[p][0])
             continue;
         kind = clear_kind(p);
-        st = chain_busy() || !clear_ready(kind) ? LS_DIM : LS_OFF;
+        st = !clear_ready(kind) ? LS_DIM : LS_OFF;
         n[0] = W_NOTE[p];
         lcell(LC_X(p / 4u), 4 + (LF_H + 4) * (int32_t)(p % 4u), LF_H, n, 0, 0, CL_CELL[p],
               st | ((p / 4u) & 1u ? LS_ALT : 0u), 0);
     }
     for (p = 0; p < 2u; p++) {
         kind = clear_kind(CL_ALL_BLACK + p);
-        st = chain_busy() || !clear_ready(kind) ? LS_DIM : LS_OFF;
+        st = !clear_ready(kind) ? LS_DIM : LS_OFF;
         bnote(n, p);
         lcell(LC_X(p), LM_Y, LM_H, n, 0, 0, CL_BLACK_CELL[p], st, 0);
     }
@@ -1058,7 +1039,7 @@ static void layer_seq_edit(uint32_t p, int32_t h)
         return;
     n[0] = W_NOTE[p];
     lcell(LC_X(p % 4u), 4 + (h + 4) * (int32_t)(p / 4u), h, n, TL2_ICON[a], 0, TL2_NAME[a],
-          chain_busy() ? LS_DIM : LS_OFF, 0);
+          LS_OFF, 0);
 }
 static void layer_seq(void)
 {
@@ -1069,7 +1050,7 @@ static void layer_seq(void)
     h = drum ? 20 : 28;
     mute = drum ? drum_mute[trk_index(TSEL) % NPART] : 0u;
     for (p = 0; p < TL_N; p++) {
-        uint32_t st = chain_busy() && p != TL_MUTE ? LS_DIM : LS_OFF;
+        uint32_t st = LS_OFF;
         if (!tl_cell(TSEL, p))
             continue;
         n[0] = W_NOTE[p];
@@ -1172,13 +1153,13 @@ static void draw_layer(void)
     else if (l == LAYER_SCL)
         sig += (uint32_t)TSEL->p[P_SCALE] * 31u;
     else if (l == LAYER_SEQ)
-        sig += (uint32_t)drum_track(TSEL) * 31u + ui.lane * 5u + (uint32_t)chain_busy() * 3u + (uint32_t)TSEL->p[P_E0] * 131u + song.sel * 977u +
+        sig += (uint32_t)drum_track(TSEL) * 31u + ui.lane * 5u + (uint32_t)TSEL->p[P_E0] * 131u + song.sel * 977u +
                drum_mute[trk_index(TSEL) % NPART] * 2654435761u;
     else if (l == LAYER_CLR)
-        sig += song.sel * 31u + (uint32_t)chain_busy() * 5u + chain_config.count * 7u + ui.song_row * 11u +
+        sig += song.sel * 31u +
                (uint32_t)(!seq_is_empty(TSEL)) * 13u + motion_count(TSEL) * 17u;
     else
-        sig += snd_id() * 31u + (uint32_t)preset_favorite() * 5u + (uint32_t)chain_busy() * 3u + up_gen * 101u +
+        sig += snd_id() * 31u + (uint32_t)preset_favorite() * 5u + up_gen * 101u +
                eqa_sig() * 2654435761u;
     if (ui.force || sig != ui.layer_sig) {
         ui.layer_sig = sig;

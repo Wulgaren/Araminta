@@ -191,18 +191,6 @@ static int knobs(void)
     ok &= msg_is("ACC PLAYS 127") && t->step[2].vel == 94u;
     bad += check("  NUDGE with QUANTIZE ON: QUANTIZE IS ON (kept); VEL on an ACC step: ACC PLAYS 127 (kept)", ok);
 
-    pattern(0);
-    go_detail();
-    t = &trk[0];
-    memcpy(ref, t->step, sizeof ref);
-    chain.running = 1;
-    ui.msg_t = 0;
-    kt(EN_K2, 1);
-    turn(EN_PRESET, 1);
-    press(B_EDIT);
-    ok = !memcmp(t->step, ref, sizeof ref) && cur_page()->fam == FAM_EDIT;
-    chain.running = 0;
-    bad += check("  EDIT opens the EDIT page (the step untouched, no reset), while a song plays too", ok);
     return bad;
 }
 

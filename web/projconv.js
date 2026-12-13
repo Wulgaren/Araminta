@@ -59,7 +59,7 @@ const SIZE = { 1: 688, 2: 2552, 3: 2584, 4: 2680, 5: 3352, 6: 3388, 7: 3388, 8: 
 const PROJ_STORE_V7 = 3388, PROJ_STORE_V8 = 3584, PROJ_STORE_V9 = 3648, PROJ_MOTION_V9 = 260;
 const MOTION_FILE_SIZE_128 = 388, MOTION_FILE_SIZE_V10 = 334, MOTION_FILE_SIZE_V11 = 238,
   MOTION_FILE_SIZE_V15 = 220, MOTION_FILE_SIZE = 268;
-const CHAIN_WIRE15_SIZE = 84, CHAIN_WIRE16_SIZE = 36, CHAIN_ROWS = 16, CHAIN_SILENT = 4;
+const CHAIN_WIRE15_SIZE = 84, CHAIN_WIRE16_SIZE = 36;   /* the old song's chain bytes: zeros, skipped on load */
 const MOTION_MAX = 192, MOTION_FILE_MAX_128 = 128;
 const MSEQ_PITCH = 127;
 const MFX_BEND = 61;                                             // P_FM1_ATK: the automation-only BEND lane
@@ -128,7 +128,6 @@ function emptyProject() {
   return {
     g: GP_DEF.slice(), sel: 0, parts: 0, phys: 0, fm6_vib: 0,
     t: Array.from({ length: NTRK }, () => emptyTrack()),
-    chain: { count: 0, row: Array.from({ length: CHAIN_ROWS }, () => ({ slot: [0, 0, 0, 0], repeat: 1 })) },
     motion: { count: 0, on: 0, event: [] },
     fm6: Array.from({ length: NTRK }, () => FM6_INIT.slice()),
     dx: DX_KIT.slice(), dx_mute: 0, dx_mot: [0, 0, 0, 0],
@@ -445,16 +444,6 @@ function decodeOld(b, f) {
       }
       q.t[i] = trackFromOld(readP(b, o, 69), 69, b[o + 138], b[o + 139], steps, false, engineDefs(b[o + 138]));
     }
-    if (v6) {
-      const o = 3346;
-      q.chain.count = b[o];
-      if (q.chain.count > CHAIN_ROWS) throw new Error("Invalid project chain");
-      for (let r = 0; r < q.chain.count; r++) {
-        const slot = b[o + 4 + r * 2], rep = b[o + 5 + r * 2];
-        if (slot >= 4 || rep < 1 || rep > 16) throw new Error("Invalid project chain");
-        q.chain.row[r] = { slot: [slot, slot, slot, slot], repeat: rep };
-      }
-    }
     drumsToPart(q);
     physConvert(q);
     // The v5/v6 path returns before proj_grid (only formats 1..4 get it).
@@ -641,34 +630,9 @@ function decodeModern(b, f) {
       s.ratchet = (meta >> 8) + 1; s.nudge = (nd ^ 8) - 8;
     }
   }
-  if (v16 || v17) {
-    q.chain.count = b[pos];
-    if (q.chain.count > CHAIN_ROWS) throw new Error("Invalid project chain");
-    if (!v18 && (b[pos + 1] || b[pos + 2] || b[pos + 3])) throw new Error("Invalid project chain");
-    if (v18) {
-      const mb = b[pos + 1] | b[pos + 2] << 8 | b[pos + 3] << 16;
-      for (let t = 0; t < 8; t++) q.fx_master[t] = (mb >> (3 * t)) & 7;
-    }
-    for (let i = 0; i < CHAIN_ROWS; i++) {
-      const w = pj_u16(b, pos + 4 + i * 2);
-      q.chain.row[i].repeat = ((w >> 12) + 1) & 0xff;
-      for (let t = 0; t < NTRK; t++) q.chain.row[i].slot[t] = (w >> (3 * t)) & 7;
-    }
-  } else if (v10) {
-    q.chain.count = b[pos];
-    for (let i = 0; i < CHAIN_ROWS; i++) {
-      const o = pos + 4 + i * 5;
-      q.chain.row[i] = { slot: [b[o], b[o + 1], b[o + 2], b[o + 3]], repeat: b[o + 4] };
-    }
-  } else {
-    const o = pos;
-    q.chain.count = b[o];
-    if (q.chain.count > CHAIN_ROWS) throw new Error("Invalid project chain");
-    for (let i = 0; i < q.chain.count; i++) {
-      const slot = b[o + 4 + i * 2], rep = b[o + 5 + i * 2];
-      if (slot >= 4 || rep < 1 || rep > 16) throw new Error("Invalid project chain");
-      q.chain.row[i] = { slot: [slot, slot, slot, slot], repeat: rep };
-    }
+  if ((v16 || v17) && v18) {
+    const mb = b[pos + 1] | b[pos + 2] << 8 | b[pos + 3] << 16;
+    for (let t = 0; t < 8; t++) q.fx_master[t] = (mb >> (3 * t)) & 7;
   }
   pos += chn;
   if ((v15 || v16 || v17) && b[pos + 2] === PROJ_GENERATION_MARK) {
@@ -792,16 +756,6 @@ function motionParam(id) {
     (id >= P_FM1_ATK && id <= P_FM4_LEVEL) || (id >= P_LN0 && id <= P_LN7) ||
     id === P_SPRD || (id >= P_IDMODE && id < P_FTYPE) || id >= P_E0);
 }
-/* song_chain.c chain_valid: the rows the song plays */
-function checkChain(c) {
-  if (c.count > CHAIN_ROWS) throw new Error("Invalid project chain");
-  for (let i = 0; i < c.count; i++) {
-    const r = c.row[i];
-    if (r.repeat < 1 || r.repeat > 16) throw new Error("Invalid project chain repeat");
-    for (let t = 0; t < NTRK; t++)
-      if (r.slot[t] > CHAIN_SILENT) throw new Error("Invalid project chain slot");
-  }
-}
 /* motion.c motion_valid: records, ids, values and one record per step and id */
 function checkMotion(m) {
   if (m.count > MOTION_MAX || (m.on & ~((1 << NTRK) - 1))) throw new Error("Invalid project motion");
@@ -845,7 +799,6 @@ function checkGeneration(q) {
 function packProject(q) {
   const b = new Uint8Array(PROJ_STORE_SIZE);
   for (const d of q.t) if (d.engine >= NENGINES) throw new Error("Invalid project engine");
-  checkChain(q.chain);
   checkMotion(q.motion);
   checkDx(q.dx);
   checkGeneration(q);
@@ -886,16 +839,11 @@ function packProject(q) {
     }
   }
   if (pos + CHAIN_WIRE16_SIZE + MOTION_FILE_SIZE > PROJ_SCL_OFF) throw new Error("Project layout overflow");
-  b[pos++] = q.chain.count;
+  b[pos++] = 0;
   let mb = 0;
   for (let t = 0; t < 8; t++) mb |= (q.fx_master[t] & 7) << (3 * t);
   b[pos++] = mb & 255; b[pos++] = (mb >> 8) & 255; b[pos++] = (mb >> 16) & 255;
-  for (let i = 0; i < CHAIN_ROWS; i++) {
-    const r = q.chain.row[i], rp = r.repeat;
-    let w = (rp ? rp - 1 : 0) << 12;
-    for (let t = 0; t < NTRK; t++) w |= (r.slot[t] & 7) << (3 * t);
-    b[pos++] = w & 255; b[pos++] = (w >> 8) & 255;
-  }
+  pos += CHAIN_WIRE16_SIZE - 4;
   const mc = Math.min(q.motion.count, MOTION_FILE_MAX);
   b[pos] = mc; b[pos + 1] = q.motion.on; b[pos + 2] = PROJ_GENERATION_MARK;
   b[pos + 3] = (q.fx_master[8] & 7) | ((q.fx_master[9] & 7) << 3);

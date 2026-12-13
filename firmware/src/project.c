@@ -49,9 +49,8 @@
  *     were always -64..127): the block is 4 + 384 = 388 bytes (FUN9's 260 held 64 of 4 bytes);
  *   - each step's NUDGE (core.h step_nudge, -8..+7) in bit 7 of its four note bytes (bit j in note j), bits every
  *     earlier format wrote 0: the step stays 9 bytes;
- *   - the song's sections (core.h chain_row_t): a slot per track (A..D or "-") and the repeats, 5 bytes a row: the
- *     chain is 4 + 16 x 5 = 84 bytes (FUN6..FUN9: 36, rows {slot, repeat}, chain_v9_t; they load as sections with the
- *     four tracks on the row's slot, song_chain.c chain_from_v9: the same song).
+ *   - the old song's chain: a slot per track and the repeats, 5 bytes a row: 4 + 16 x 5 = 84 bytes (FUN6..FUN9:
+ *     36). The song is gone: its bytes stay in the record's place, written as zeros and skipped on load.
  * 68 + 4 x (104 + 2 + 576) + chain + motion = 3268; the patches at PROJ_FM6_OFF (3312): 44 spare, room for 11 more
  * track parameters. 1.5 took seven of them (no format change, FUN10 as it was): the INSERT (P_ITYPE .. P_IMIX, 96..100),
  * ANALOG's filter TYPE (P_FTYPE, 101) and ENV SYNC (P_ESYNC, 102), before the engine values (P_COUNT 111, P_E0 103; 16
@@ -114,9 +113,9 @@
  * FX target ids reuse excluded matrix-assignment ids. TIME's low byte is the value; codes 54..59 carry
  * high bytes 1..6, so exact milliseconds need one record. Old motion layouts decode separately.
  *
- * Format 16 ("FUNG", read only since FUN17; FUN16 in the docs) = FUN15 with the song's chain packed: a section is
- * 2 bytes (4 slots x 3 bits, repeats - 1 x 4 bits) after the 4-byte header, 36 bytes instead of 84, which pays for
- * 88 motion records (4 + 88 x 3 = 268) instead of 72. Everything from PROJ_SCL_OFF on stays where it was. FUN15
+ * Format 16 ("FUNG", read only since FUN17; FUN16 in the docs) = FUN15 with the old song's chain packed: a section
+ * was 2 bytes (4 slots x 3 bits, repeats - 1 x 4 bits) after the 4-byte header, 36 bytes instead of 84, which pays for
+ * 88 motion records (4 + 88 x 3 = 268) instead of 72. The song is gone: those bytes are skipped. Everything from PROJ_SCL_OFF on stays where it was. FUN15
  * and older load; firmware that only knows FUN15 refuses a FUN16 (magic): its slot shows EMPTY until saved over.
  *
  * Format 17 ("FUNH", read only since FUN18; FUN17 in the docs) = FUN16 with each track's ten-slot EFFECTS order (six inserts
@@ -244,7 +243,6 @@ typedef struct {
     uint8_t fm6_vib;                           /* header bit 2: P_E5 is VIB (else pre-VIB VMOD, proj_fm6m) */
     uint8_t lfo_sync;                          /* header bit 3: LFO SYNC is ON / OFF (else 1.2's note value, proj_lsync) */
     proj_trk_t t[NTRK];
-    chain_config_t chain;
     motion_store_t motion;
     uint8_t fm6[NTRK][FM6_PACKED];             /* each track's FM6 patch, packed (eng_fm6.c) */
     dx_lane_t dx[8];                           /* the DRUM-X kit (drumx_voice.c; packed, LAYER and MODEL in its spare bits: dx_kit_pack); FUN11 */
@@ -369,19 +367,14 @@ _Static_assert(68u + NTRK * (P_COUNT + 1u + 2u + NSTEP * 9u) + CHAIN_WIRE15_SIZE
                PROJ_SCL_OFF, "FUN15 lied in the same 3840 bytes");
 #define PROJ_DEF_SOUND 0xFFu                   /* preset byte: the track's power-on sound, no steps */
 #define PROJ_DEF_KEEP 0xFEu                    /* .. DRUM's kit (once SAMPLE PERC), steps and the rest kept */
-/* Per-slot summary, so drawing the slot list never reads flash (3.10). Four slots: the name, whether the
- * slot holds a project, and what SONG draws of it (each track's length in 1/48s and its pattern picture).
- * Filled at boot with one flash read per slot, then updated from the project already in RAM on a save or
- * a backup restore. The 4 KiB wire images are no longer retained: a slot load reads flash once. */
+/* Per-slot summary, so drawing the slot list never reads flash (3.10). Four slots: the name, and whether the
+ * slot holds a project. Filled at boot with one flash read per slot, then updated from the project already in
+ * RAM on a save or a backup restore. The 4 KiB wire images are no longer retained: a slot load reads flash once. */
 typedef struct {
     char name[PROJ_NAME_LEN + 1u];
-    uint16_t len48[NTRK];
-    uint32_t den[NTRK];
-    uint8_t cell[NTRK];
 } proj_sum_t;
 static proj_sum_t proj_slot_sum[4] __attribute__((section(".pool")));
 static uint8_t proj_slot_used;                  /* bit k: slot k holds a project */
-_Static_assert(sizeof(proj_sum_t) == 44u, "the slot summary");
 
 #if !FELUCCA_FLASH
 /* test-only: the harness provides this array for project storage when there's no flash */
@@ -402,7 +395,7 @@ static uint32_t proj_hash(const void *p, uint32_t n)   /* FNV-1a over n bytes */
 }
 static uint32_t proj_sum(const project_t *p) { return proj_hash(p, sizeof *p - 4u); }
 static int proj_ok(const project_t *q) { return q->magic == PROJ_MAGIC && q->size == sizeof *q &&
-    q->sum == proj_sum(q) && chain_valid(&q->chain) && motion_valid(&q->motion); }
+    q->sum == proj_sum(q) && motion_valid(&q->motion); }
 
 /* G_RTYPE (id 24) was G_DRCH, the GM drum part's MIDI channel (0..16, 10 by default) until 1.0: a project of a
  * format before FUN7 may hold any channel there. FUN7 came after it was inert (always 0), so only those imports
@@ -779,7 +772,7 @@ static int proj_pack_st(project_store_t *out, const project_t *q, uint32_t st)
     for (t = 0; t < NTRK; t++)
         for (i = 0; i < FM6_PACKED; i++)
             if (q->fm6[t][i] > 127u) return 0;
-    if (!chain_valid(&q->chain) || !motion_valid(&q->motion) || P_COUNT > 127u || !dx_kit_ok(q->dx)) return 0;
+    if (!motion_valid(&q->motion) || P_COUNT > 127u || !dx_kit_ok(q->dx)) return 0;
     memset(out, 0, sizeof *out); memcpy(b, &magic, 4); memcpy(b + 4, &size, 4);
     memcpy(b + 8, q->g, PROJ_NG_WIRE * sizeof(int16_t));
     b[62] = q->sel; b[63] = q->parts; b[64] = q->phys; b[66] = P_COUNT;
@@ -830,30 +823,17 @@ static int proj_pack_st(project_store_t *out, const project_t *q, uint32_t st)
         }
     }
     if (pos + CHAIN_WIRE16_SIZE + MOTION_FILE_SIZE > PROJ_SCL_OFF) return 0;
-    if (q->chain.count > CHAIN_ROWS) return 0;
-    for (i = 0; i < q->chain.count; i++) {              /* (an invalid section never reaches the wire; rows past
-                                                         * count are not part of the song and go out as zero) */
-        if (q->chain.row[i].repeat < 1u || q->chain.row[i].repeat > 16u) return 0;
-        for (t = 0; t < NTRK; t++)
-            if (q->chain.row[i].slot[t] > CHAIN_SILENT) return 0;
-    }
-    {   /* FUN18 chain: a row is 2 bytes (4 slots x 3 bits, repeat - 1 x 4 bits); header byte 0 count,
-         * bytes 1..3 the first eight MASTER owners (FUN16/17 wrote zeros there). */
+    {   /* the old song's chain: zeros; the header's spare bytes 1..3 still
+         * hold the first eight MASTER owners (FUN18) */
         uint32_t mb = 0;
-        b[pos++] = q->chain.count;
+        b[pos++] = 0;                                    /* the count: no sections */
         for (t = 0; t < 8u; t++)
             mb |= (uint32_t)(q->fx_master[t] & 7u) << (3u * t);
         b[pos++] = (uint8_t)mb;
         b[pos++] = (uint8_t)(mb >> 8);
         b[pos++] = (uint8_t)(mb >> 16);
-        for (i = 0; i < CHAIN_ROWS; i++) {
-            uint32_t rp = q->chain.row[i].repeat, w;
-            w = (rp ? rp - 1u : 0u) << 12;               /* (rows past count: chain_defaults' repeat 1) */
-            for (t = 0; t < NTRK; t++)
-                w |= (uint32_t)q->chain.row[i].slot[t] << (3u * t);
-            b[pos++] = (uint8_t)w;
-            b[pos++] = (uint8_t)(w >> 8);
-        }
+        memset(b + pos, 0, CHAIN_WIRE16_SIZE - 4u);
+        pos += CHAIN_WIRE16_SIZE - 4u;
     }
     {   /* FUN21: every record (88 body + 40 append + 20 spare + the tail); a 3840 field image keeps 88 in the body */
         uint32_t cap = full ? MOTION_FILE_MAX : MOTION_FILE_MAX_BODY;
@@ -1010,7 +990,7 @@ static int proj_unpack(project_t *q, const uint8_t *b, uint32_t st)
     /* np>111: insert chain; FUN16: packed chain + MOTION_FILE_SIZE; FUN12..FUN15: 5-byte chain rows +
      * MOTION_FILE_SIZE_V15 + SCALE LOCK; FUN11: MOTION_FILE_SIZE_V11 + kit; FUN10: MOTION_FILE_SIZE_V10;
      * np<=111 (1.5): full 128-record block (no insert chain yet) */
-    uint32_t mot, chn = v10 ? CHAIN_WIRE15_SIZE : sizeof(chain_v9_t);
+    uint32_t mot, chn = v10 ? CHAIN_WIRE15_SIZE : CHAIN_WIRE9_SIZE;
     uint32_t iord2 = np > 111u ? 1u : 0u;               /* +1 byte per track for P_IORD high */
     uint32_t mot_max, osc2, bend_ok;
     memcpy(&magic, b, 4); memcpy(&size, b + 4, 4); memcpy(&sum, b + st - 4u, 4);
@@ -1158,30 +1138,13 @@ static int proj_unpack(project_t *q, const uint8_t *b, uint32_t st)
             step_set_nudge(s, (int32_t)(nd ^ 8u) - 8);
         }
     }
-    if (v16 || v17) {                                   /* FUN16/17/18: 4 header bytes, then 16 rows of 2 */
-        q->chain.count = b[pos];
-        if (q->chain.count > CHAIN_ROWS || (b[pos + 1u] && !v18) || (b[pos + 2u] && !v18) ||
-            (b[pos + 3u] && !v18)) return 0;
-        if (v18) {
-            uint32_t mb = (uint32_t)b[pos + 1u] | (uint32_t)b[pos + 2u] << 8 | (uint32_t)b[pos + 3u] << 16;
-            for (t = 0; t < 8u; t++)
-                q->fx_master[t] = (uint8_t)((mb >> (3u * t)) & 7u);
-        } else
-            memset(q->fx_master, 0, sizeof q->fx_master);
-        for (i = 0; i < CHAIN_ROWS; i++) {              /* (rows past count round trip too: repeat 1) */
-            uint32_t w = (uint32_t)b[pos + 4u + i * 2u] | (uint32_t)b[pos + 5u + i * 2u] << 8;
-            q->chain.row[i].repeat = (uint8_t)((w >> 12) + 1u);
-            for (t = 0; t < NTRK; t++)
-                q->chain.row[i].slot[t] = (uint8_t)((w >> (3u * t)) & 7u);
-        }
-    } else if (v10)                                     /* (FUN10..FUN15: sections, a slot per track; before: rows) */
-        memcpy(&q->chain, b + pos, sizeof q->chain);
-    else {
-        chain_v9_t c9;
-        memcpy(&c9, b + pos, sizeof c9);
-        if (!chain_from_v9(&q->chain, &c9)) return 0;
+    if ((v16 || v17) && v18) {                          /* bytes 1..3 of the old chain header: the first eight
+                                                         * MASTER owners (its song sections are skipped) */
+        uint32_t mb = (uint32_t)b[pos + 1u] | (uint32_t)b[pos + 2u] << 8 | (uint32_t)b[pos + 3u] << 16;
+        for (t = 0; t < 8u; t++)
+            q->fx_master[t] = (uint8_t)((mb >> (3u * t)) & 7u);
     }
-    pos += chn;
+    pos += chn;                                         /* the old song's chain: skipped, not read */
     if ((v15 || v16 || v17) && b[pos + 2u] == PROJ_GENERATION_MARK) {
         for (t = 0; t < NTRK; t++) {
             generation_t *g = &q->t[t].generation;
@@ -1226,7 +1189,7 @@ static int proj_unpack(project_t *q, const uint8_t *b, uint32_t st)
     if (!osc2)
         proj_ktr_motion(&q->motion, q->t);
     proj_motion_bend_fix(q, bend_ok);
-    if (!chain_valid(&q->chain) || !motion_valid(&q->motion)) return 0;
+    if (!motion_valid(&q->motion)) return 0;
     /* Old CHO send locks (P_CHOR 0..63) -> CHORUS MIX. FXPOS values (64+) stay. */
     if (!v14) {
         for (i = 0; i < q->motion.count && i < MOTION_MAX; i++) {
@@ -1404,12 +1367,9 @@ static void proj_bound(project_t *q)
     q->sum = proj_sum(q);
 }
 
-static uint32_t len48_of(int32_t len, int32_t div);
-static uint32_t proj_density(const proj_trk_t *t, uint8_t *n);
-
 /* one slot from flash into proj_scratch (format 7, or format 6 / 5 / 4 / 3 / 2 / 1 converted), and its
- * summary refreshed. 0 = the slot does not hold a loadable project. Event paths only: a slot load, SONG's
- * chain prepare, a backup restore, boot. */
+ * summary refreshed. 0 = the slot does not hold a loadable project. Event paths only: a slot load, a backup
+ * restore, boot. */
 static int proj_fetch(uint32_t slot)
 {
     uint32_t k = slot & 3u;
@@ -1431,23 +1391,15 @@ static int proj_fetch(uint32_t slot)
     proj_bound(&proj_scratch);
     proj_slot_used |= (uint8_t)(1u << k);
     proj_name_get(proj_slot_sum[k].name, (const uint8_t *)proj_scratch.name);
-    for (n = 0; n < (int)NTRK; n++) {
-        proj_slot_sum[k].len48[n] = (uint16_t)len48_of(proj_scratch.t[n].p[P_SLEN], proj_scratch.t[n].p[P_SDIV]);
-        proj_slot_sum[k].den[n] = proj_density(&proj_scratch.t[n], &proj_slot_sum[k].cell[n]);
-    }
     return 1;
 }
 
 /* the same summary from a project already in RAM (a save, a restore): no flash read */
 static void proj_sum_set(uint32_t slot, const project_t *p)
 {
-    uint32_t k = slot & 3u, n;
+    uint32_t k = slot & 3u;
     proj_slot_used |= (uint8_t)(1u << k);
     proj_name_get(proj_slot_sum[k].name, (const uint8_t *)p->name);
-    for (n = 0; n < NTRK; n++) {
-        proj_slot_sum[k].len48[n] = (uint16_t)len48_of(p->t[n].p[P_SLEN], p->t[n].p[P_SDIV]);
-        proj_slot_sum[k].den[n] = proj_density(&p->t[n], &proj_slot_sum[k].cell[n]);
-    }
 }
 
 /* 3.10 single-copy: a torn write erases the only image; drop the summary so menus do not claim a live slot */
@@ -1472,7 +1424,6 @@ static void project_capture(project_t *p)
     p->phys = PROJ_PHYS;
     p->fm6_vib = 1;
     p->lfo_sync = 1;
-    p->chain = chain_config;
     for (i = 0; i < NTRK; i++) {
         for (uint32_t j = 0; j < P_COUNT; j++) p->t[i].p[j] = motion_base_value(&trk[i], j);
         p->t[i].engine = trk[i].eng_req;
@@ -1581,56 +1532,14 @@ static int project_save_as(uint32_t slot, const char *name)
 static int project_save(uint32_t slot) { return project_save_as(slot, 0); }
 static void project_cur_name(char *b) { str_cpy(b, proj_name, PROJ_NAME_LEN + 1u); }   /* b: 13 bytes */
 
-/* slot's name -> b (PROJ_NAME_LEN + 1 bytes); 0 = an empty slot (b ""). Uses proj_scratch */
-static int project_name(uint32_t slot, char *b) { return project_info(slot, b, 0, 0, 0); }
-/* .. and, len48 not 0, the length of each track's pattern in 1/48 quarter notes (song_chain.c chain_tick: the clock
- * track's LEN steps of its DIV; len48_of clamps them; a 4/4 bar: 192; 0 = an empty slot): len48[0..NTRK-1] */
-static uint32_t len48_of(int32_t len, int32_t div)
-{
-    uint32_t n = (uint32_t)clamp(len, TP[P_SLEN].min, TP[P_SLEN].max), d = (uint32_t)clamp(div, TP[P_SDIV].min, TP[P_SDIV].max);
-    return n * (d < 6u ? 48u / DIV_DEN[d] : d < 10u ? 48u << (d - 5u) : 48u / DIV_DEN[d % 6u]);   /* (fx.c div_samples) */
-}
-/* SONG's picture of a pattern (ui_graph.c graph_song): its LEN steps in n = min(LEN, 16) cells (a cell: steps
- * c * LEN / n .. (c + 1) * LEN / n - 1), 2 bits a cell, cell c at bits 2c: a step weighs 0 (rest, empty, CHANCE 0),
- * 1 (a tie), 2 (a note or hit), 3 (accented); a cell's level is its steps' mean, rounded up (0..3) */
-static uint32_t proj_density(const proj_trk_t *t, uint8_t *n)
-{
-    uint32_t len = (uint32_t)clamp(t->p[P_SLEN], 1, NSTEP), nc = len < 16u ? len : 16u, c, i, d = 0;
-    for (c = 0; c < nc; c++) {
-        uint32_t i0 = c * len / nc, i1 = (c + 1u) * len / nc, w = 0;
-        for (i = i0; i < i1; i++) {
-            const step_t *s = &t->step[i];
-            if (s->time == ST_TIE)
-                w += 1u;
-            else if (s->time == ST_NOTE && (s->n || s->hit) && step_chance(s))
-                w += (step_fl(s) & SF_ACCENT) || s->acc ? 3u : 2u;
-        }
-        w = (w + (i1 - i0) - 1u) / (i1 - i0);
-        d |= (w < 3u ? w : 3u) << (2u * c);
-    }
-    *n = (uint8_t)nc;
-    return d;
-}
-/* .. and, den not 0, each track's picture (proj_density: den[k], its cells n[k]; 0 for an empty slot) */
-static int project_info(uint32_t slot, char *b, uint16_t *len48, uint32_t *den, uint8_t *n)
+/* slot's name -> b (PROJ_NAME_LEN + 1 bytes); 0 = an empty slot (b "") */
+static int project_name(uint32_t slot, char *b)
 {
     uint32_t k = slot & 3u;
     b[0] = 0;
-    if (len48)
-        memset(len48, 0, NTRK * sizeof *len48);
-    if (den) {
-        memset(den, 0, NTRK * sizeof *den);
-        memset(n, 0, NTRK);
-    }
     if (!((proj_slot_used >> k) & 1u))                 /* no flash: the summary is kept by proj_fetch / proj_sum_set */
         return 0;
     memcpy(b, proj_slot_sum[k].name, sizeof proj_slot_sum[k].name);
-    for (k = 0; len48 && k < NTRK; k++)
-        len48[k] = proj_slot_sum[slot & 3u].len48[k];
-    for (k = 0; den && k < NTRK; k++) {
-        den[k] = proj_slot_sum[slot & 3u].den[k];
-        n[k] = proj_slot_sum[slot & 3u].cell[k];
-    }
     return 1;
 }
 
@@ -1712,11 +1621,9 @@ static int project_restore_runtime(const project_t *input)
     fm1_irq_off();                                      /* the audio ISR must not see half a project */
     seq_stop();
     transport_req = 0;
-    chain_config = p->chain;
     motion = p->motion;
     memset(motion_active, 0, sizeof motion_active);
     motion_base_valid = 0;
-    ui.song_row = 0;
     for (i = 0; i < G_COUNT; i++)
         if (i != G_SLOT && i != G_LOAD && i != G_SAVE)
             song.g[i] = i == G_DTIME ? dtime_load(p->g[i])
@@ -1844,21 +1751,6 @@ static void persist_boot(void)                    /* before settings_init / pane
 
 static int project_used(uint32_t slot) { return (int)((proj_slot_used >> (slot & 3u)) & 1u); }
 
-/* Main loop only: no flash access or copies when the ISR changes rows. 0 started (armed), 1 no sections / invalid,
- * 2 transport busy */
-static uint32_t chain_prepare(void)
-{
-    if (transport_busy())
-        return 2;
-    if (!chain_valid(&chain_config) || !chain_config.count)
-        return 1;
-    chain.config = chain_config;
-    RING_PUBLISH();
-    chain.armed = 1;
-    transport_req = 1;
-    return 0;
-}
-
 static void settings_poll(void)
 {
 #if FELUCCA_FLASH
@@ -1955,7 +1847,6 @@ static uint32_t autosave_sig(void)
     h = as_mix(h, &motion, sizeof motion);
     pb_sync_all();                                      /* (the sequences: what the playing ones changed is in pb_gen) */
     h = as_mix(h, &pb_gen, sizeof pb_gen);
-    h = as_mix(h, &chain_config, sizeof chain_config);
     return as_mix(h, proj_name, sizeof proj_name);
 }
 

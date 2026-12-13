@@ -31,7 +31,6 @@
  * G5 CLR held while recording empties the steps it passes (what is held with it is not recorded); its press and
  * release quantize as an effect's. With FX LATCH its press also turns the latched effects off.
  * FUN21 saves the lane in the project's tail (project.c PROJ_LANE_OFF); a FUN20 loads its one effect a step.
- * Nothing stages it per song section (song_chain.c never mentions it).
  * In the ISR: pfx_block before the events (what acts on each track, the repeats, the decays put in), pfx_end after
  * the parts (the decays back: as mod.c, nothing outside the ISR sees them). Idle: one test a block. */
 static uint8_t pfx_in;                /* a repeat's own note-on (pfx_note lets it through) */

@@ -320,13 +320,6 @@
         <input id="proj-file" type="file" accept=".json,application/json" hidden></p>
       <p class="dim" id="backup-help"></p>
     </div>
-    <div class="group" id="songchain" hidden style="margin-top:16px">
-      <h2 data-t="songTitle"></h2>
-      <p class="dim" data-t="songHelp"></p>
-      <p class="bar"><button id="songplay"></button><button id="songadd" data-t="songAdd"></button>
-        <button id="songremove" data-t="songRemove"></button><span id="songstatus" aria-live="polite"></span></p>
-      <div id="songrows"></div>
-    </div>
   </section>
 
   <section class="panel" id="p-settings" data-tab="settings" data-dev hidden>
@@ -458,11 +451,9 @@ const parse = {
     const r = new Reader(a);
     const o = { version: r.s(), nengines: r.b(), pcount: r.b(), gcount: r.b(), nstep: r.b(), pe0: r.b(), engines: [] };
     for (let i = 0; i < o.nengines; i++) o.engines.push(r.s());
-    o.chainRows = 0;
     o.ntrk = r.i < a.length ? r.b() : 0;             /* v3: tracks (0 = older firmware, one instrument) */
     o.uiCaps = 0;
     const trailer = a.slice(r.i);
-    if (trailer[0] === INFO_TAG.SONG) o.chainRows = 16;   /* existing v6 SONG capability */
     o.motionMax = 0; o.motionFull = false; o.motionKinds = false; o.chance = false; o.backupCaps = 0;
     o.fm6 = null;                                 /* FM6 patches (cmds 68..71): the factory and bank slot counts */
     o.syncCaps = 0;                               /* live sync: bit 0 WATCH while on keeps pending pushes, bit 1 no RELOAD */
@@ -506,7 +497,6 @@ const parse = {
           /* FM6 v2 (1.0.3): bit 0 no bank (SLOT F1..F16, 16 = OWN), bit 1 the user presets carry their patch (target 3) */
           case INFO_TAG.FM6V2: if (o.fm6) o.fm6.caps = trailer[p] & 3; break;
           case INFO_TAG.RATCH: o.ratchet = trailer[p]; break;   /* RATCH: max hits */
-          case INFO_TAG.SONG_LANES: o.songLanes = trailer[p]; break;
           case INFO_TAG.FM6_BANK:
             o.fm6Bank = len === 2 ? trailer[p] | trailer[p + 1] << 7 : trailer[p];
             break;
@@ -559,12 +549,6 @@ const parse = {
   [CMD.STEP_SET](a) { return parse[CMD.STEP_GET](a); },
   [CMD.PRESET](a) { const r = new Reader(a); return { engine: r.b(), preset: r.b() }; },
   [CMD.PROJECT](a) { const r = new Reader(a); return { op: r.b(), slot: r.b(), used: r.b() }; },
-  [CMD.SONG](a) {
-    const r = new Reader(a);
-    const o = { op: r.b(), rc: r.b(), count: r.b(), playing: r.b(), row: r.b(), remaining: r.b(), rows: [] };
-    for (let i = 0; i < o.count; i++) o.rows.push({ slot: r.b(), repeat: r.b() });
-    return o;
-  },
   /* leg (max 64/128) or the 1.2 full reply (op 8: count and max two 7-bit bytes, then one kind byte per record).
      A lock's id has bit 7 clear on the wire (editor.c MOTION_ID); if a firmware does pack it there, normalise it. */
   [CMD.MOTION](a) {
@@ -703,10 +687,6 @@ const req = {
   },
   preset: (e, p) => [CMD.PRESET, [e & 0x7F, p & 0x7F]],
   project: (op, slot) => { if (![0, 1, 2].includes(op)) throw new Error("bad PROJECT op"); return [CMD.PROJECT, [op, slot & 3]]; },   /* 0 load, 1 save, 2 query */
-  song: (op = 0, rows = []) => {
-    if (![0, 1, 2, 3].includes(op) || rows.length > 16 || rows.some((r) => !Number.isInteger(r.slot) || r.slot < 0 || r.slot > 3 || !Number.isInteger(r.repeat) || r.repeat < 1 || r.repeat > 16)) throw new Error("bad SONG rows");
-    return [CMD.SONG, op === 1 ? [op, rows.length, ...rows.flatMap((r) => [r.slot, r.repeat])] : [op]];
-  },
   motion: (track, op = 0, arg = {}) => {
     if (!Number.isInteger(track) || track < 0 || track > 3 || ![0, 1, 2, 3, 4, 5, 6, 7, 8].includes(op))
       throw new Error("Invalid motion request");
@@ -769,7 +749,6 @@ function replyMatches(cmd, args, a) {
       return ![0, 3, 4].includes(a[0]) || (a[1] === args[0] && a[2] === args[1] && a[3] === args[2] && a[4] === args[3]);
     case CMD.GET: case CMD.SET: case CMD.DESC: return a[0] === args[0] && a[1] === args[1];
     case CMD.STEP_GET: case CMD.STEP_SET: case CMD.NAMES: return a[0] === args[0];
-    case CMD.SONG: return a[0] === args[0];
     case CMD.FM6_GET: case CMD.FM6_PUT: return a[0] === args[0] && a[1] === args[1];
     case CMD.FM6_ERASE: return a[0] === args[0];
     case CMD.FM6B_WRITE: return a[0] === args[0];
@@ -1850,7 +1829,7 @@ function makeMockDevice(opt = {}) {
   const st = {
     tracks: [0, 1, 2, 3].map(newTrack), sel: 0, rec: 0,
     g: GP.map((d) => d.def),
-    slots: [null, null, null, null], songRows: [], chainPlaying: false, chainRow: 0, chainRemaining: 0,
+    slots: [null, null, null, null],
     bank: new Array(opt.slots || 32).fill(null),     /* user presets: {engine, name, p, fm6 (FM6: its patch)} */
     /* FM6 voice banks 0..3 (homes E7000 / F8000 / F9000 / F4000): valid after first END */
     vbanks: Array.from({ length: 4 }, () => ({ valid: false, name: "", pk: new Array(32).fill(null) })),
@@ -1992,7 +1971,7 @@ function makeMockDevice(opt = {}) {
   st.sel = 3; demoFill([36, 42, 42, 42, 38, 42, 36, 42, 36, 42, 42, 36, 38, 42, 46, 42]);
   st.sel = 0; demoFill([45, 45, 57, 45, 0, 48, 45, 55, 45, 0, 57, 52, 45, 48, 0, 50]);
   st.tracks[1].p[39] = -24; st.tracks[2].p[39] = 20; st.tracks[2].p[0] = 92;
-  const project = () => JSON.parse(JSON.stringify({ tracks: st.tracks, sel: st.sel, g: st.g, songRows: st.songRows }));
+  const project = () => JSON.parse(JSON.stringify({ tracks: st.tracks, sel: st.sel, g: st.g }));
   st.slots[0] = project();
 
   function handle(cmd, a) {
@@ -2116,8 +2095,7 @@ function makeMockDevice(opt = {}) {
         if (!m) return null;
         let rc = 0;
         const full = a[1] === 8, cap = full ? MOTION_MAX : 64;
-        if (a.length > 1 && st.chainPlaying) rc = 3;
-        else if (a[1] === 1) m.on = !!a[2];
+        if (a[1] === 1) m.on = !!a[2];
         else if (a[1] === 2) m.events = [];
         else if (a[1] === 3 || a[1] === 4 || a[1] === 5) {
           const value = a[1] === 4 ? 0 : v14dec(a[4], a[5]);
@@ -2156,7 +2134,7 @@ function makeMockDevice(opt = {}) {
         if (!opt.legacy && !opt.v3 && !opt.v5) {
           b(16);
           if (st.uiCaps) { b(0x55); b(1); b(st.uiCaps); b(0x4d); b(1); b(64); b(1); if (!opt.noFm6) { b(0x46); b(1); b(FM6.FACTORY_PK.length); b(0); }
-            if (syncCaps()) { b(0x53); b(1); b(syncCaps()); if (!opt.noFm6) { b(0x50); b(1); b(3); } if (ratchetOn()) { b(0x52); b(1); b(4); b(0x4c); b(1); b(1); b(0x41); b(1); b(MOTION_MAX & 0x7F); b(MOTION_MAX >> 7); b(0x57); b(1); b(4); /* SONG lanes */ if (!opt.noVbank && !opt.noFm6) { const nv = FM6_NBANK_TOTAL; b(0x56); b(1); b(nv & 0x7F); b(nv >> 7); } if (!opt.noMatrix) { b(0x58); b(1); b(8); } b(0x59); b(1); b(1); } } }   /* FM6 v2 + voice banks (56): 128 = 00 01; MATRIX (58); BEND (59) */
+            if (syncCaps()) { b(0x53); b(1); b(syncCaps()); if (!opt.noFm6) { b(0x50); b(1); b(3); } if (ratchetOn()) { b(0x52); b(1); b(4); b(0x4c); b(1); b(1); b(0x41); b(1); b(MOTION_MAX & 0x7F); b(MOTION_MAX >> 7); if (!opt.noVbank && !opt.noFm6) { const nv = FM6_NBANK_TOTAL; b(0x56); b(1); b(nv & 0x7F); b(nv >> 7); } if (!opt.noMatrix) { b(0x58); b(1); b(8); } b(0x59); b(1); b(1); } } }   /* FM6 v2 + voice banks (56): 128 = 00 01; MATRIX (58); BEND (59) */
         }
         break;
       case CMD.GET: case CMD.SET: {
@@ -2343,34 +2321,17 @@ function makeMockDevice(opt = {}) {
         }
         b(st.engine); b(st.preset);
         break;
-      case CMD.SONG: {
-        if (!a.length || a[0] > 3) return null;
-        let rc = 0;
-        if (a[0] === 1) {
-          const rows = Array.from({ length: a[1] || 0 }, (_, i) => ({ slot: a[2 + 2 * i], repeat: a[3 + 2 * i] }));
-          if (a.length < 2 || a[1] > 16 || a.length !== 2 + 2 * a[1] || rows.some((r) => r.slot > 3 || r.repeat < 1 || r.repeat > 16)) rc = 1;
-          else if (st.chainPlaying) rc = 2;
-          else st.songRows = rows;
-        } else if (a[0] === 2) {
-          if (st.chainPlaying) rc = 2;
-          else if (!st.songRows.length) rc = 1;
-          else {
-            const missing = st.songRows.find((r) => !st.slots[r.slot]);
-            if (missing) rc = 3 + missing.slot;
-            else { st.chainPlaying = true; st.chainRow = 0; st.chainRemaining = st.songRows[0].repeat; }
-          }
-        } else if (a[0] === 3) st.chainPlaying = false;
-        b(a[0]); b(rc); b(st.songRows.length); b(st.chainPlaying ? 1 : 0); b(st.chainRow); b(st.chainRemaining);
-        st.songRows.forEach((r) => { b(r.slot); b(r.repeat); });
+      case CMD.SONG:
+        if (a.length !== 1 || a[0] !== 3) return null;
+        b(3); b(0);
         break;
-      }
       case CMD.PROJECT: {
         if (a.length < 2) return null;
         const k = a[1] & 3;
         if (a[0] > 2) return null;
-        if (a[0] === 1) { st.chainPlaying = false; st.slots[k] = project(); }
+        if (a[0] === 1) st.slots[k] = project();
         else if (a[0] === 0 && st.slots[k]) {
-          st.chainPlaying = false; Object.assign(st, JSON.parse(JSON.stringify(st.slots[k])));
+          Object.assign(st, JSON.parse(JSON.stringify(st.slots[k])));
           /* SLICE -> DRUM; SAMPLE PERC -> DRUM (project.c proj_retire / proj_perc). */
           st.tracks.forEach((t) => {
             const names = ENG.map((x) => x.name);
@@ -2773,7 +2734,7 @@ const TEXT = {
     mixer: "ミキサー", mixHelp: "本体の MIXER ページと同じ 4 トラック。フェーダーはレベル。パンはどのトラックも選択を変えずに書き込みます（0.8 のファームウェアでは一瞬そのトラックを選びます）。REC は本体での録音待機の表示です。",
     level: "レベル", pan: "パン", mute: "ミュート", rec: "REC", selectTrack: "選択", selectedTrack: "選択中",
     projHelp: "プロジェクトは本体の状態をまとめて保存します: 4 トラックの音色とパターン、曲の並び順、選択中のトラック、グローバル設定。",
-    slot: "スロット", songTitle: "ソング", songHelp: "保存スロットのパターンと繰り返す回数を順に並べます。音色は現在のまま。並び順を残すには、上のプロジェクトを保存してください。切替はトラック1のパターン終端、曲末で停止します。", songAdd: "行を追加", songRemove: "最後の行を削除", songPlay: "先頭から再生", songStop: "停止", songReps: "回", songEmpty: "行を追加してください", songBusy: "停止してから編集してください", songInvalid: "スロットと回数を確認してください", songPlaying: "再生中の行", songSaved: "並び順を変更しました。プロジェクトを保存すると残せます。",
+    slot: "スロット",
     system: "システム", firmware: "ファームウェア", sync: "同期", tracksN: "トラック", stepsN: "ステップ数", enginesL: "エンジン",
     userBank: "ユーザープリセット", none: "なし",
   },
@@ -2874,7 +2835,7 @@ const TEXT = {
     mixer: "Mixer", mixHelp: "The four tracks of the device's MIXER page. The fader is the level. Pan is written to any track without changing the selection (firmware 0.8: by selecting it for a moment). REC shows a track armed for live recording on the device.",
     level: "Level", pan: "Pan", mute: "Mute", rec: "REC", selectTrack: "Select", selectedTrack: "Selected",
     projHelp: "A project keeps the sounds and sequences of all four tracks, the song chain, the selected track and the global settings.",
-    slot: "Slot", songTitle: "Song", songHelp: "Arrange sequences from saved slots and choose their repeats. The current sounds stay. Save a project above to keep the chain. Rows change at the end of track 1; the song stops at the end.", songAdd: "Add row", songRemove: "Remove last row", songPlay: "Play from start", songStop: "Stop", songReps: "repeats", songEmpty: "Add a row first", songBusy: "Stop before editing", songInvalid: "Check slots and repeats", songPlaying: "Playing row", songSaved: "Chain changed. Save a project to keep it.",
+    slot: "Slot",
     system: "System", firmware: "Firmware", sync: "Sync", tracksN: "Tracks", stepsN: "Steps", enginesL: "Engines",
     userBank: "User presets", none: "none",
   },
@@ -3183,7 +3144,6 @@ async function load(d) {
     assertSession(d);
     if (d.info.ntrk) d.sel = parse[CMD.TRACK](await sessionRequest(d, req.track())).sel;   /* v3: the selected track */
     d.dump = await getDump(d);
-    if (d.info.chainRows) d.song = parse[CMD.SONG](await sessionRequest(d, req.song()));
     buildUI();
     renderPanels();
     await loadSteps(d);
@@ -3521,7 +3481,6 @@ function report(err) { if (err && err.message !== "closed") { console.warn(err);
 /* projects: the protocol cannot ask whether a slot is used without loading or saving it */
 let projImportSlot = 0;
 function renderSlots() {
-  renderSong();
   renderBackup();
   const box = $("slots");
   box.replaceChildren();
@@ -3580,53 +3539,9 @@ async function project(op, slot) {
     dev.slotUsed[slot] = r.used;
     renderSlots();
     if (!op && r.used) await afterSoundChange();
-    if (dev.info.chainRows) { dev.song = parse[CMD.SONG](await rq(req.song())); renderSong(); }
     sayK(op ? "savedSlot" : r.used ? "loadedSlot" : "emptySlot", String(slot + 1));
   } catch (err) { report(err); } finally { releaseBusy(); }
 }
-
-function renderSong() {
-  const box = $("songchain");
-  box.hidden = !dev || !dev.info?.chainRows || !dev.song;
-  if (box.hidden) return;
-  const s = dev.song;
-  $("songplay").textContent = t(s.playing ? "songStop" : "songPlay");
-  $("songadd").disabled = !!s.playing || s.rows.length >= 16;
-  $("songremove").disabled = !!s.playing || !s.rows.length;
-  $("songstatus").textContent = s.playing ? `${t("songPlaying")} ${s.row + 1}/${s.count} · ${s.remaining} ${t("songReps")}` : s.count ? "" : t("songEmpty");
-  const rows = $("songrows");
-  if (rows.contains(document.activeElement)) return;
-  rows.replaceChildren();
-  s.rows.forEach((r, i) => {
-    const line = el("div", { class: "bar", style: "margin:8px 0" });
-    line.append(el("span", { text: String(i + 1) }));
-    const sel = el("select", { disabled: !!s.playing, "aria-label": `${t("slot")} ${i + 1}` });
-    for (let k = 0; k < 4; k++) sel.append(el("option", { value: k, text: `${t("slot")} ${k + 1}${dev.slotUsed[k] ? "" : ` (${t("empty")})`}` }));
-    sel.value = String(r.slot);
-    sel.addEventListener("change", () => { const next = s.rows.map((x) => ({ ...x })); next[i].slot = +sel.value; op(() => changeSong(1, next)); });
-    const reps = el("input", { type: "number", min: 1, max: 16, value: r.repeat, disabled: !!s.playing, style: "width:64px", "aria-label": `${t("songReps")} ${i + 1}` });
-    reps.addEventListener("change", () => { const v = +reps.value; if (!Number.isInteger(v) || v < 1 || v > 16) { reps.value = r.repeat; return; } const next = s.rows.map((x) => ({ ...x })); next[i].repeat = v; op(() => changeSong(1, next)); });
-    line.append(sel, reps, el("span", { text: t("songReps") }));
-    rows.append(line);
-  });
-}
-async function changeSong(action, rows = []) {
-  const r = parse[CMD.SONG](await rq(req.song(action, rows)));
-  if (r.rc) throw new Error(t(r.rc === 2 ? "songBusy" : "songInvalid"));
-  dev.song = r;
-  renderSong();
-  if (action === 1) sayK("songSaved");
-}
-$("songplay").addEventListener("click", () => op(() => changeSong(dev.song?.playing ? 3 : 2)));
-$("songadd").addEventListener("click", () => op(() => changeSong(1, [...dev.song.rows, { slot: dev.song.rows.at(-1)?.slot || 0, repeat: 1 }])));
-$("songremove").addEventListener("click", () => op(() => changeSong(1, dev.song.rows.slice(0, -1))));
-setInterval(async () => {
-  if (!dev?.info?.chainRows || busy || document.hidden || !dev.link.idle || tab !== "projects") return;
-  const releaseBusy = beginBusy();
-  const d = dev;
-  try { const r = parse[CMD.SONG](await rq(req.song())); if (d === dev) { d.song = r; renderSong(); } }
-  catch (err) { report(err); } finally { releaseBusy(); }
-}, 1000);
 
 /* Complete archives remain on this computer; no project or sample is uploaded to a server. */
 function renderBackup() {

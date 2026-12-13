@@ -53,13 +53,13 @@ takes P_COUNT and P_E0 from `INFO` keeps working (see "The chord keys" below).
 levels), went in before the engine parameters, which moved from 83..90 to 91..98: P_COUNT 99, P_E0 91. No command
 changed; projects are FUN9 (3648 bytes, see "Projects (FUN9)"). See "The DRUM-X lane levels" below.
 
-**1.2 (FUN10: 104 parameters, 128 motion records, NUDGE, song sections; INFO `41 01 00 01`, `54 01 16` and `57 01 4`):** four track parameters,
+**1.2 (FUN10: 104 parameters, 128 motion records, NUDGE; INFO `41 01 00 01` and `54 01 16`):** four track parameters,
 `SYNC` `TRIG` `POL` (91..93, LFO 2) and `QNTZ` (94, QUANTIZE), then `SPRD` (95, SPREAD, before FUN10's release),
 went in before the engine parameters, which moved from 91..98 to 96..103: P_COUNT 104, P_E0 96 (builds of 1.2 before
 SPREAD: 103, 95). The four tracks share 128 motion records (64 before): `MOTION` replies as
 before 1.2 (max 64, at most a track's first 64 records), op 8 lists them all. A step gets a nudge byte after its
-ratchet. A song's rows became sections with a slot per track (`SONG` ops 4..7; ops 0..3 as before). Projects are FUN10
-(3840 bytes). See "1.2: LFO 2, NUDGE, 128 records (FUN10)" and "1.2: song sections" below.
+ratchet. Projects are FUN10
+(3840 bytes). See "1.2: LFO 2, NUDGE, 128 records (FUN10)" below.
 
 **FM6's four voice banks; INFO `56 01 00 01`:** FM6's SLOT (P_E0 + 7) runs to 144: 17..144 = B1..B128 across four
 32-voice banks (bank 0 at `0xE7000`, bank 1 at `0xF8000`, bank 2 at `0xF9000`, bank 3 at `0xF4000` in the reclaim
@@ -238,7 +238,7 @@ at 1..3 and hides 6 5 8: what it sets still plays the right kit, and the device 
 
 | cmd | Request args | Reply args |
 | --- | --- | --- |
-| 1 INFO | — | version string, NENGINES, P_COUNT, G_COUNT, NSTEP, P_E0, then NENGINES engine-name strings, then (v3) NTRK (4), then (v6) CHAIN_ROWS (16), then the tagged blocks `55 01 uiCaps`, `4D 01 64 01`, `42 01 3`, `46 01 nfactory nbank`, `53 01 3`, (1.0.3) `50 01 3` and (1.0.4) `4E 01 count` (MENU settings; 12, 1.1: 15, 1.2: 17, 1.1.5: 18, 1.2: 23, 1.3: 24, 1.5: 25) and (1.0.5) `52 01 4` (ratchet) and (1.1) `4C 01 1` (parameter locks) and (1.2) `41 01 40 01` (192 motion records in this build; two 7-bit bytes, LSB first: `00 01` was 128 before; `4D 01 64 01` keeps saying 64) and `54 01 16` (a step's nudge, 1/16 of a step) and `57 01 4` (song sections: a slot per track, SONG ops 4..7) and (1.4.1) `56 01 32` / (3.10) `56 01 60` / (four banks) `56 01 00 01` (FM6 voice banks: cmds 74..77, SLOT 9..40 then 9..104 then 9..136, then 16..143, now 17..144; 128 as two 7-bit bytes) and (4.2) `58 01 8` (MATRIX, cmd 103: the matrix's eight slots) and `59 01 1` (BEND: motion id 61 is the automation-only bend lane); older firmware ends earlier. The `43 01 16` block
+| 1 INFO | — | version string, NENGINES, P_COUNT, G_COUNT, NSTEP, P_E0, then NENGINES engine-name strings, then (v3) NTRK (4), then the byte 16 (kept so the tagged blocks after it are found), then the tagged blocks `55 01 uiCaps`, `4D 01 64 01`, `42 01 3`, `46 01 nfactory nbank`, `53 01 3`, (1.0.3) `50 01 3` and (1.0.4) `4E 01 count` (MENU settings; 12, 1.1: 15, 1.2: 17, 1.1.5: 18, 1.2: 23, 1.3: 24, 1.5: 25) and (1.0.5) `52 01 4` (ratchet) and (1.1) `4C 01 1` (parameter locks) and (1.2) `41 01 40 01` (192 motion records in this build; two 7-bit bytes, LSB first: `00 01` was 128 before; `4D 01 64 01` keeps saying 64) and `54 01 16` (a step's nudge, 1/16 of a step) and (1.4.1) `56 01 32` / (3.10) `56 01 60` / (four banks) `56 01 00 01` (FM6 voice banks: cmds 74..77, SLOT 9..40 then 9..104 then 9..136, then 16..143, now 17..144; 128 as two 7-bit bytes) and (4.2) `58 01 8` (MATRIX, cmd 103: the matrix's eight slots) and `59 01 1` (BEND: motion id 61 is the automation-only bend lane); older firmware ends earlier. The `43 01 16` block
 (1.5's MIDI LEARN map, cmds 78 / 79) is gone: a firmware that still answers it is read as any unknown block |
 | 2 GET | scope, id | scope, id, v14 |
 | 3 SET | scope, id, v14 | scope, id, v14 (the value after clamping). Setting global `G_ENGSEL` (id from DESC label "ENG") changes the engine: its defaults, then its first preset (as on the device) |
@@ -523,51 +523,30 @@ grid lives in the steps themselves, so every engine has it:
   return rc 2, backup commands rc 3. PROJECT retains its existing reply shape
   (op, slot, used); a failed PROJECT save gets no reply, allowing the editor to report
   a timeout instead of confirming the previous used slot. The previous slot is kept.
-  A pending PLAY or SONG start also prevents a device save.
+  A pending PLAY also prevents a device save.
 - **Safety.** `PROJECT` save, `UP_PUT` / `UP_STORE` / `UP_ERASE`, and the tagged preference writes below write flash, and only in
   Felucca's own storage; never the app or the update area.
 
 
-## v6: song chain
+## v6: SONG stop, INFO trailer
 
-INFO appends CHAIN_ROWS (16) after NTRK. Earlier INFO bytes and command numbers
-stay where they were. No trailing byte means no SONG command: hide its controls.
+INFO appends the byte 16 after NTRK. It stays so the tagged blocks after it are found.
 
 | cmd | Request args | Reply args |
 | --- | --- | --- |
-| 33 SONG | op 0 query; op 1 set, count 0..16, count × (slot 0..3, repeat 1..16); op 2 start; op 3 stop | op, rc, count, running 0/1, row 0..15, remaining repeats, count × (slot, repeat) |
+| 33 SONG | op 3 stop | op, rc (`03 00`) |
 
-A set must have exactly `2 + count × 2` argument bytes. rc 0 = accepted,
-1 = invalid rows (or an empty chain on start), 2 = busy. Rejected sets keep every previous row. Set edits RAM; PROJECT save
-persists it, PROJECT load recalls it. A stop/start is acknowledged before the
-next audio block; query reports the actual running state. `row` and `remaining`
-are meaningful only while running. Rows always start from 0, with track 1's
-loop as the repeat and transition boundary; the last row stops.
-
-A song plays the open project's tracks: each track's steps (with their chance), automation and locks, LEN / DIV / SWING /
-GATE and QUANTIZE, with the current sounds, mix, ARP, scales and effects. Since 1.2 a row is a section with a slot per
-track (see "1.2: song sections"): ops 0..3 still work, a row of theirs is a section with its four tracks on that slot; a
-lane's slot only says the track plays there, "-" that it does not.
-Original editable patterns and timing are restored on stop.
-
-STEP_GET / TRACK_STEP and WATCH report the playing track's steps. During chain
-playback, STEP_SET / TRACK_STEP writes, SET / TRACK_PARAM writes to
-LEN / DIV / SWING / GATE and MOTION edits (rc 3) are ignored, returning the current value. Other
-sound and mix parameters remain editable. Recording and panel pattern edits
-also require STOP. Older editors keep working; older firmware gets no SONG
-requests from the new editor.
+Any other op, or extra bytes after op 3, gets no reply.
 
 Projects now write FUN7 (below), the same 3388 bytes in the same A/B sectors. FUN6 has the same size;
 FUN5 (3352 bytes) and FUN1–FUN4 convert with an empty chain.
-A chain row also plays the motion of its source project (events for an FM operator parameter are skipped
-when the track's engine is not the saved one).
 
 ## v7: chance, motion, MIDI clock
 
 - **Chance.** Each step has a chance, 0..100 %, as the last byte of the step reply (and the optional last byte
   of a step write). 100 is the default and what every older pattern holds; 0 means the step never plays. The
   device rolls once each time a step comes round, for all of it: its notes, its drum hits and a TIE. A failed
-  roll plays nothing and releases what rang before. Chance is saved in projects (FUN7) and in song rows; a
+  roll plays nothing and releases what rang before. Chance is saved in projects (FUN7); a
   user preset does not store it. Changing it on the device pushes `STEP_CHANGED`.
 - **Motion** is knob moves recorded per step: 192 records in RAM, 88 saved in a project, shared by the four
   tracks. The device's MAP has five values (OFF, CURR, KBD, SEQ, ALL; ALL is stored 4 and shown second);
@@ -638,7 +617,7 @@ when the track's engine is not the saved one).
 - **Projects (FUN10, since 1.2).** FUN9 laid out the same way, `46 55 4E 41` ("FUNA", FUN10 in these notes), size
   3840 (a whole storage object): P_COUNT 104 at byte 66 and 104 bytes per track (103 in builds before SPREAD: loaded by count); each step's nudge (−8..+7, two's
   complement in 4 bits) in bit 7 of its four note bytes (bit j of the nudge in note j; every older format wrote them 0);
-  the motion block on disk holds up to 110 records (4 + 110 × 3 = 334; RAM still 128); the song's chain is its sections (84 bytes, see "1.2: song sections"). With today's parameter count the FM6 patches stay at 3312..3823 (2 bytes to spare before them after the 334-byte motion), the name at 3824..3835, the hash last. FUN9 (3648, 99 parameters, 64 records of 4 bytes) loads mapped by
+  the motion block on disk holds up to 110 records (4 + 110 × 3 = 334; RAM still 128); the chain is its sections (84 bytes, see "1.2: project chain bytes"). With today's parameter count the FM6 patches stay at 3312..3823 (2 bytes to spare before them after the 334-byte motion), the name at 3824..3835, the hash last. FUN9 (3648, 99 parameters, 64 records of 4 bytes) loads mapped by
   count (LFO 2 off, QUANTIZE ON, SPREAD 0, the engine values and their motion from 91..98 to 96..103), every nudge 0; FUN8 and
   older as before. Firmware before 1.2 refuses a FUN10 (its size and magic), so an editor must not send one there
   (`BACKUP_PUT` begin answers rc 1 for its size). Backups, `PROJECT` and the editor's project files carry the 3840 bytes.
@@ -768,34 +747,12 @@ before 1.5 shows a FUN10 of 111 parameters as EMPTY and refuses it in a backup `
 own); a user preset record of 111 already in its flash it maps by count (the INSERT dropped, the engine values
 found). `UP_PUT` takes the device's own P_COUNT values, as always.
 
-## 1.2: song sections
+## 1.2: project chain bytes
 
-INFO advertises `57 01 4` (after `54 01 16`): `SONG` (33) has ops 4..7, ops 0..3 with sections instead of rows. A section
-names the PROJECT slot each of the four tracks plays (0..3 = A..D, 4 = "-": the track plays nothing there) and its
-repeats (1..16); up to 16 sections.
-
-| cmd | Request args | Reply args |
-| --- | --- | --- |
-| 33 SONG | op 4 query; op 5 set, count 0..16, count × (slot T1, slot T2, slot T3, slot T4 (0..4), repeat 1..16); op 6 start; op 7 stop | op (4..7), rc, count, running 0/1, section 0..15, remaining repeats, count × (slot T1..T4, repeat) |
-
-A set must have exactly `2 + count × 5` argument bytes; rc as for ops 0..3 (1 = invalid sections, 2 = busy). Ops 0..3 keep their meaning: a
-set (op 1) makes each row a section with the four tracks on its slot (a slot of 4 there is invalid, rc 1); their replies
-list a row per section, the slot of its clock lane (below; every lane "-": 0) and its repeats, so an editor of before
-sees the song's order but not its lanes, and a set from it makes the song lane-less again.
-
-Playback: each track plays its own live steps (CHANCE, RATCH, NUDGE), automation and locks, LEN / DIV / SWING / GATE and
-QUANTIZE; a lane's slot only says it plays there, "-" that it does not (the sounds stay current). Sections keep one boundary for all four tracks: a section
-lasts `repeat` loops of its clock lane, the first track not "-" there (track 1 when it plays: every song of rows counts
-as before); every lane "-": a 4/4 bar (16 × 1/16). At each section all four start together from their step 1. A "-"
-lane releases its sequenced notes at the section's start and its automation goes back to the sound's own values; live
-keys still play it. While a song plays, `SET` / `TRACK_PARAM` writes to LEN / DIV / SWING / GATE and QNTZ (94) are
-ignored (the song holds the values it started with; STOP restores the editable values).
-
-FUN16 stores a section in 2 bytes (4 slots x 3 bits, repeats − 1 x 4 bits; 4 + 16 × 2 = 36 bytes). FUN10..FUN15
-store the sections: 4 + 16 × 5 = 84 bytes (count, 3 reserved, then per section the four slots and the
-repeats) right after the tracks' steps, before the motion: 68 + 4 × (104 + 2 + 576) + 84 + 388 = 3268, 44 bytes to spare
-before the FM6 patches at 3312. FUN9 and older store rows {slot, repeat} (36 bytes); they load as sections with the four
-tracks on the row's slot: the same song.
+A saved project still carries its old chain. FUN16 stores a section in 2 bytes (4 slots x 3 bits, repeats − 1 x 4 bits;
+4 + 16 × 2 = 36 bytes). FUN10..FUN15 store 4 + 16 × 5 = 84 bytes (count, 3 reserved, then per section the four slots and
+the repeats) right after the tracks' steps, before the motion: 68 + 4 × (104 + 2 + 576) + 84 + 388 = 3268, 44 bytes to
+spare before the FM6 patches at 3312. FUN9 and older store rows {slot, repeat} (36 bytes). Firmware ignores these bytes.
 
 ## 1.5: filter TYPE, ENV SYNC
 
@@ -982,8 +939,8 @@ with the record when the firmware has FM6 v2 bit 1, and keeps it in library file
 `FM6_PUT` takes), picked on the device with SLOT B1..B128 (17..144). Loading one copies it into the track's patch as F1..F16
 do: the patch is the track's from then on, saved with projects and user presets (`FM6_GET` target 0 reads it), so a
 project made with a bank voice sounds the same after the bank was replaced. INFO advertises `56 01 00 01` (128 voices
-as two 7-bit bytes; four banks × 32; was `56 01 60` then `56 01 32`)
-after `57 01 4`; firmware without the tag answers none of 74..77 and has SLOT 0..8.
+as two 7-bit bytes; four banks × 32; was `56 01 60` then `56 01 32`);
+firmware without the tag answers none of 74..77 and has SLOT 0..8.
 
 | cmd | Request args | Reply args |
 | --- | --- | --- |
@@ -1007,10 +964,10 @@ the device's autosave took the transfer's flash between two requests, after 10 s
 
 ## Tagged device preferences v1
 
-INFO appends `0x55, 1, uiCaps` after the existing `NTRK, CHAIN_ROWS` bytes.
+INFO appends `0x55, 1, uiCaps` after `NTRK` and the byte 16.
 Only this complete tagged extension enables commands 34–38. An untagged byte
-from an experimental firmware is not a SONG or preference capability.
-Command 33 remains SONG. Older editors can ignore the additional INFO bytes.
+from an experimental firmware is not a preference capability.
+Command 33 remains SONG (op 3 stop). Older editors can ignore the additional INFO bytes.
 
 `uiCaps`: bit 0 palette, bit 1 font weight (retired: firmware since the 1.0 UI has one
 weight and no longer sets it), bit 2 reserved for a MIDI monitor, bit 3 favorites. This build

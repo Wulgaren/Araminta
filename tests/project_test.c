@@ -70,19 +70,9 @@ static int preset_e_is(const int16_t *p, const engine_t *en, uint32_t pi)
 }
 static void store_fun15_layout(project_store_t *st, uint32_t magic)
 {
-    uint32_t at = 68u + NTRK * (P_COUNT + 1u + 2u + NSTEP * 9u), i, count = st->raw[at];
+    uint32_t at = 68u + NTRK * (P_COUNT + 1u + 2u + NSTEP * 9u);
     uint8_t chain[CHAIN_WIRE15_SIZE], mot[MOTION_FILE_SIZE_V15];
-    memset(chain, 0, sizeof chain);
-    for (i = 0; i < count && i < CHAIN_ROWS; i++) {
-        uint32_t w = (uint32_t)st->raw[at + 4u + i * 2u] | (uint32_t)st->raw[at + 5u + i * 2u] << 8;
-        chain[4u + i * 5u] = (uint8_t)(w & 7u);
-        chain[4u + i * 5u + 1u] = (uint8_t)((w >> 3) & 7u);
-        chain[4u + i * 5u + 2u] = (uint8_t)((w >> 6) & 7u);
-        chain[4u + i * 5u + 3u] = (uint8_t)((w >> 9) & 7u);
-        chain[4u + i * 5u + 4u] = (uint8_t)(((w >> 12) & 15u) + 1u);
-    }
-    chain[0] = st->raw[at];
-    chain[1] = chain[2] = chain[3] = 0;
+    memset(chain, 0, sizeof chain);                     /* the old song's bytes: zeros */
     memcpy(mot, st->raw + at + CHAIN_WIRE16_SIZE, MOTION_FILE_SIZE_V15);
     if (mot[0] > MOTION_FILE_MAX_V15)
         mot[0] = MOTION_FILE_MAX_V15;                   /* FUN16 holds 88, FUN15 72 */
@@ -108,7 +98,7 @@ static int fx_motion_wire(void)
     project_t q, loaded; project_store_t st;
     memset(&q, 0, sizeof q);
     q.magic = PROJ_MAGIC; q.size = sizeof q; q.parts = NPART; q.phys = PROJ_PHYS;
-    chain_defaults(&q.chain); memcpy(q.dx, DX_KIT_DEF, sizeof q.dx);
+    memcpy(q.dx, DX_KIT_DEF, sizeof q.dx);
     q.g[G_DTIME] = 65; q.g[G_RSIZE] = 21;
     q.g[G_CRSIZE] = 22; q.g[G_CRDAMP] = 23;
     q.motion.count = 1; q.motion.on = 15;
@@ -154,7 +144,7 @@ static int delay_grain_wire(void)
     int bad = 0, ok;
     memset(&a, 0, sizeof a);
     a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-    chain_defaults(&a.chain); memcpy(a.dx, DX_KIT_DEF, sizeof a.dx);
+    memcpy(a.dx, DX_KIT_DEF, sizeof a.dx);
     for (i = 0; i < G_COUNT; i++)
         a.g[i] = GP[i].def;
     a.g[G_DGRAIN] = 1; a.g[G_DGSIZE] = 5; a.g[G_DGDENS] = 100; a.g[G_DGSPRD] = 127;
@@ -192,7 +182,7 @@ static int chord_mode_wire(void)
     project_store_t wire;
     memset(&saved, 0, sizeof saved);
     saved.magic = PROJ_MAGIC; saved.size = sizeof saved; saved.parts = NPART; saved.phys = PROJ_PHYS;
-    chain_defaults(&saved.chain); memcpy(saved.dx, DX_KIT_DEF, sizeof saved.dx);
+    memcpy(saved.dx, DX_KIT_DEF, sizeof saved.dx);
     saved.t[0].p[P_CHRD] = CH_MELODY;
     int ok = proj_pack(&wire, &saved) && proj_import(&loaded, &wire, sizeof wire) &&
              loaded.t[0].p[P_CHRD] == CH_MELODY;
@@ -207,7 +197,7 @@ static int generation_wire(void)
     int ok = 1;
     memset(&saved, 0, sizeof saved);
     saved.magic = PROJ_MAGIC; saved.size = sizeof saved; saved.parts = NPART; saved.phys = PROJ_PHYS;
-    chain_defaults(&saved.chain); memcpy(saved.dx, DX_KIT_DEF, sizeof saved.dx);
+    memcpy(saved.dx, DX_KIT_DEF, sizeof saved.dx);
     for (uint32_t t = 0; t < NTRK; t++) {
         saved.t[t].generation = (generation_t){{(uint8_t)(10u + t), 67, 100}, (uint8_t)(31u + t), 255, 43};
         memcpy(saved.fm6[t], FM6_FACTORY[t * 2u], FM6_PACKED);
@@ -226,7 +216,7 @@ static int generation_legacy_defaults(void)
     int ok = 1;
     memset(&saved, 0, sizeof saved);
     saved.magic = PROJ_MAGIC; saved.size = sizeof saved; saved.parts = NPART; saved.phys = PROJ_PHYS;
-    chain_defaults(&saved.chain); memcpy(saved.dx, DX_KIT_DEF, sizeof saved.dx);
+    memcpy(saved.dx, DX_KIT_DEF, sizeof saved.dx);
     for (uint32_t t = 0; t < NTRK; t++)
         memcpy(saved.fm6[t], FM6_FACTORY[t], FM6_PACKED);
     ok = proj_pack(&wire, &saved);
@@ -255,7 +245,7 @@ static int step_wire_freeze(void)
     int ok;
     memset(&saved, 0, sizeof saved);
     saved.magic = PROJ_MAGIC; saved.size = sizeof saved; saved.parts = NPART; saved.phys = PROJ_PHYS;
-    chain_defaults(&saved.chain); memcpy(saved.dx, DX_KIT_DEF, sizeof saved.dx);
+    memcpy(saved.dx, DX_KIT_DEF, sizeof saved.dx);
     for (uint32_t j = 0; j < 4u; j++) step_set_note(&saved.t[0].step[0], j, NOTE[j]);
     saved.t[0].step[0].n = 4; saved.t[0].step[0].time = ST_NOTE;
     step_set_fl(&saved.t[0].step[0], SF_ACCENT | SF_SLIDE);
@@ -285,7 +275,7 @@ static int tape_wire(void)
     int ok;
     memset(&a, 0, sizeof a);
     a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-    chain_defaults(&a.chain); memcpy(a.dx, DX_KIT_DEF, sizeof a.dx);
+    memcpy(a.dx, DX_KIT_DEF, sizeof a.dx);
     for (i = 0; i < G_COUNT; i++)
         a.g[i] = GP[i].def;
     a.g[G_TSPEED] = 88; a.g[G_TWOW] = 44; a.g[G_TDROP] = 1; a.g[G_TMIX] = 55; a.g[G_TAPEMODE] = TAPE_MASTER;
@@ -343,7 +333,7 @@ static int osc2_migration(void)
     int bad = 0, ok;
     memset(&q, 0, sizeof q);
     q.magic = PROJ_MAGIC; q.size = sizeof q; q.parts = NPART; q.phys = PROJ_PHYS;
-    chain_defaults(&q.chain); memcpy(q.dx, DX_KIT_DEF, sizeof q.dx);
+    memcpy(q.dx, DX_KIT_DEF, sizeof q.dx);
     q.t[1].engine = ENGI_ANALOG;
     q.t[1].p[P_E0] = 3; q.t[1].p[P_E7] = 12; q.t[1].p[P_MORPH] = 30; q.t[1].p[P_DRIFT] = 40;
     q.t[1].p[P_WAVE2] = 0;                             /* SAME */
@@ -385,7 +375,6 @@ static int vib_wire(void)
     int bad = 0;
     memset(&a, 0, sizeof a);
     a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-    chain_defaults(&a.chain);
     for (k = 0; k < P_COUNT; k++)
         def[k] = param_desc_of(ENGI_FM6, k)->def;
     for (k = 0; k < NTRK; k++) {
@@ -436,7 +425,6 @@ static int lsync_wire(void)
     int bad = 0;
     memset(&a, 0, sizeof a);
     a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS; a.fm6_vib = 1;
-    chain_defaults(&a.chain);
     for (k = 0; k < NTRK; k++)
         for (uint32_t i = 0; i < P_COUNT; i++)
             a.t[k].p[i] = param_desc_of(0, i)->def;
@@ -475,16 +463,7 @@ static int store_fun10_motion110(project_store_t *st, const project_t *src)
     if (!proj_pack(&cur, src))                          /* 4096: body+append hold 110; then demote to FUN10 wire */
         return 0;
     at = 68u + NTRK * (P_COUNT + 1u + 2u + NSTEP * 9u);
-    memset(chain, 0, sizeof chain);
-    chain[0] = cur.raw[at];
-    for (i = 0; i < chain[0] && i < CHAIN_ROWS; i++) {
-        uint32_t w = (uint32_t)cur.raw[at + 4u + i * 2u] | (uint32_t)cur.raw[at + 5u + i * 2u] << 8;
-        chain[4u + i * 5u] = (uint8_t)(w & 7u);
-        chain[4u + i * 5u + 1u] = (uint8_t)((w >> 3) & 7u);
-        chain[4u + i * 5u + 2u] = (uint8_t)((w >> 6) & 7u);
-        chain[4u + i * 5u + 3u] = (uint8_t)((w >> 9) & 7u);
-        chain[4u + i * 5u + 4u] = (uint8_t)(((w >> 12) & 15u) + 1u);
-    }
+    memset(chain, 0, sizeof chain);                     /* the old song's bytes: zeros */
     memset(mot, 0, sizeof mot);
     mot[0] = (uint8_t)n;
     mot[1] = src->motion.on;
@@ -520,7 +499,7 @@ static int fun10_motion110(void)
     int ok;
     memset(&saved, 0, sizeof saved);
     saved.magic = PROJ_MAGIC; saved.size = sizeof saved; saved.parts = NPART; saved.phys = PROJ_PHYS;
-    chain_defaults(&saved.chain); memcpy(saved.dx, DX_KIT_DEF, sizeof saved.dx);
+    memcpy(saved.dx, DX_KIT_DEF, sizeof saved.dx);
     saved.motion.count = MOTION_FILE_MAX_V10;
     saved.motion.on = 15;
     for (i = 0; i < MOTION_FILE_MAX_V10; i++) {
@@ -543,7 +522,7 @@ static void proj_blank(project_t *q)
 {
     memset(q, 0, sizeof *q);
     q->magic = PROJ_MAGIC; q->size = sizeof *q; q->parts = NPART; q->phys = PROJ_PHYS;
-    chain_defaults(&q->chain); memcpy(q->dx, DX_KIT_DEF, sizeof q->dx);
+    memcpy(q->dx, DX_KIT_DEF, sizeof q->dx);
 }
 
 /* MFX_BEND reuses the inert FM1 ATK id (61): a save keeps a valid automation event, and an old DIGITAL
@@ -666,7 +645,7 @@ static int mx_wire(void)
     int ok;
     memset(&saved, 0, sizeof saved);
     saved.magic = PROJ_MAGIC; saved.size = sizeof saved; saved.parts = NPART; saved.phys = PROJ_PHYS;
-    chain_defaults(&saved.chain); memcpy(saved.dx, DX_KIT_DEF, sizeof saved.dx);
+    memcpy(saved.dx, DX_KIT_DEF, sizeof saved.dx);
     for (t = 0; t < NTRK; t++)
         for (i = 0; i < 4u; i++) {
             saved.t[t].mx[i][MF_SRC] = (int16_t)(t == 3 && i == 3 ? MS_N - 1 : (t + i) % MS_N);
@@ -714,7 +693,6 @@ static int dx_layer_wire(void)
     int ok;
     memset(&a, 0, sizeof a);
     a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-    chain_defaults(&a.chain);
     memcpy(l, DX_KITS[DXK_LATIN].lay, sizeof l);     /* LATIN PERC: GR on HAT CL, a LAYER on SNARE */
     l[DV_RIM] = 15;                                 /* every LAYER bit */
     dx_kit_pack(a.dx, DX_KITS[DXK_LATIN].lane, l, m);
@@ -747,7 +725,6 @@ static int drums_project(project_t *c, uint32_t kit, int drumx_on_t2)
     static project_store_t st;
     memset(&a, 0, sizeof a);
     a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-    chain_defaults(&a.chain);
     dx_kit_pack(a.dx, DX_KITS[0].lane, DX_KITS[0].lay, DX_MDL_DEF);
     a.t[0].engine = ENGI_DRUMS;
     a.t[0].p[P_E0] = (int16_t)kit;
@@ -818,7 +795,6 @@ static int drums_lane_levels(void)
     int ok;
     memset(&a, 0, sizeof a);
     a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-    chain_defaults(&a.chain);
     dx_kit_pack(a.dx, DX_KIT_DEF, DX_LAY_DEF, DX_MDL_DEF);
     a.t[0].engine = ENGI_DRUMS;
     a.t[0].p[P_E0] = 1;
@@ -868,8 +844,7 @@ static int sample_grain_sets(void)
         uint32_t v = grain ? SRCS[k - NELEM(SETS)] : SETS[k];
         memset(&a, 0, sizeof a);
         a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-        chain_defaults(&a.chain);
-        for (i = 0; i < NTRK; i++) {
+            for (i = 0; i < NTRK; i++) {
             uint32_t j;
             for (j = 0; j < P_COUNT; j++)
                 a.t[i].p[j] = TP[j].def;
@@ -916,8 +891,7 @@ static int sample_grain_sets(void)
         dx_lane_t want[8];
         memset(&a, 0, sizeof a);
         a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-        chain_defaults(&a.chain);
-        for (i = 0; i < NTRK; i++) {
+            for (i = 0; i < NTRK; i++) {
             uint32_t j;
             for (j = 0; j < P_COUNT; j++)
                 a.t[i].p[j] = TP[j].def;
@@ -932,6 +906,83 @@ static int sample_grain_sets(void)
         ok = proj_pack(&st, &a) && proj_import(&c, &st, sizeof st) &&
              c.t[0].engine == ENGI_DRUM && c.t[0].preset == DRUM_P_CR78 && !memcmp(c.dx, want, sizeof want);
         bad += check("SAMPLE CR78 beside a DRUM-X track: the project's kit is kept", ok);
+    }
+    return bad;
+}
+
+/* The old song is gone: a save writes its 36 chain bytes as zeros (header bytes 1..3 still hold the first eight
+ * MASTER owners for FUN18), and an older record whose chain bytes are garbage still loads its steps and params. */
+static int step_same(const step_t *a, const step_t *b)
+{
+    uint32_t j;
+    for (j = 0; j < 4u; j++)
+        if (step_note(a, j) != step_note(b, j))
+            return 0;
+    return a->n == b->n && a->time == b->time && step_fl(a) == step_fl(b) &&
+           step_ratchet(a) == step_ratchet(b) && step_nudge(a) == step_nudge(b) &&
+           a->vel == b->vel && a->hit == b->hit && a->acc == b->acc && a->probability == b->probability;
+}
+static int old_song_bytes(void)
+{
+    static project_t q, q8, loaded;
+    static project_store_t st;
+    uint32_t at = 68u + NTRK * (P_COUNT + 1u + 2u + NSTEP * 9u), i, mb;
+    uint8_t mb3[3];
+    int ok, bad = 0;
+    memset(&q, 0, sizeof q);
+    q.magic = PROJ_MAGIC; q.size = sizeof q; q.parts = NPART; q.phys = PROJ_PHYS;
+    for (i = 0; i < NTRK; i++)
+        q.t[i].engine = ENGI_FM6;
+    q.t[0].p[P_LEVEL] = 99; q.t[0].p[P_REV] = 40;
+    q.t[0].step[0] = (step_t){{60, 64, 67, 0}, 3, ST_NOTE, SF_ACCENT, 100, 1, 1, 0};
+    for (i = 0; i < 8u; i++) q.fx_master[i] = (uint8_t)(i % 7u);
+    q.fx_master[8] = 3; q.fx_master[9] = 4;
+    q.sum = proj_sum(&q);
+    mb = 0;
+    for (i = 0; i < 8u; i++) mb |= (uint32_t)(q.fx_master[i] & 7u) << (3u * i);
+    mb3[0] = (uint8_t)mb; mb3[1] = (uint8_t)(mb >> 8); mb3[2] = (uint8_t)(mb >> 16);
+    ok = proj_pack(&st, &q);
+    ok = ok && st.raw[at] == 0u && !memcmp(st.raw + at + 1u, mb3, sizeof mb3);
+    for (i = 4u; i < CHAIN_WIRE16_SIZE; i++) ok &= st.raw[at + i] == 0u;
+    bad += check("save: the old chain's 36 bytes are zero apart from the MASTER owners at 1..3", ok);
+
+    /* FUN18 (FUN16+): every chain byte garbage, the MASTER bytes valid: steps and params load */
+    ok = proj_pack(&st, &q);
+    store_v20(&st, PROJ_MAGIC_V18);
+    memset(st.raw + at, 0xA5, CHAIN_WIRE16_SIZE);
+    memcpy(st.raw + at + 1u, mb3, sizeof mb3);
+    store_hash(&st);
+    ok = ok && proj_import(&loaded, &st, sizeof st) && loaded.t[0].engine == ENGI_FM6 &&
+         loaded.t[0].p[P_LEVEL] == 99 && loaded.t[0].p[P_REV] == 40 &&
+         step_same(&q.t[0].step[0], &loaded.t[0].step[0]) &&
+         loaded.fx_master[0] == q.fx_master[0] && loaded.fx_master[7] == q.fx_master[7];
+    bad += check("FUN18: the old chain skipped, steps and params load", ok);
+
+    /* FUN15: the 84 chain bytes garbage */
+    ok = proj_pack(&st, &q);
+    store_fun15_layout(&st, PROJ_MAGIC_V15);
+    memset(st.raw + at, 0xA5, CHAIN_WIRE15_SIZE);
+    store_hash(&st);
+    ok = ok && proj_import(&loaded, &st, sizeof st) && loaded.t[0].engine == ENGI_FM6 &&
+         loaded.t[0].p[P_LEVEL] == 99 && loaded.t[0].p[P_REV] == 40 &&
+         step_same(&q.t[0].step[0], &loaded.t[0].step[0]);
+    bad += check("FUN15: the old chain skipped, steps and params load", ok);
+
+    /* FUN8: the 36 chain bytes garbage */
+    q8 = q;
+    q8.t[0].p[P_LEVEL] = 30;                            /* a FUN8 stores a byte: -64..63 */
+    q8.sum = proj_sum(&q8);
+    {
+        static uint8_t v8[PROJ_STORE_V8];
+        uint32_t a8 = 68u + NTRK * (91u + 2u + NSTEP * 9u), sum;
+        ok = old_pack(v8, &q8, OLD_FUN8, 91u) == sizeof v8;
+        memset(v8 + a8, 0xA5, CHAIN_WIRE9_SIZE);
+        sum = proj_hash(v8, sizeof v8 - 4u);
+        memcpy(v8 + sizeof v8 - 4u, &sum, 4);
+        ok = ok && proj_import(&loaded, v8, sizeof v8) && loaded.t[0].engine == ENGI_FM6 &&
+             loaded.t[0].p[P_LEVEL] == 30 && loaded.t[0].p[P_REV] == 40 &&
+             step_same(&q8.t[0].step[0], &loaded.t[0].step[0]);
+        bad += check("FUN8: the old chain skipped, steps and params load", ok);
     }
     return bad;
 }
@@ -951,12 +1002,12 @@ int main(void)
      * summary replaces it, so NOINIT no longer bounds the project size) */
     bad += check("FUN21: the object fits two sectors and the NOINIT cache is a 4-slot summary",
                  sizeof(project_store_t) == 4864u && sizeof(project_store_t) <= 2u * 4096u - 256u &&
-                 sizeof(proj_slot_sum) == 4u * 44u && sizeof(proj_slot_sum) <= 256u);
+                 sizeof(proj_slot_sum) == 4u * (PROJ_NAME_LEN + 1u) && sizeof(proj_slot_sum) <= 256u);
 
     /* today's format: a matrix slot set, WHEEL engine 7, a DRUM track with notes and hits: stored as is */
     memset(&q, 0, sizeof q);
     q.magic = PROJ_MAGIC; q.size = sizeof q; q.sel = 1; q.parts = NPART; q.phys = PROJ_PHYS; q.fm6_vib = 1; q.lfo_sync = 1;
-    chain_defaults(&q.chain); memcpy(q.dx, DX_KIT_DEF, sizeof q.dx);
+    memcpy(q.dx, DX_KIT_DEF, sizeof q.dx);
     for (t = 0; t < NTRK; t++) {
         q.t[t].engine = trk_def_engine(t);
         q.t[t].preset = PROJ_DEF_SOUND;
@@ -974,16 +1025,6 @@ int main(void)
     bad += check("today's format: as stored (a matrix slot, engine 7, a DRUM step with notes and hits)",
                  proj_import(&q2, &buf, (int)sizeof q) && !memcmp(&q, &q2, sizeof q) && q2.t[1].engine == 7 &&
                  q2.t[2].p[P_M2AMT] == -17 && q2.t[0].step[0].n == 2u && q2.t[0].step[0].hit == 1u << DV_SNARE);
-    q.chain.count = 2;
-    q.chain.row[0] = chain_row_of(0, 4);
-    q.chain.row[1] = chain_row_of(3, 16);
-    q.sum = proj_sum(&q);
-    bad += check("chain round trip", proj_import(&q2, &q, sizeof q) &&
-        !memcmp(&q.chain, &q2.chain, sizeof q.chain));
-    q.chain.row[0].repeat = 0;
-    q.sum = proj_sum(&q);
-    bad += check("an invalid chain row is refused even with a correct checksum", !proj_import(&q2, &q, sizeof q));
-    chain_defaults(&q.chain);
     q.sum = proj_sum(&q);
 
     {   /* FUN1..FUN6 are no longer read: such a magic imports as empty (0) */
@@ -1010,8 +1051,7 @@ int main(void)
                      PROJ_SCL_OFF);
         memset(&a, 0, sizeof a);
         a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-        chain_defaults(&a.chain);
-        a.t[1].p[P_LEVEL] = 99;
+            a.t[1].p[P_LEVEL] = 99;
         a.sum = proj_sum(&a);
         ok = proj_pack(&st, &a);
         for (i = 0; i < PROJ_NAME_LEN; i++) zero &= st.raw[PROJ_NAME_OFF + i] == 0u;
@@ -1047,8 +1087,7 @@ int main(void)
         uint32_t i, k, init = 1, sum;
         memset(&a, 0, sizeof a);
         a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-        chain_defaults(&a.chain);
-        for (k = 0; k < NTRK; k++) {
+            for (k = 0; k < NTRK; k++) {
             memcpy(a.fm6[k], FM6_FACTORY[k * 2u], FM6_PACKED);
             a.t[k].engine = ENGI_FM6;
             a.t[k].p[P_E7] = (int16_t)(k * 2u);
@@ -1156,8 +1195,7 @@ int main(void)
         uint32_t i;
         memset(&a, 0, sizeof a);
         a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-        chain_defaults(&a.chain);
-        for (t = 0; t < NTRK; t++) {
+            for (t = 0; t < NTRK; t++) {
             for (i = 0; i < P_COUNT; i++)
                 a.t[t].p[i] = param_desc_of(ENGI_SAMPLE, i)->def;
             a.t[t].engine = ENGI_SAMPLE;
@@ -1199,8 +1237,7 @@ int main(void)
         static const int16_t KIT[8] = DRUM_KIT_E;
         memset(&a, 0, sizeof a);
         a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-        chain_defaults(&a.chain);
-        for (t = 0; t < NTRK; t++) {
+            for (t = 0; t < NTRK; t++) {
             for (i = 0; i < P_COUNT; i++)
                 a.t[t].p[i] = TP[i].def;
             memcpy(a.fm6[t], FM6_INIT, FM6_PACKED);
@@ -1230,8 +1267,7 @@ int main(void)
         uint16_t bits;
         memset(&a, 0, sizeof a);
         a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-        chain_defaults(&a.chain);
-        bits = (uint16_t)(12u | (1u << 10) | (1u << 15));
+            bits = (uint16_t)(12u | (1u << 10) | (1u << 15));
         a.t[0].p[P_IORD] = (int16_t)bits;
         a.sum = proj_sum(&a);
         ok = proj_pack(&st, &a) && proj_import(&c, &st, sizeof st);
@@ -1247,8 +1283,7 @@ int main(void)
         uint32_t sum, i;
         memset(&a, 0, sizeof a);
         a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-        chain_defaults(&a.chain);
-        memcpy(a.dx, DX_KIT_DEF, sizeof a.dx);
+            memcpy(a.dx, DX_KIT_DEF, sizeof a.dx);
         a.dx[0].a[0] = 11; a.dx[0].b[2] = 99; a.dx[3].a[4] = 55;
         a.dx_mute = (uint16_t)(DXG_KICK | (1u << 8) | (4u << 8));
         a.dx_mot[0] = 3; a.dx_mot[1] = 40; a.dx_mot[2] = 2; a.dx_mot[3] = 17;
@@ -1281,8 +1316,7 @@ int main(void)
         uint32_t i;
         memset(&a, 0, sizeof a);
         a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
-        chain_defaults(&a.chain);
-        a.t[0].p[P_QUANT] = QN_CURR;
+            a.t[0].p[P_QUANT] = QN_CURR;
         a.t[1].p[P_QUANT] = QN_ALL;                        /* plain ALL: no lock bit */
         a.t[1].scl_stash_ok = 1;
         a.t[1].scl_stash[0] = 5; a.t[1].scl_stash[1] = 2; a.t[1].scl_stash[2] = 1;
@@ -1313,7 +1347,7 @@ int main(void)
         static project_store_t funa;
         int16_t p111[111];
         uint32_t i, t, pos, magic = PROJ_MAGIC_V10, size = PROJ_STORE_V20;
-        chain_config_t ch;
+        uint8_t ch[CHAIN_WIRE15_SIZE];
         memset(&funa, 0, sizeof funa);
         memcpy(funa.raw, &magic, 4);
         memcpy(funa.raw + 4, &size, 4);
@@ -1345,8 +1379,8 @@ int main(void)
                 funa.raw[pos++] = 96; funa.raw[pos++] = 0; funa.raw[pos++] = 0; funa.raw[pos++] = 100;
             }
         }
-        chain_defaults(&ch);
-        memcpy(funa.raw + pos, &ch, sizeof ch);        /* then 388 B zero motion (1.5 full block) */
+        memset(ch, 0, sizeof ch);
+        memcpy(funa.raw + pos, ch, sizeof ch);         /* then 388 B zero motion (1.5 full block) */
         for (t = 0; t < NTRK; t++)
             memcpy(funa.raw + PROJ_FM6_OFF + t * FM6_PACKED, FM6_INIT, FM6_PACKED);
         memcpy(funa.raw + PROJ_TAIL_OFF, "V15 CRUSH", 9);   /* (a 4096 B record: its name at 4080) */
@@ -1395,6 +1429,7 @@ int main(void)
     bad += dx_layer_wire();
     bad += drums_retired();
     bad += drums_lane_levels();
+    bad += old_song_bytes();
     printf("%s\n", bad ? "PROJECT FORMAT TEST FAILED" : "project format test passed");
     return bad != 0;
 }

@@ -63,7 +63,6 @@ static void reset(void)
 {
     uint32_t t, i;
     memset(&song, 0, sizeof song); memset(trk, 0, sizeof trk);
-    memset(&chain, 0, sizeof chain); chain_defaults(&chain_config);
     memset(&ed_w, 0, sizeof ed_w); memset(&ui, 0, sizeof ui);
     memset(&favorites, 0, sizeof favorites); memset(&settings, 0, sizeof settings); settings_init();
     memset(proj_slot, 0, sizeof proj_slot); memset(up_bank, 0, sizeof up_bank);
@@ -370,27 +369,29 @@ static int bend_automation(void)
 
 static int preferences(void)
 {
-    int bad = 0;
+    int bad = 0, no57 = 1;
     uint8_t a[4] = {0, 7, 0, 0};
+    uint32_t i;
     reset();
     uint32_t n = request(ED_INFO, a, 0);
-    bad += check("INFO explicitly tags display capabilities after SONG without changing command 33",
-        ED_SONG == 33 && ED_UI_STATE == 34 && ED_FAV_SET == 38 &&
-        host_wire[n - 51] == CHAIN_ROWS && host_wire[n - 50] == 0x55 &&
-        host_wire[n - 49] == 1 && host_wire[n - 48] == 9 &&
-        host_wire[n - 47] == 0x4d && host_wire[n - 46] == 1 &&
-        host_wire[n - 45] == 64u && host_wire[n - 44] == 1 &&   /* (64 kept: 41 01 says 128) */
-        host_wire[n - 43] == 0x42 && host_wire[n - 42] == 1 && host_wire[n - 41] == 3 &&
-        host_wire[n - 40] == 0x46 && host_wire[n - 39] == 1 && host_wire[n - 38] == FM6_NFACTORY &&
-        host_wire[n - 37] == 0 &&                        /* (no bank since 1.0.3) */
-        host_wire[n - 36] == 0x53 && host_wire[n - 35] == 1 && host_wire[n - 34] == 3 &&
-        host_wire[n - 33] == 0x50 && host_wire[n - 32] == 1 && host_wire[n - 31] == 3 &&   /* FM6 v2: no bank, preset patches */
-        host_wire[n - 30] == 0x4E && host_wire[n - 29] == 1 && host_wire[n - 28] == 25 &&   /* MENU settings: 25 items */
-        host_wire[n - 27] == 0x52 && host_wire[n - 26] == 1 && host_wire[n - 25] == 4 &&   /* RATCH */
-        host_wire[n - 24] == 0x4C && host_wire[n - 23] == 1 && host_wire[n - 22] == 1 &&   /* 1.1 parameter locks */
-        host_wire[n - 21] == 0x41 && host_wire[n - 20] == 1 && host_wire[n - 19] == 127 && host_wire[n - 18] == 1 &&   /* 255 */
-        host_wire[n - 17] == 0x54 && host_wire[n - 16] == 1 && host_wire[n - 15] == NUDGE_DIV &&   /* 1.2: NUDGE */
-        host_wire[n - 14] == 0x57 && host_wire[n - 13] == 1 && host_wire[n - 12] == NTRK &&   /* 1.2: SONG lanes */
+    for (i = n > 47u ? n - 47u : 0u; i + 2u < n; i++)
+        no57 &= host_wire[i] != 0x57;
+    bad += check("INFO: 16 after NTRK and the tagged blocks, no SONG lanes tag",
+        ED_SONG == 33 && ED_UI_STATE == 34 && ED_FAV_SET == 38 && no57 &&
+        host_wire[n - 49] == NTRK && host_wire[n - 48] == 16 &&
+        host_wire[n - 47] == 0x55 && host_wire[n - 46] == 1 && host_wire[n - 45] == 9 &&
+        host_wire[n - 44] == 0x4d && host_wire[n - 43] == 1 &&
+        host_wire[n - 42] == 64u && host_wire[n - 41] == 1 &&   /* (64 kept: 41 01 says 128) */
+        host_wire[n - 40] == 0x42 && host_wire[n - 39] == 1 && host_wire[n - 38] == 3 &&
+        host_wire[n - 37] == 0x46 && host_wire[n - 36] == 1 && host_wire[n - 35] == FM6_NFACTORY &&
+        host_wire[n - 34] == 0 &&                        /* (no bank since 1.0.3) */
+        host_wire[n - 33] == 0x53 && host_wire[n - 32] == 1 && host_wire[n - 31] == 3 &&
+        host_wire[n - 30] == 0x50 && host_wire[n - 29] == 1 && host_wire[n - 28] == 3 &&   /* FM6 v2: no bank, preset patches */
+        host_wire[n - 27] == 0x4E && host_wire[n - 26] == 1 && host_wire[n - 25] == 25 &&   /* MENU settings: 25 items */
+        host_wire[n - 24] == 0x52 && host_wire[n - 23] == 1 && host_wire[n - 22] == 4 &&   /* RATCH */
+        host_wire[n - 21] == 0x4C && host_wire[n - 20] == 1 && host_wire[n - 19] == 1 &&   /* 1.1 parameter locks */
+        host_wire[n - 18] == 0x41 && host_wire[n - 17] == 1 && host_wire[n - 16] == 127 && host_wire[n - 15] == 1 &&   /* 255 */
+        host_wire[n - 14] == 0x54 && host_wire[n - 13] == 1 && host_wire[n - 12] == NUDGE_DIV &&   /* 1.2: NUDGE */
         host_wire[n - 11] == 0x56 && host_wire[n - 10] == 1 && host_wire[n - 9] == 0 &&
         host_wire[n - 8] == 1 &&   /* 128 voices: two 7-bit bytes 00 01 */
         host_wire[n - 7] == 0x58 && host_wire[n - 6] == 1 && host_wire[n - 5] == NMSLOT &&   /* 4.2: MATRIX */
@@ -419,8 +420,6 @@ static int preferences(void)
     request(ED_FAV_SET, a, 3);
     bad += check("short favorite writes return an error without reading absent bytes", host_wire[5] == 1);
     bad += check("UI_STATE rejects unexpected request bytes", request(ED_UI_STATE, a, 1) == 0);
-    a[0] = 0; request(ED_SONG, a, 1);
-    bad += check("SONG still responds through its original command", host_wire_n > 6 && host_wire[4] == 33 && host_wire[5] == 0);
     return bad;
 }
 
@@ -618,56 +617,20 @@ static int preset_flash_stop(void)
 
 static int song_protocol(void)
 {
-    uint8_t a[] = {1, 1, 0, 2};
-    chain_config_t before;
+    uint8_t a[2];
     int bad = 0;
     reset();
-    bad += check("SONG sets and queries the complete chain without changing selection",
-                 request(ED_SONG, a, sizeof a) == 14u && !host_wire[6] && chain_config.count == 1 && song.sel == 0);
-    before = chain_config; a[3] = 0;
-    bad += check("SONG invalid repeats leave the chain unchanged",
-                 request(ED_SONG, a, sizeof a) == 14u && host_wire[6] == 1 && !memcmp(&before, &chain_config, sizeof before));
-    a[3] = 2; chain.armed = 1;
-    bad += check("SONG cannot replace a chain while its start is pending",
-                 request(ED_SONG, a, sizeof a) == 14u && host_wire[6] == 2 && !memcmp(&before, &chain_config, sizeof before));
-    chain.armed = 0; a[0] = 2;
-    bad += check("SONG PLAY refuses extra argument bytes", !request(ED_SONG, a, 2) && !transport_req);
-    {   /* 1.2 (`57 01 04`): sections with a slot per track, ops 4..7; the v6 ops see each section's clock lane */
-        static const uint8_t set[] = {5, 2, 0, 1, CHAIN_SILENT, 0, 3, CHAIN_SILENT, CHAIN_SILENT, CHAIN_SILENT, CHAIN_SILENT, 1};
-        static const uint8_t q4[] = {4}, q0[] = {0}, bad5[] = {5, 1, 0, 0, 5, 0, 1}, old4[] = {1, 1, CHAIN_SILENT, 1};
-        static const uint8_t info[] = {0};
-        uint32_t n, i, tag = 0;
-        reset();
-        n = request(ED_SONG, set, sizeof set);
-        bad += check("SONG op 5 sets sections (T1 A, T2 B, T3 -, T4 A x3; all - x1), the reply in lanes",
-                     n == 5u + 6u + 2u * 5u + 1u && host_wire[5] == 5 && !host_wire[6] && host_wire[7] == 2 &&
-                     !memcmp(host_wire + 11, set + 2, 10) && chain_config.count == 2 &&
-                     !memcmp(&chain_config.row[0], &(chain_row_t){{0, 1, CHAIN_SILENT, 0}, 3}, sizeof(chain_row_t)) &&
-                     chain_config.row[1].slot[0] == CHAIN_SILENT && chain_config.row[1].repeat == 1);
-        n = request(ED_SONG, q4, 1);
-        bad += check("SONG op 4 queries them as set", n == 22u && host_wire[5] == 4 && !memcmp(host_wire + 11, set + 2, 10));
-        n = request(ED_SONG, q0, 1);
-        bad += check("SONG op 0 (v6 editors): a row per section, its clock lane's slot (T1 A; all - : A)",
-                     n == 16u && host_wire[11] == 0 && host_wire[12] == 3 && host_wire[13] == 0 && host_wire[14] == 1);
-        bad += check("SONG op 5: a slot past - (5) refused, the sections kept",
-                     request(ED_SONG, bad5, sizeof bad5) == 22u && host_wire[6] == 1 && chain_config.count == 2);
-        bad += check("SONG op 1 (v6): no - in a row of one slot", request(ED_SONG, old4, sizeof old4) == 16u &&
-                     host_wire[6] == 1 && chain_config.count == 2);
-        chain.armed = 1;
-        bad += check("SONG op 5 waits for a pending start (rc 2)", request(ED_SONG, set, sizeof set) == 22u && host_wire[6] == 2);
-        chain.armed = 0;
-        n = request(ED_INFO, info, 0);
-        for (i = 5; i + 2u < n; i++)
-            if (host_wire[i] == 0x57 && host_wire[i + 1u] == 1 && host_wire[i + 2u] == NTRK) tag = 1;
-        bad += check("INFO says the lanes: 57 01 04", tag);
-        {
-            uint8_t q[4] = {0, P_SQNT, 0, 0};
-            trk[0].p[P_SQNT] = 1; chain.running = 1;
-            request(ED_SET, q, 4);
-            chain.running = 0;
-            bad += check("SET of QUANTIZE waits while a song plays (the song holds it)", trk[0].p[P_SQNT] == 1);
-        }
-    }
+    a[0] = 3;
+    bad += check("SONG op 3 (STOP) replies 03 00 and asks the transport to stop",
+                 request(ED_SONG, a, 1) == 8u && host_wire[4] == ED_SONG &&
+                 host_wire[5] == 3 && host_wire[6] == 0 && transport_req == 2);
+    reset();
+    a[0] = 0;
+    bad += check("SONG op 0 gets no reply", !request(ED_SONG, a, 1));
+    a[0] = 1; a[1] = 0;
+    bad += check("SONG op 1 gets no reply", !request(ED_SONG, a, 2));
+    a[0] = 3; a[1] = 0;
+    bad += check("SONG op 3 with an extra byte gets no reply", !request(ED_SONG, a, 2));
     return bad;
 }
 

@@ -655,24 +655,12 @@ _Static_assert(MOTION_FILE_APPEND_SIZE == 120u && MOTION_FILE_SPARE_SIZE == 60u 
 /* P_QUANT (MAP). Stored values stay append-only; the UI shows 1 as CURR (per track) and 4 as ALL
  * (every track follows ROOT/SCL while it is on). QN_CURR is the shared mode here. */
 enum { QN_OFF, QN_ALL, QN_KBD, QN_SEQ, QN_CURR };
-#define CHAIN_ROWS 16u
-/* A song section (1.2, FUN10): the PROJECT slot each track plays (0..3, A..D; CHAIN_SILENT "-": that track plays
- * nothing there) and its repeats (1..16). Up to 1.1 a row was {slot, repeat}, all four tracks on that slot
- * (chain_v9_t, FUN6..FUN9): it loads as a section with the four on it (song_chain.c chain_from_v9) */
-#define CHAIN_SILENT 4u
-typedef struct { uint8_t slot[NTRK], repeat; } chain_row_t;
-typedef struct {
-    uint8_t count, rsv[3];
-    chain_row_t row[CHAIN_ROWS];
-} chain_config_t;
-typedef struct { uint8_t slot, repeat; } chain_row_v9_t;   /* frozen: the rows of FUN6..FUN9 */
-typedef struct {
-    uint8_t count, rsv[3];
-    chain_row_v9_t row[CHAIN_ROWS];
-} chain_v9_t;
+/* The old song's chain bytes in a project record: written as zeros and skipped on load. Only their sizes matter
+ * (the record layout keeps the same place and extent). */
+#define CHAIN_WIRE9_SIZE 36u             /* FUN6..FUN9: 4 + 16 x (slot, repeat) */
 #define CHAIN_WIRE15_SIZE 84u            /* FUN10..FUN15: 4 + 16 x (4 slot bytes + repeat) */
-#define CHAIN_WIRE16_SIZE 36u            /* FUN16: 4 + 16 x (4 x 3 bits + (repeat-1) x 4 bits), a row 2 bytes */
-_Static_assert(sizeof(chain_config_t) == CHAIN_WIRE15_SIZE, "song chain RAM / FUN10..FUN15 wire");
+#define CHAIN_WIRE16_SIZE 36u            /* FUN16+: 4 + 16 x (4 x 3 bits + (repeat-1) x 4 bits), a row 2 bytes */
+_Static_assert(CHAIN_WIRE15_SIZE == 84u, "the old song's FUN10..FUN15 chain wire");
 _Static_assert(CHAIN_WIRE16_SIZE + (MOTION_FILE_SIZE - MOTION_FILE_SIZE_V15) == CHAIN_WIRE15_SIZE,
                "FUN16: the packed chain pays for the 16 more motion records");
 
@@ -832,7 +820,7 @@ typedef struct {
     int16_t g[G_COUNT];
     uint8_t playing, seq_mode;
     uint8_t grid;                /* 1: the keys are the DRUM grid (ui.c grid_on): only the lane keys play (seq.c);
-                                  * 2: NAME (ui_name.c): no key plays; 3: SONG, A..D are its (seq.c song_key) */
+                                  * 2: NAME (ui_name.c): no key plays */
     uint8_t rec;                 /* live recording armed: bit per track */
     uint8_t sel;                 /* selected track 0..NTRK-1: keys, pages, editor */
     int8_t octave;

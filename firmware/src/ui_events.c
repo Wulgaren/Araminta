@@ -337,21 +337,11 @@ static int ev_act_ready(void)
     uint32_t c = ev_cur(ev_rw, 0), k = c >> 8;
     if (ev_lane())
         return pfx_lane_used();
-    if (chain_busy())
-        return 0;
     if (k == EVK_TOP)
         return motion_count(TSEL) != 0u;
     if (k == EVK_ADD)
         return ev_sid(ui.ev_id) || (motion.count < MOTION_MAX && ev_id_ok(TSEL, ui.ev_id));
     return k == EVK_REC;
-}
-
-static int ev_busy(void)
-{
-    if (!chain_busy())
-        return 0;
-    ui_message("STOP TO EDIT");
-    return 1;
 }
 
 /* a CHANCE / RATCH / NUDGE / VEL row (code c, kind k, step a) turned s on KNOB slot (2 the step, 4 the value) */
@@ -463,8 +453,6 @@ static void ev_knob(uint32_t slot, int32_t s)
         }
         return;
     }
-    if (ev_busy())
-        return;
     if (k == EVK_TOP) {                                 /* ENABLED: KNOB 4 right ON, left OFF */
         if (slot == 3u)
             motion_set_enabled(t, s > 0);
@@ -549,8 +537,6 @@ static void ev_oct(void)
             confirm_open(CF_CLEAR_LANE, 0);
         return;
     }
-    if (ev_busy())
-        return;
     if (k == EVK_TOP) {
         if (!motion_count(t))
             ui_message("NOTHING TO CLEAR");
@@ -643,8 +629,6 @@ static void ev_delete(void)
         ui_message("DELETED");
         return;
     }
-    if (ev_busy())
-        return;
     if (k == EVK_REC) {
         e = &motion.event[c & 0xFFu];
         motion_undo_take(t, 0);

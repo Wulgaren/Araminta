@@ -130,7 +130,7 @@ static void pack_fun7_89(project_store_t *out, const project_t *q, const motion_
             b[pos++] = s->vel; b[pos++] = s->hit; b[pos++] = s->acc; b[pos++] = s->probability;
         }
     }
-    memcpy(b + pos, &q->chain, sizeof q->chain); pos += sizeof q->chain;
+    memset(b + pos, 0, CHAIN_WIRE15_SIZE); pos += CHAIN_WIRE15_SIZE;
     b[pos] = m->count; b[pos + 1u] = m->on;
     for (i = 0; i < m->count; i++) {
         b[pos + 4u + 3u * i] = m->event[i].place;
@@ -209,11 +209,7 @@ static int loads_and_song(void)
                               t->eng_req == e0);
     undo_swap(); bad += check("sound redo restores the loaded motion state", motion_count(t) == 1u && t->eng_req == e1);
     undo_swap(); project_save(0);
-    t->p[P_REV] = 43; step_set_note(&t->step[0], 0, 72); chain_config.count = 1; chain_config.row[0] = chain_row_of(0, 1);
-    bad += check("song preparation arms the live project", chain_prepare() == 0);
-    seq_start(); seq_tick(t, CTL);
-    bad += check("song plays the live automation with current instruments", chain.running && t->p[P_REV] == 100 && step_note(&t->step[0], 0) == 72);
-    seq_stop(); bad += check("song stop restores current base and editable pattern", t->p[P_REV] == 43 && step_note(&t->step[0], 0) == 72);
+    t->p[P_REV] = 43; step_set_note(&t->step[0], 0, 72);
     return bad;
 }
 static int repeat_mode(void)
@@ -1135,15 +1131,6 @@ static int lock_project(void)
             bad += check("    an id that store could not name (np): refused", !proj_motion_ids(&m, np[n]));
         }
     }
-    chain_config.count = 1; chain_config.row[0] = chain_row_of(2, 1);
-    t->p[P_REV] = 20;
-    bad += check("SONG: the live locks play", chain_prepare() == 0 && motion_lock_count(t) == 2u);
-    seq_start(); seq_tick(t, CTL);
-    lock_next(t); lock_next(t);
-    ok = chain.running && t->seq_idx == 2u && t->p[P_REV] == 101;
-    lock_next(t);
-    bad += check("  a song plays them on their step, back after it", ok && t->p[P_REV] == 33);
-    seq_stop(); chain_config.count = 0; chain.armed = 0;
     return bad;
 }
 /* the UI: hold a step, turn a knob (ui_input.c lock_*) */
@@ -1243,10 +1230,7 @@ static int lock_ui(void)
     bad += check("  KNOB 3 to LEN 0 clears the note and its locks; the cursor moves on",
                  !t->step[0].n && t->step[0].time == ST_REST && !motion_lock_count(t) && msg_is("NOTE CLEARED") &&
                  ui.cursor == 1u);
-    song.playing = 1; chain.running = 1;
-    lk_down(kn); turn(EN_K3, 1); lk_up(kn);
-    bad += check("  a song playing: STOP TO EDIT, no lock", !motion_lock_count(t) && msg_is("STOP TO EDIT"));
-    song.playing = 0; chain.running = 0; song.rec = 0;
+    song.rec = 0;
     {   /* SCL KNOB 4 on a held step: the PITCH lock (MSEQ_PITCH), not a refused TRN lock */
         ui_power_on();
         t = &trk[0];
@@ -1404,10 +1388,6 @@ static int auto_list(void)
         ok = motion.event[c & 0xFFu].value == v + 6;
         hold(B_SAVE);
         bad += check("  KNOB 4 turned on (three turns): one undo", ok && motion.event[c & 0xFFu].value == v);
-        chain.running = 1;
-        turn(EN_K4, 1);
-        bad += check("  a song playing: STOP TO EDIT", motion.event[c & 0xFFu].value == v && str_eq(ui.msg, "STOP TO EDIT"));
-        chain.running = 0;
     }
     for (i = 0; motion.count < MOTION_MAX; i++)          /* the 255 used (track 2: four ids over the steps) */
         motion_set_event(&trk[1], i % NSTEP, i < NSTEP ? P_REV : i < 2u * NSTEP ? P_DLY : i < 3u * NSTEP ? P_PAN : P_LEVEL,

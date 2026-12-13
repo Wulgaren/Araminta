@@ -6,8 +6,7 @@
  * P_E0..P_E7), 9-byte steps without a nudge (bit 7 of the note bytes 0), the motion block of 260 bytes (count <= 64,
  * 64 x (place, id, i16 value); the ids from P_E0 on at that store's own: id - (P_COUNT - np), a lock's bit kept), the
  * patches at name - 512 (not FUN7), the name, the FNV-1a hash. -> its size, 0 when q does not fit the old format.
- * The song's chain as rows {slot, repeat} (chain_v9_t, 36 bytes): a section with its four tracks on one slot each (a
- * section of several slots or a "-" does not fit) */
+ * The old song's chain bytes (36: 4 header + 16 x (slot, repeat)) are written as zeros */
 #define OLD_FUN9 0x46554E39u
 #define OLD_FUN8 0x46554E38u
 #define OLD_FUN7 0x46554E37u
@@ -42,19 +41,8 @@ static uint32_t old_pack(uint8_t *b, const project_t *q, uint32_t magic, uint32_
         }
     }
     {
-        chain_v9_t c9;
-        memset(&c9, 0, sizeof c9);
-        c9.count = q->chain.count;
-        for (i = 0; i < CHAIN_ROWS; i++) {
-            const chain_row_t *r = &q->chain.row[i];
-            if (i < q->chain.count && (r->slot[0] > 3u || r->slot[1] != r->slot[0] || r->slot[2] != r->slot[0] ||
-                                       r->slot[3] != r->slot[0]))
-                return 0;
-            c9.row[i].slot = r->slot[0] & 3u;
-            c9.row[i].repeat = r->repeat;
-        }
-        memcpy(b + pos, &c9, sizeof c9);
-        pos += sizeof c9;
+        memset(b + pos, 0, CHAIN_WIRE9_SIZE);
+        pos += CHAIN_WIRE9_SIZE;
     }
     b[pos] = q->motion.count;
     b[pos + 1u] = q->motion.on;

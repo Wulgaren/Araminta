@@ -8,7 +8,6 @@ static int project_save(uint32_t slot);
 static void panel_setup(void);
 static void project_load(uint32_t slot);
 static int project_used(uint32_t slot);
-static uint32_t chain_prepare(void);
 static int up_used(uint32_t k);              /* user presets: upreset.c */
 static int up_load(uint32_t k);
 static uint32_t up_count(void);
@@ -23,7 +22,6 @@ static void up_ui_named(uint32_t op, uint32_t k, const char *name, uint32_t cat)
 static uint32_t up_cat(uint32_t k);
 static int project_save_as(uint32_t slot, const char *name);
 static int project_name(uint32_t slot, char *b);
-static int project_info(uint32_t slot, char *b, uint16_t *len48, uint32_t *den, uint8_t *n);
 static int project_rename(uint32_t slot, const char *name);
 static void project_cur_name(char *b);
 static uint32_t user_of(const track_t *t)    /* user preset slot its sound came from, UP_SLOTS = none */
@@ -154,8 +152,6 @@ static struct {
     uint8_t confirm;             /* the OCT- / OCT+ dialog: CF_*, 0 = none */
     uint8_t confirm_trk;         /* the track it clears, the slot it overwrites */
     uint8_t uslot;               /* SAVE > USER: the selected user preset slot */
-    uint8_t song_row;            /* SONG: the section selected, count selects + ADD */
-    uint8_t song_trk;            /* SONG: the lane (track) selected, 0..NTRK-1 */
     uint16_t ev_row;             /* SEQ > AUTOMATION (ui_events.c ev_*): the row selected (0 QUANTIZE, 1 ENABLED / CLEAR, the
                                   * last + ADD; 1.2: up to EV_ROWS, past 255) */
     uint8_t ev_step, ev_id;      /* .. + ADD: the step and the parameter (or EV_CHANCE, EV_RATCH, EV_NUDGE, EV_VEL) it
@@ -192,7 +188,7 @@ static struct {
 } ui;
 
 enum { CF_NONE, CF_CLEAR_SEQ, CF_CLEAR_TRK, CF_OVR_PROJ, CF_OVR_USER,
-       CF_DEL_ROW, CF_CLEAR_SONG, CF_INIT_SOUND, CF_CLEAR_MOTION, CF_ERASE_USER,
+       CF_CLEAR_SONG, CF_INIT_SOUND, CF_CLEAR_MOTION, CF_ERASE_USER,
        CF_CLEAR_ALL_SEQ, CF_INIT_ALL_SOUND, CF_CLEAR_ALL_MOTION,
        CF_CLEAR_TRACK_ALL, CF_CLEAR_EVERY_TRACK_ALL, CF_CLEAR_FX, CF_CLEAR_ALL_FX, CF_CLEAR_LANE };
                                    /* ui.confirm: CLEAR map; SAVE over a used slot; a pattern over the user's steps;
@@ -470,27 +466,16 @@ static void ui_say(const char *a, const char *b)
 
 static void ui_message(const char *s) { ui_say(s, ""); }
 
-static int chain_busy(void) { return chain.running || chain.armed; }
 /* Main loop only, with interrupts enabled. PLAY may be consumed between reads;
- * take one coherent snapshot before a flash operation or song preparation. */
+ * take one coherent snapshot before a flash operation. */
 static int transport_busy(void)
 {
     int busy;
     fm1_irq_off();
-    busy = song.playing || chain_busy() || transport_req == 1u || seq_counting();   /* (a count-in: as playing) */
+    busy = song.playing || transport_req == 1u || seq_counting();   /* (a count-in: as playing) */
     fm1_irq_on();
     return busy;
 }
-static void chain_play_ui(void)
-{
-    uint32_t rc = chain_prepare();
-    if (!rc) {
-        ui.force = 1;
-    } else {
-        ui_message(rc == 1u ? "ADD A SECTION" : "STOP FIRST");
-    }
-}
-
 
 /* EFFECTS KNOB 4: the chosen stage's mix (dry/wet in the chain, or the send amount). */
 /* DLY: knob 1 is G_DTIME (a division, or free ms above it) outside GRAIN mode. Knob 4 is not a parameter (ui_input.c) */
@@ -673,9 +658,6 @@ static int detail_on(void)
 {
     return !ui.home && !ui.menu && !ui.confirm && cur_page()->scope == SC_STEP && str_eq(cur_page()->title, "DETAIL");
 }
-/* GLO > SONG (1.2): the white keys A B C D (A3 B3 C4 D4, white places 2..5: seq.c song_key) set the selected cell's slot;
- * they do not sound there, the other keys play as anywhere (seq.c keyboard_block: song.grid 3) */
-static int song_keys_on(void) { return !ui.home && !ui.menu && !ui.confirm && !ui.layer && cur_page()->graph == GR_SONG; }
 /* a DRUM-X track's EDIT > SOUND / TONE / MOVEMENT, the pages that draw its A---B bar and edit one sound of the kit
  * (ui_graph.c graph_colony): black keys 1..3 audition that sound's A, its MRPH as stored, or its B (F# G# A#,
  * kit_audition, ui_input.c) and glow (ui_leds); the white keys still play the lanes. EDIT 1 / 2 are the kit's own
@@ -1534,12 +1516,11 @@ static void clear_fx_all(void)
     fx_bus_init();
 }
 
-/* RAM as a clean boot (BOOT RESTORE off): default globals, sounds, empty (or factory) steps, song chain.
+/* RAM as a clean boot (BOOT RESTORE off): default globals, sounds, empty (or factory) steps.
  * Flash, user bank and autosave stay. Power-on / main.c felucca_init. */
 static void session_defaults(void)
 {
     uint32_t i;
-    chain_defaults(&chain_config);
     for (i = 0; i < G_COUNT; i++)
         song.g[i] = GP[i].def;
     undo_depth++;
@@ -1558,7 +1539,6 @@ static void session_defaults(void)
     undo_depth--;
     undo.trk = 0;
     song.sel = 0;
-    ui.song_row = 0;
     ui.force = 1;
 }
 
@@ -1838,7 +1818,7 @@ static const char *act_name(uint32_t c)          /* column c's action (the foote
     uint32_t id = cur_page()->id[c & 3u];
     if (cur_page()->graph == GR_EVENTS) return ev_act_name();
     if (cur_page()->graph == GR_SONG)
-        return song.playing || chain_busy() ? "STOP" : "PLAY";
+        return song.playing ? "STOP" : "PLAY";
     if (cur_page()->graph == GR_USER)
         return UP_GO[(c + 2u) % 3u];
     return id == G_LOAD ? "LOAD" : "SAVE";
@@ -1853,7 +1833,7 @@ static int act_ready(void)
         return 0;
     if (cur_page()->graph == GR_EVENTS) return ev_act_ready();
     if (cur_page()->graph == GR_SONG)
-        return song.playing || chain_busy() || chain_config.count;
+        return 1;                                       /* PLAY / STOP always acts */
     if (cur_page()->graph == GR_USER)
         return c == 3u ? !song.playing : up_used(ui.uslot) && (c == 1u || !song.playing);
     id = cur_page()->id[c & 3u];

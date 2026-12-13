@@ -50,6 +50,10 @@ static volatile uint8_t panic_req;       /* bit per track: release every soundin
 static volatile uint8_t midi_hint;       /* MIDI IN played track n - 1, which is not the selected one (the UI says so) */
 
 static uint32_t trk_index(const track_t *t) { return (uint32_t)(t - trk); }
+/* the steps track t plays */
+static const step_t *seq_steps(const track_t *t) { return t->step; }
+static uint32_t step_samples(const track_t *t, uint32_t period, uint32_t idx);   /* defined below: motion.c reads it */
+#define ND_NONE 0u                      /* track_t nd_late / nd_early: nothing latched (seq_tick; else its seq_pos + 1) */
 
 /* MENU > MIDI > MIDI IN (G_ROUTE, up to 1.1.5 GLO > SYSTEM ROUT): the first channel (0..15) of the block of four that
  * plays tracks 1..4, -1 with SEL. Stored
@@ -100,15 +104,6 @@ static __attribute__((noinline)) uint8_t grid_key_note(uint32_t k)
 {
     return key_black(k) && key_place(k) < NLANE ? DRUM_LANE_NOTE[key_place(k)] : KB_SILENT;
 }
-/* GLO > SONG (song.grid 3): key k's slot, the white keys A3 B3 C4 D4 (white places 2..5: keys 4 6 7 9 from F) A..D; -1 = a
- * key that plays. A table, not key_place (a loop); the audio ISR's key loop reads SONG_KEYS, the same keys */
-#define SONG_KEYS (1u << 4 | 1u << 6 | 1u << 7 | 1u << 9)
-static int32_t song_key(uint32_t k)
-{
-    static const int8_t S[10] = {-1, -1, -1, -1, 0, -1, 1, 2, -1, 3};
-    return k < 10u ? S[k] : -1;
-}
-
 static uint32_t scale_mask(const track_t *t)
 {
     return SCALE_MASK[clamp(t->p[P_SCALE], 0, sizeof SCALE_MASK / sizeof SCALE_MASK[0] - 1)];
@@ -239,8 +234,8 @@ static void arp_remove(track_t *t, uint32_t note)
 static void rec_note(track_t *t, uint32_t note, uint32_t vel);
 static void rec_release(track_t *t, uint32_t note);
 static void seq_start(void);
-static int rec_on(const track_t *t) { return ((song.rec >> trk_index(t)) & 1u) && song.playing && !chain.running; }
-static int pfx_rec_ok(void) { return song.rec && song.playing && !chain.running; }   /* (pfx.c: punch-in lane) */
+static int rec_on(const track_t *t) { return ((song.rec >> trk_index(t)) & 1u) && song.playing; }
+static int pfx_rec_ok(void) { return song.rec && song.playing; }   /* (pfx.c: punch-in lane) */
 static void ft_note_on(uint32_t note, uint32_t vel);
 static void ft_note_off(uint32_t note);
 static int ft_rec_track(const track_t *t);       /* a free take runs on t */
@@ -418,7 +413,7 @@ static int seq_counting(void) { return cin_left != 0u; }
 static uint32_t click_beat_len(void) { return 4u * div_samples(2); }   /* DIV 2: 1/16 */
 static int click_wanted(void)                  /* CLICK REC: while a track is armed (not in a song: no recording) */
 {
-    return click_mode == CLICK_ON || (click_mode == CLICK_REC && song.rec && !chain.running);
+    return click_mode == CLICK_ON || (click_mode == CLICK_REC && song.rec);
 }
 /* the arp's note list (list, its length returned; 0: nothing to play): the held notes (sorted or as played) over OCT
  * octaves, *cnt of them. #191: the notes as they play now, a key's mapped again through kb_pitch (TRN, ROOT, SCALE,
@@ -1047,7 +1042,7 @@ static void ft_block(void)
 /* armed and stopped on an empty project: the first note starts a free take */
 static void arm_start(track_t *t)
 {
-    if (!((song.rec >> trk_index(t)) & 1u) || song.playing || ft_on || cin_left || chain.running)
+    if (!((song.rec >> trk_index(t)) & 1u) || song.playing || ft_on || cin_left)
         return;
     if (project_empty())
         ft_start(t);
@@ -1233,7 +1228,7 @@ static void keyboard_block(void)
     }
     lay = (fm1_in.buttons & kb_mask) || kb_lock;  /* (#83: kb_lock, a layer locked open with no button held) */
     fx = (fm1_in.buttons & perf_mask) || (kb_lock & 2u);
-    mute = song.grid == 2u ? ~0u : song.grid == 3u ? SONG_KEYS : 0u;   /* 2 silent (NAME / CLEAR's dialog), 3 SONG's A..D */
+    mute = song.grid == 2u ? ~0u : 0u;            /* 2 silent (NAME / CLEAR's dialog) */
     for (k = 0; k < 27u; k++) {
         if (!((ch >> k) & 1u))
             continue;
@@ -1250,7 +1245,7 @@ static void keyboard_block(void)
                     perf_key_press(k, 1);
                 continue;
             }
-            if ((mute >> k) & 1u)                 /* NAME (ui_name.c): every key types, none sounds; SONG: A..D */
+            if ((mute >> k) & 1u)                 /* NAME (ui_name.c): every key types, none sounds */
                 kb_note[k] = KB_SILENT;
             else if (song.grid == 1u)             /* the DRUM grid: a lane key plays its lane, the rest are the UI's */
                 kb_note[k] = grid_key_note(k);
@@ -1281,7 +1276,6 @@ static void seq_start(void)
 {
     uint32_t i;
     motion_begin();
-    chain_start();
     for (i = 0; i < NTRK; i++) {                   /* every track from its step 0, together */
         track_t *t = &trk[i];
         t->seq_idx = (uint16_t)(t->p[P_SLEN] - 1);
@@ -1336,7 +1330,6 @@ static void seq_stop(void)
         trk[i].nd_late = trk[i].nd_early = ND_NONE;   /* (a nudged step not played yet: not after the stop) */
         trk[i].nd_fired = 0;
     }
-    chain_stop();
     motion_end();
 }
 
@@ -1777,19 +1770,13 @@ static int32_t seq_nudge(const track_t *t, const step_t *s)
     return step_nudge(s);
 }
 
-/* the automation a track plays: the live one while a song plays, unless its lane is silent (song_chain.c; 0: none) */
-static const motion_store_t *chain_motion(const track_t *t)
-{
-    return !chain.running || chain.lane[trk_index(t)] < CHAIN_SILENT ? &motion : 0;
-}
-
 /* step idx plays: its chance (the one roll, as seq_step made it: a step that does not play applies no lock), the
  * automation and the locks before the notes (so a note-on reads them: eng_drum's KIT, ..), the notes live recording
  * already sounds left out (rskip), then its notes. On its start, or (NUDGE) at its start + its nudge */
 static __attribute__((noinline)) void seq_play(track_t *t, uint32_t idx, uint32_t period)
 {
     const step_t *s;
-    const motion_store_t *m = chain_motion(t);
+    const motion_store_t *m = &motion;
     uint32_t skip = SEQ_ROLLED, i, k, len;
     if ((t->pfx & PFX_RND) && !(rng() & 1u)) {          /* (JIANT) RANDOM: half the steps, any in the pattern */
         len = (uint32_t)t->p[P_SLEN];
@@ -1850,7 +1837,7 @@ static __attribute__((noinline)) void seq_nd_start(track_t *t, uint32_t period, 
     else
         seq_play(t, t->seq_idx, period);
     t->nd_fired = 0;
-    if ((!chain.running || nx) && (d = seq_nudge(t, &seq_steps(t)[nx])) < 0) {
+    if ((d = seq_nudge(t, &seq_steps(t)[nx])) < 0) {
         uint32_t at = step_samples(t, period, t->seq_idx), back = (uint32_t)-d * period / NUDGE_DIV;
         at = (at > back ? at - back : 0u) + 1u;
         t->nd_early = at < t->nd_late ? t->nd_late : at;   /* (never before this step's own late play) */
@@ -1916,7 +1903,7 @@ static void seq_tick(track_t *t, uint32_t n)
             seq_nd_due(t, period, len, cur_len, n);
         if (t->seq_pos < cur_len && t->seq_pos != 0x7FFFFFFFu + n)
             break;
-        t->seq_pos = t->seq_pos >= 0x7FFFFFFFu ? (chain.running ? chain.carry : 0u) : t->seq_pos - cur_len;
+        t->seq_pos = t->seq_pos >= 0x7FFFFFFFu ? 0u : t->seq_pos - cur_len;
         t->seq_idx = (uint16_t)((t->seq_idx + 1u) % len);
         rec_hold(t, t->seq_idx, len);
         if (t->p[P_SQNT] && !t->nd_fired)
@@ -2035,7 +2022,7 @@ static __attribute__((noinline)) void seq_transport(uint32_t n)
             midi_clock_transport(0xFAu, fm1_ms);
         } else if (cin_left) {
             ;                                       /* counting in already (the UI's PLAY stops it: seq_counting) */
-        } else if (cin_bars && song.rec && !song.playing && !chain.armed) {
+        } else if (cin_bars && song.rec && !song.playing) {
             cin_begin();                            /* recording from stop: the count-in first */
         } else {
             seq_start();
@@ -2149,7 +2136,6 @@ static void events_rest(uint32_t n)
     }
     if (aud_req)
         seq_audition();                               /* (STEP PREVIEW: a step sounds, stopped) */
-    chain_tick(seq_n);
     for (i = 0; i < NTRK; i++)
         chord_live_tick(&trk[i], n);                 /* PIT GLD: the 1/8 a released chord stays for the next */
     for (i = 0; i < NTRK; i++)

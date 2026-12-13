@@ -115,8 +115,6 @@ static void reset(void)
     memset(trk, 0, sizeof trk);
     memset(&motion, 0, sizeof motion);
     memset(motion_active, 0, sizeof motion_active);
-    memset(&chain, 0, sizeof chain);
-    chain_defaults(&chain_config);
     memset(&as, 0, sizeof as);
     memset(&ui, 0, sizeof ui);
     memset(&favorites, 0, sizeof favorites);
@@ -160,7 +158,6 @@ static void power_cycle(void)                              /* the RAM lost, the 
     memset(&ui, 0, sizeof ui);
     proj_name[0] = 0;
     song.playing = 0;
-    chain_defaults(&chain_config);
     host_tracks_init();
     for (k = 0; k < NTRK; k++)
         trk[k].eng_req = trk[k].engine = (uint8_t)TRK_DEF[k][0];

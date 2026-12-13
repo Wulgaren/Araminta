@@ -42,7 +42,7 @@ const info = (version = "ARAMINTA 1.5", engines = 14, trailer = FULL) =>
   [...str(version), engines, 127, 30, 16, 95, ...Array.from({ length: engines }, (_, i) => str(i === 1 ? "-" : "E" + i)).flat(), 4, ...trailer];
 
 const o = E.parseInfo(info());
-ok(o.backupCaps === 3 && o.motionMax === 64 && o.chance === true && o.chainRows === 16 && o.uiCaps === 9
+ok(o.backupCaps === 3 && o.motionMax === 64 && o.chance === true && o.uiCaps === 9
    && o.fm6 && o.fm6.factory === 8 && o.fm6.caps === 2 && o.syncCaps === 3 && o.ratchet === 4,
    "info: the editor reads every capability from the full trailer");
 const p32 = E.parseInfo(info("ARAMINTA 3.2", 14, FULL32));
@@ -80,7 +80,7 @@ ok(archiveInfo(info("ARAMINTA 1.0", 14, [])).supported === false, "info: no tagg
 /* 3.9: FM6_BANK is one byte (32), then MIDI LEARN 43 01 16. A two-byte read made 8608 voices. */
 const v39 = [...FULL, 0x4c, 1, 1, 0x41, 1, 192 & 0x7f, 192 >> 7, 0x57, 1, 4, 0x56, 1, 32, 0x43, 1, 16];
 const p39 = E.parseInfo(info("ARAMINTA 3.9", 14, v39));
-ok(p39.fm6Bank === 32 && p39.songLanes === 4,
+ok(p39.fm6Bank === 32,
    "info: 3.9 FM6_BANK 56 01 32 before MIDI LEARN 43 stays 32 (not 8608)");
 const v128 = [...FULL, 0x4c, 1, 1, 0x41, 1, 192 & 0x7f, 192 >> 7, 0x57, 1, 4, 0x56, 1, 0, 1];
 ok(E.parseInfo(info("ARAMINTA 1.5", 14, v128)).fm6Bank === 128,

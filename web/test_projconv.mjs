@@ -6,7 +6,7 @@
 //   node web/test_projconv.mjs
 // The fixtures in web/testdata/projconv.json were made with tests/project_test.c's images and
 // /tmp build of the old firmware's proj_import + proj_pack (the DIGITAL one also with fm4_convert.c).
-// Their expected FUN19 images carry the current BEND-aware header bit (byte 67 bit 4).
+// Their expected FUN19 images carry the current BEND-aware header bit (byte 67 bit 4) and zero song-chain bytes.
 // projconv_vib.json holds FUN8 / FUN10 / FUN16 / FUN18 images with a DIGITAL track and pre-VIB FM6 tracks
 // (E5 set, VIB bit clear) and their proj_import + proj_pack outputs (proj_fm4 then proj_fm6m).
 
@@ -182,17 +182,11 @@ for (const f of [7, 8, 9]) {
   const fun1 = b64(FIX.old[1].input);
   refuses(crafted(fun1, (b) => { b[168] = 200; }), "a FUN1 engine >= NENGINES");
 
-  const fun6 = b64(FIX.old[6].input);
-  refuses(crafted(fun6, (b) => { b[3346] = 17; }), "a FUN6 chain count > 16");
-  refuses(crafted(fun6, (b) => { b[3346] = 1; b[3350] = 4; }), "a FUN6 chain slot >= 4");
-  refuses(crafted(fun6, (b) => { b[3346] = 1; b[3351] = 0; }), "a FUN6 chain repeat 0");
-  refuses(crafted(fun6, (b) => { b[3346] = 1; b[3351] = 17; }), "a FUN6 chain repeat > 16");
-
   const fun7 = b64(FIX.legacy[7].input);
   const mot7 = 2780, step7 = 68 + 91 + 2;       // FUN7: np 91, no insert-order byte
-  const chain7 = 2744;                           // FUN7: 4 + 16 x {slot, repeat}
-  refuses(crafted(fun7, (b) => { b[chain7] = 1; b[chain7 + 4] = 9; b[chain7 + 5] = 200; }),
-    "a FUN7 chain row {slot 9, repeat 200}");
+  const chain7 = 2744;                           // FUN7: the old song's chain, 4 + 16 x {slot, repeat}: skipped
+  ok(convertProject(crafted(fun7, (b) => { b[chain7] = 1; b[chain7 + 4] = 9; b[chain7 + 5] = 200; }), digital),
+    "projconv skips a FUN7 chain row {slot 9, repeat 200}");
   refuses(crafted(fun7, (b) => { b[mot7] = 65; }), "a FUN7 motion count > 64");
   refuses(crafted(fun7, (b) => { b[mot7] = 1; b[mot7 + 6] = 200; }), "a FUN7 motion value > 127");
   refuses(crafted(fun7, (b) => { b[mot7] = 1; b[mot7 + 5] = 49; }), "a FUN7 MFX motion id");

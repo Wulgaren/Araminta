@@ -176,8 +176,6 @@ static void ui_power_on(void)
     memset(fx_master_tr, 0, sizeof fx_master_tr);
     fx_master_order_tr = 0;
     memset(&song, 0, sizeof song);
-    memset(&chain, 0, sizeof chain);
-    chain_defaults(&chain_config);
     memset(&ui, 0, sizeof ui);
     page_over = 0;                                /* (no layer's knobs; roll_settle's test page gone) */
     cin_left = cin_total = 0;                     /* (no count-in) */
@@ -811,9 +809,6 @@ static int test_save(void)
     bad += check("a pending PLAY cannot save a project", !project_used(0) && msg_is("STOP TO SAVE"));
     bad += check("a pending PLAY cannot save a user preset", up_store(0, "X") == 2 && !up_used(0));
     transport_req = 0;
-    chain.armed = 1;
-    bad += check("a pending SONG cannot save a user preset", up_store(0, "X") == 2 && !up_used(0));
-    chain.armed = 0;
     song.playing = 1;
     for (i = 0; i < NPAGES; i++)
         if (PAGES[i].graph == GR_SLOTS)
@@ -992,22 +987,20 @@ static int test_clear_selected_all(void)
     my_steps(&trk[0]);
     trk[0].p[P_E0]++;
     motion_set_lock(&trk[0], 0, P_REV, 70);
-    chain_config.count = 1;
-    chain_config.row[0] = chain_row_of(0, 1);
     uint32_t selected_before = track_sig(t), other_before = track_sig(&trk[0]);
     go_title("CLEAR"); frame();
     key_down(black(0)); frame(); key_up(black(0)); frame();   /* F#3 ALL for selected track */
     confirm_text(a, b);
     bad += check("CLEAR F#3 ALL asks once for the selected track", ui.confirm && str_eq(a, "CLEAR T2 ALL?"));
     press(B_OCTDN);
-    bad += check("cancel selected ALL preserves sound, pattern, automation and song", !ui.confirm &&
-                 track_sig(t) == selected_before && track_sig(&trk[0]) == other_before && chain_config.count == 1);
+    bad += check("cancel selected ALL preserves sound, pattern and automation", !ui.confirm &&
+                 track_sig(t) == selected_before && track_sig(&trk[0]) == other_before);
     frame();
     key_down(black(0)); frame(); key_up(black(0)); frame();
     press(B_OCTUP);
     bad += check("selected ALL initializes sound and clears pattern and automation only for T2", !ui.confirm &&
                  seq_is_empty(t) && !motion_count(t) && t->p[P_E0] == base_sound &&
-                 track_sig(&trk[0]) == other_before && song.sel == 1 && chain_config.count == 1);
+                 track_sig(&trk[0]) == other_before && song.sel == 1);
     bad += check("selected ALL puts the mix (LEVEL PAN PLAY) and the arp (MODE HOLD RATE) back too", !ui.confirm &&
                  t->p[P_LEVEL] == TP[P_LEVEL].def && t->p[P_PAN] == TP[P_PAN].def &&
                  t->p[P_MUTE] == TP[P_MUTE].def && t->p[P_AMODE] == TP[P_AMODE].def &&
@@ -1069,8 +1062,6 @@ static int test_clear_every_track_all(void)
         motion_set_lock(&trk[i], 0, P_REV, 50);
         before[i] = track_sig(&trk[i]);
     }
-    chain_config.count = 1;
-    chain_config.row[0] = chain_row_of(0, 1);
     pfx_lane[5] = PF_BIT(PF_LPF);                   /* the punch-in lane is every track's: ALL4 clears it too */
     go_title("CLEAR"); frame();
     key_down(black(1)); frame(); key_up(black(1)); frame();   /* G#3 ALL4 for every track */
@@ -1079,16 +1070,16 @@ static int test_clear_every_track_all(void)
     press(B_OCTDN);
     for (i = 0; i < NTRK; i++)
         ok &= track_sig(&trk[i]) == before[i];
-    bad += check("cancel every-track ALL preserves sound, patterns, automation, lane and song",
-                 ok && !ui.confirm && song.sel == 2 && chain_config.count == 1 && pfx_lane[5] == PF_BIT(PF_LPF));
+    bad += check("cancel every-track ALL preserves sound, patterns, automation and lane",
+                 ok && !ui.confirm && song.sel == 2 && pfx_lane[5] == PF_BIT(PF_LPF));
     frame();
     key_down(black(1)); frame(); key_up(black(1)); frame();
     press(B_OCTUP);
     for (ok = 1, i = 0; i < NTRK; i++)
         ok &= seq_is_empty(&trk[i]) && !motion_count(&trk[i]) && trk[i].p[P_E0] == base_sound[i] &&
               trk[i].p[P_QUANT] == QN_OFF && !trk[i].scl_stash_ok && !trk[i].nheld && !trk[i].arp_phys;
-    bad += check("every-track ALL initializes all sounds and clears all patterns, automation, lane and MAP, keeps song",
-                 ok && !ui.confirm && song.sel == 2 && chain_config.count == 1 && pfx_lane[5] == 0u);
+    bad += check("every-track ALL initializes all sounds and clears all patterns, automation, lane and MAP",
+                 ok && !ui.confirm && song.sel == 2 && pfx_lane[5] == 0u);
     for (ok = 1, i = 0; i < NTRK; i++)
         ok &= trk[i].p[P_ROOT] == TP[P_ROOT].def && trk[i].p[P_SCALE] == TP[P_SCALE].def &&
               trk[i].p[P_QUANT] == TP[P_QUANT].def && trk[i].p[P_TRANS] == TP[P_TRANS].def &&
@@ -2358,20 +2349,9 @@ static void screen_save(const char *dir, const char *name)
 }
 static void chain_screens(const char *dir)
 {
-    uint32_t k;
     ui_power_on();
     go_page(GR_SONG);
     screen_save(dir, "song-empty");
-    for (k = 0; k < 2u; k++) { my_steps(&trk[0]); project_save(k); }
-    chain_config.count = 3;
-    chain_config.row[0] = chain_row_of(0, 2);
-    chain_config.row[1] = chain_row_of(1, 4);
-    chain_config.row[2] = chain_row_of(0, 1);
-    ui.song_row = 1;
-    screen_save(dir, "song-ready");
-    chain_prepare(); events_block(32);
-    screen_save(dir, "song-playing");
-    seq_stop();
     /* WAVETABLE's EDIT graph: A's output on page 1, B's wave on page 2 (A while RATIO is hot) */
     ui_power_on();
     set_engine_of(TSEL, (uint32_t)ENGI_WT);
@@ -2388,234 +2368,6 @@ static void chain_screens(const char *dir)
     ui.force = 1;
     frame();
     screen_save(dir, "wt-edit-b-ratio");
-}
-
-static int test_chain(void)
-{
-    uint32_t i, k, period, last, n = 32u;
-    int bad = 0, ok;
-    step_t before[NTRK][NSTEP];
-    int16_t timing[NTRK][4], sounds[NTRK][P_COUNT];
-    ui_power_on();
-    bad += check("SONG empty: PLAY does not start", chain_prepare() == 1 && !transport_req);
-    for (k = 0; k < 2u; k++) {
-        for (i = 0; i < NTRK; i++) {
-            track_defaults_steps(&trk[i]);
-            trk[i].p[P_SLEN] = (int16_t)(2u + k);
-            trk[i].step[0] = (step_t){{(uint8_t)(60u + 5u * k), 0, 0, 0}, 1, ST_NOTE, 0, 96, 0, 0};
-        }
-        project_save(k);
-    }
-    for (i = 0; i < NTRK; i++) {
-        my_steps(&trk[i]);
-        trk[i].p[P_SLEN] = 9;
-        memcpy(before[i], trk[i].step, sizeof before[i]);
-        memcpy(timing[i], &trk[i].p[P_SLEN], sizeof timing[i]);
-        memcpy(sounds[i], trk[i].p, sizeof sounds[i]);
-    }
-    chain_config.count = 2;
-    chain_config.row[0] = chain_row_of(0, 2);
-    chain_config.row[1] = chain_row_of(1, 1);
-    project_save(2);
-    chain_defaults(&chain_config);
-    project_load(2);
-    bad += check("SONG rows saved and loaded with their project", chain_config.count == 2 &&
-        chain_config.row[0].repeat == 2 && !memcmp(&chain_config.row[1], &(chain_row_t){{1, 1, 1, 1}, 1}, sizeof(chain_row_t)));
-    song.rec = 3;
-    bad += check("SONG prepares while stopped, no starts over a pending start", chain_prepare() == 0 && chain_prepare() == 2);
-    events_block(n);
-    bad += check("SONG starts all tracks at their live step 0, recording paused", chain.running && song.playing &&
-        !song.rec && trk[0].seq_idx == 0 && step_note(&seq_steps(&trk[0])[0], 0) == 40 && trk[0].seq_notes[0] == 40);
-    period = div_samples((uint32_t)trk[0].p[P_SDIV]);
-    for (k = 0; k < 9u; k++) events_block(period);
-    bad += check("SONG first row repeats without a gap", chain.row == 0 && chain.remaining == 1 && trk[0].seq_idx == 0);
-    for (k = 0; k < 9u; k++) events_block(period);
-    ok = chain.row == 1 && chain.remaining == 1;
-    for (i = 0; i < NTRK; i++) {
-        ok &= trk[i].seq_idx == 0 && trk[i].p[P_SLEN] == 9 && step_note(&seq_steps(&trk[i])[0], 0) == 40;
-        for (k = 0; k < P_COUNT; k++)
-            if (k < P_SLEN || k > P_SGATE) ok &= trk[i].p[k] == sounds[i][k];
-    }
-    bad += check("SONG row change: four tracks together, sounds unchanged", ok);
-    go_seq_step();
-    turn(EN_K2, 1); press(B_EDIT); hold(B_REC); hold(B_SAVE);
-    bad += check("SONG playing: step edits, clears, recording and undo are blocked", !memcmp(trk[0].step, before[0], sizeof before[0]) && !ui.confirm);
-    for (k = 0; k < 9u; k++) events_block(period);
-    ok = !song.playing && !chain.running && song.rec == 3;
-    for (i = 0; i < NTRK; i++) ok &= !trk[i].seq_n && !memcmp(trk[i].step, before[i], sizeof before[i]) &&
-        !memcmp(&trk[i].p[P_SLEN], timing[i], sizeof timing[i]);
-    bad += check("SONG end: stops and restores editable patterns, timing and record arms", ok);
-    chain_config.row[0].repeat = 1;
-    chain_prepare(); events_block(n);
-    trk[0].seq_idx = (uint16_t)(trk[0].p[P_SLEN] - 1);
-    last = step_samples(&trk[0], div_samples((uint32_t)trk[0].p[P_SDIV]), trk[0].seq_idx);
-    trk[0].seq_pos = last - n + 19u;
-    events_block(n);
-    ok = chain.row == 1;
-    for (i = 0; i < NTRK; i++) ok &= trk[i].seq_pos == 19u && trk[i].seq_idx == 0;
-    bad += check("SONG transition preserves fractional block time on all tracks", ok);
-    transport_req = 2; events_block(n);
-    bad += check("SONG manual STOP restores the previous pattern", !chain.running && !song.playing && !memcmp(trk[0].step, before[0], sizeof before[0]));
-    chain_prepare(); events_block(n);
-    project_load(0);
-    bad += check("PROJECT load during SONG stops it before loading new timing", !chain.running && !song.playing &&
-        trk[0].p[P_SLEN] == 2 && step_note(&trk[0].step[0], 0) == 60 && !chain_config.count);
-    ui_power_on();
-    open_family(FAM_GLO);
-    for (k = 0; k < NPAGES && cur_page()->graph != GR_SONG; k++) open_family(FAM_GLO);
-    press(B_PLAY);
-    bad += check("SONG page (GLO's, 1.2) empty PLAY explains how to start", msg_is("ADD A SECTION") && !transport_req &&
-                 cur_page()->fam == FAM_GLO);
-    turn(EN_K3, 1);
-    bad += check("SONG PAT knob (K3) on + ADD adds the first section: every track on A, one repeat",
-                 chain_config.count == 1 && !memcmp(&chain_config.row[0], &(chain_row_t){{0, 0, 0, 0}, 1}, sizeof(chain_row_t)));
-    turn(EN_K1, 1); turn(EN_K3, 1); turn(EN_K3, 1); turn(EN_K4, 2);
-    bad += check("SONG section, pat and repeat knobs build a chain (the new section a copy, T1 B)",
-                 chain_config.count == 2 && ui.song_row == 1 && !ui.song_trk &&
-                 !memcmp(&chain_config.row[1], &(chain_row_t){{1, 0, 0, 0}, 3}, sizeof(chain_row_t)));
-    turn(EN_K2, 2); turn(EN_K3, 9);
-    bad += check("SONG K2 picks the lane (T3), K3 runs A..D then - (silent)", ui.song_trk == 2 &&
-                 !memcmp(&chain_config.row[1], &(chain_row_t){{1, 0, CHAIN_SILENT, 0}, 3}, sizeof(chain_row_t)));
-    turn(EN_K2, 9); turn(EN_K3, -2);
-    bad += check("SONG K2 stays in T1..T4, K3 back from - to C", ui.song_trk == 3 && chain_config.row[1].slot[3] == 0 &&
-                 chain_config.row[1].slot[2] == CHAIN_SILENT);
-    turn(EN_K3, 2);
-    bad += check("  .. on T4: C", chain_config.row[1].slot[3] == 2);
-    ui.song_trk = 1;
-    k = key_at(0, 3);                                /* B3: the white key place 3, slot B; held over an audio block */
-    fm1_in.notes |= 1u << k; host_notes |= 1u << k; frame(); events_block(32);
-    ok = kb_note[k] == KB_SILENT && song.grid == 3u;
-    fm1_in.notes &= ~(1u << k); frame(); events_block(32);
-    bad += check("SONG white key B (B3) sets the cell's slot, silently; its LED lit", ok && chain_config.row[1].slot[1] == 1 &&
-                 (key_leds(0) >> k & 1u));
-    k = key_at(0, 1);                                /* G3: not one of A..D, it plays */
-    fm1_in.notes |= 1u << k; host_notes |= 1u << k; frame(); events_block(32);
-    ok = kb_note[k] != KB_SILENT;
-    fm1_in.notes &= ~(1u << k); frame(); events_block(32);
-    bad += check("SONG: the other keys play as anywhere", ok && chain_config.row[1].slot[1] == 1);
-    turn(EN_K1, 1); tap_key(key_at(0, 4));           /* (C4 on + ADD: a copy of section 2, its T2 on C) */
-    bad += check("SONG white key C (C4) on + ADD adds a section, a copy with the cell on C", chain_config.count == 3 &&
-                 !memcmp(&chain_config.row[2], &(chain_row_t){{1, 2, CHAIN_SILENT, 2}, 3}, sizeof(chain_row_t)));
-    chain_config.count = 2; ui.song_row = 1; ui.song_trk = 0;
-    turn(EN_K4, 30);
-    project_save(0);
-    chain_config.count = 1;
-    chain_config.row[0] = chain_row_of(0, 1);
-    fm1_in.buttons |= (1u << panel.btn[B_OCTUP]) | (1u << panel.btn[B_OCTDN]);
-    host_pressed |= fm1_in.buttons; frame();
-    fm1_in.buttons = 0; frame();
-    bad += check("SONG OCT chord does not start playback or leave the page", !transport_req && !ui.home);
-    press(B_OCTUP);
-    bad += check("SONG OCT+ on release starts, pending start blocks SAVE", chain.armed && transport_req == 1);
-    project_save(3);
-    bad += check("SONG pending start cannot write a project", msg_is("STOP TO SAVE") && !project_used(3));
-    press(B_PLAY); events_block(32);
-    bad += check("SONG PLAY cancels a pending start", !chain.running && !chain.armed && !song.playing);
-    uint32_t old_count = chain_config.count;
-    ui.song_row = 0;
-    turn(EN_K4, 30);
-    bad += check("SONG K4 on a section: its repeats (at most 16), never the count", chain_config.count == old_count &&
-                 chain_config.row[0].repeat == 16);
-    for (k = chain_config.count; k < CHAIN_ROWS; k++) { turn(EN_K1, 1); turn(EN_K3, 1); }
-    bad += check("SONG append row stays bounded at 16", chain_config.count == CHAIN_ROWS && chain_valid(&chain_config));
-    go_title("CLEAR"); frame();
-    key_down(white(9)); frame(); key_up(white(9)); frame();   /* A4 SONG (SONG col) */
-    bad += check("CLEAR SONG requires explicit confirmation", ui.confirm == CF_CLEAR_SONG && chain_config.count == CHAIN_ROWS);
-    press(B_OCTDN);
-    bad += check("cancel preserves the full song", chain_config.count == CHAIN_ROWS);
-    frame();
-    key_down(white(9)); frame(); key_up(white(9)); frame();
-    press(B_OCTUP);
-    bad += check("confirmed CLEAR SONG keeps musical steps", !chain_config.count && !ui.song_row);
-    return bad;
-}
-
-/* SONG's timeline (ui_graph.c song_layout / song_follow / graph_song): widths by bars, the least width, + ADD's slot,
- * the view following the cursor and the playing row, the styles of a slot not saved and of + ADD */
-static int sg_seen(const song_lay_t *L, uint32_t r)  /* row r's block (r == n: + ADD's) wholly in the view */
-{
-    int32_t a = L->x[r], b = r < L->n ? L->x[r + 1u] - SG_GAP : L->x[r] + SG_ADDW;
-    return a >= sgv.off && b <= sgv.off + SG_W;
-}
-static uint16_t sg_px(int32_t x, int32_t y) { return swap16(host_screen[(uint32_t)(Y_GRAPH + y) * 240u + (uint32_t)x]); }
-static int test_song_timeline(void)
-{
-    song_lay_t L;
-    uint32_t k, r;
-    int bad = 0, ok;
-    int32_t w0, w1, w2, x;
-    ui_power_on();
-    trk[0].p[P_SDIV] = 2;                            /* 1/16 */
-    trk[0].p[P_SLEN] = 16; project_save(0);          /* A: 1 bar */
-    trk[0].p[P_SLEN] = 32; project_save(1);          /* B: 2 bars */
-    trk[0].p[P_SLEN] = 1; trk[0].p[P_SDIV] = 3; project_save(2);   /* C: one 1/32, 1/32 bar */
-    fm1_ms += 1000u;                                 /* (the slots read again) */
-    chain_config.count = 3;
-    chain_config.row[0] = chain_row_of(0, 1); chain_config.row[1] = chain_row_of(1, 2); chain_config.row[2] = chain_row_of(0, 1);
-    ui.song_row = 0;
-    go_page(GR_SONG); frame();
-    song_layout(&L);
-    w0 = L.x[1] - L.x[0]; w1 = L.x[2] - L.x[1]; w2 = L.x[3] - L.x[2];
-    bad += check("SONG timeline: 1 + 4 + 1 bars fitted, the widths by bars, + ADD's slot at the end",
-                 L.fit && L.add && L.u0[3] == 6u * SG_BARU && L.x[3] == SG_W - SG_ADDW && L.x[4] == SG_W &&
-                 6 * w1 >= 4 * (SG_W - SG_ADDW) - 6 && 6 * w1 <= 4 * (SG_W - SG_ADDW) + 6 && w0 - w2 <= 1 && w2 - w0 <= 1);
-    chain_config.row[1] = chain_row_of(2, 1);       /* the 1/32 bar between two of 1 bar x 16 */
-    chain_config.row[0].repeat = chain_config.row[2].repeat = 16;
-    song_layout(&L);
-    w0 = L.x[1] - L.x[0]; w1 = L.x[2] - L.x[1];
-    bad += check("SONG timeline: a block far shorter than the rest keeps the least width (its letter)",
-                 L.fit && w1 >= SG_MINW && w1 <= SG_MINW + 1 && L.x[3] == SG_W - SG_ADDW && w0 > 80);
-    chain_config.count = CHAIN_ROWS;                 /* 16 rows of 2 bars x 16: 512 bars, scrolled */
-    for (k = 0; k < CHAIN_ROWS; k++) chain_config.row[k] = chain_row_of(1, 16);
-    song_layout(&L);
-    bad += check("SONG timeline: a long song scrolls (6 px a bar), no + ADD at 16 rows",
-                 !L.fit && !L.add && L.x[1] - L.x[0] == 32 * SG_BAR && L.x[L.n + 1u] == L.x[L.n]);
-    ok = 1;
-    for (r = 0; r < CHAIN_ROWS; r += 3u) {
-        ui.song_row = (uint8_t)r; frame();
-        ok &= sg_seen(&L, r);
-    }
-    ui.song_row = 0; frame();
-    ok &= sgv.off == 0 && (ui_prefs & PREF_ANIM_OFF);
-    bad += check("SONG timeline: ANIM always OFF, the cursor's block in view at once, every row", ok);
-    turn(EN_K1, 15);                                 /* (KNOB 1: the last row) */
-    ok = ui.song_row == 15u && sg_seen(&L, 15) && sgv.off == L.x[L.n + 1u] - SG_W;   /* snap, no glide */
-    bad += check("SONG timeline: the view snaps to the cursor's block (no glide)", ok);
-    chain_config.count = 12;                         /* + ADD's slot followed too */
-    song_layout(&L);
-    ui.song_row = 12; frames(800);
-    bad += check("SONG timeline: the cursor on + ADD (after 12 rows): its slot in view", L.add && sg_seen(&L, 12));
-    /* playing: the playing row followed, the cursor after it moves */
-    for (k = 0; k < 12u; k++) chain_config.row[k] = chain_row_of(0, 16);  /* 16 bars each (A saved): scrolled */
-    song_layout(&L);
-    ui.song_row = 0; frames(800);
-    chain_prepare(); events_block(32);
-    for (k = 0; k < 4000u && chain.running && chain.row < 9u; k++) events_block(div_samples(2));
-    frames(800);
-    bad += check("SONG timeline: playing row 10 far from the cursor (row 1): the playing block in view",
-                 chain.running && chain.row == 9u && ui.song_row == 0u && sg_seen(&L, 9) && !sg_seen(&L, 0) &&
-                 song_playx(&L) >= L.x[9] && song_playx(&L) < L.x[10]);
-    turn(EN_K1, 1); frames(800);
-    bad += check("SONG timeline: the cursor moved while playing: its block in view", ui.song_row == 1u && sg_seen(&L, 1));
-    seq_stop(); chain_stop(); frames(100);
-    /* styles: a slot not saved outlined (DIM), the selected one filled (THEME), the others RAISE; + ADD dashed */
-    chain_config.count = 3;
-    chain_config.row[0] = chain_row_of(0, 1); chain_config.row[1] = chain_row_of(3, 1); chain_config.row[2] = chain_row_of(0, 1);
-    ui.song_row = 0; fm1_ms += 1000u; go_page(GR_SONG); frames(100);
-    song_layout(&L);
-    x = SG_X0 + L.x[1] + 4;
-    ok = sg_px(SG_X0 + L.x[0] + 4, SG_Y + SG_LH - 2) == T_THEME && sg_px(SG_X0 + L.x[2] + 4, SG_Y + SG_LH - 2) == T_RAISE;
-    ok &= sg_px(x, SG_Y) == T_DIM && sg_px(x, SG_Y + SG_LH - 3) == T_SURF && sg_px(SG_X0 + L.x[1], SG_Y + 3) == T_DIM;
-    bad += check("SONG timeline: selected THEME, others RAISE, a slot not saved only outlined (DIM)", ok);
-    x = SG_X0 + L.x[3];
-    bad += check("SONG timeline: + ADD's slot dashed (DIM), THEME when selected",
-                 sg_px(x, SG_Y) == T_DIM && sg_px(x + 1, SG_Y) == T_DIM && sg_px(x + 2, SG_Y) == T_SURF &&
-                 sg_px(x + 4, SG_Y) == T_DIM && sg_px(x + 4, SG_Y + 3) == T_SURF);
-    ui.song_row = 3; frames(100);
-    bad += check("SONG timeline: + ADD selected", sg_px(x, SG_Y) == T_THEME && sg_px(x + 2, SG_Y) == T_SURF);
-    chain_defaults(&chain_config);
-    ui.song_row = 0;
-    return bad;
 }
 
 /* Product controls are exercised through the actual button/encoder handlers
@@ -2880,16 +2632,6 @@ static int test_page_cycles(void)
         ok = step_nudge(&TSEL->step[6]) == 0;
         bad += check("  OCT- on the NUDGE row: back to 0", ok);
     }
-    memcpy(ref, TSEL->step, sizeof ref);
-    chain.running = 1;
-    go_auto_top(); frame();
-    auto_pick(EVC(EVK_CHANCE, 6));
-    turn(EN_K4, 5);
-    ok = steps_but(TSEL, ref, 0xFFu, 0) && msg_is("STOP TO EDIT");
-    press(B_EDIT);
-    ok &= cur_page()->fam == FAM_EDIT;
-    chain.running = 0;
-    bad += check("  while a song plays: KNOB 4 says STOP TO EDIT; EDIT opens the EDIT page", ok);
     return bad;
 }
 
@@ -2989,9 +2731,6 @@ static int test_product_ux(void)
     btn_up(B_SEQ); frame();
     bad += check("SEQ hold on HOME: no peek; release opens STEP",
                  ok && str_eq(cur_page()->title, "STEP") && !ui.lock && !ui.home);
-    go_page(GR_SONG);
-    song.rec = 1; chain.armed = 1; press(B_REC);
-    bad += check("REC cannot write borrowed patterns while SONG is armed", song.rec == 1 && msg_is("STOP TO RECORD"));
     ui_power_on(); open_family(FAM_EDIT);
     ok = 1;
     for (i = 0; i < 8u; i++) { open_family(FAM_EDIT); ok &= page_visible(ui.page) && !(cur_page()->id[0] >= P_FM1_ATK && cur_page()->id[0] <= P_FM4_LEVEL); }
@@ -3979,21 +3718,13 @@ static int test_bughunt_ui(void)
         ok &= song.sel == 1u;
         bad += check("ALGORITHM ignored while SCL armed (no map); after release, T2", ok);
     }
-    /* 6: CLEAR map: each key its own ready check; nothing to do says so (not STOP TO EDIT) */
+    /* 6: CLEAR map: the PAT card's ready check; nothing to do says so (not STOP TO EDIT) */
     ui_power_on();
     go_title("CLEAR"); frame();
-    chain_defaults(&chain_config);                      /* no song rows */
-    key_down(white(8)); frame(); key_up(white(8)); frame();   /* G4 SEC */
-    ok = !ui.confirm && msg_is("NOTHING TO DEL") && text_w(&AF_S, ui.msg) <= 236 - 106;   /* (fits the header) */
-    key_down(white(9)); frame(); key_up(white(9)); frame();   /* A4 SONG */
-    ok &= !ui.confirm && msg_is("NOTHING TO CLEAR");
     track_defaults_steps(TSEL);
-    chain_config.count = 1; chain_config.row[0] = chain_row_of(0, 1);
     key_down(white(0)); frame(); key_up(white(0)); frame();   /* F3 PAT empty */
-    ok &= !ui.confirm && msg_is("NOTHING TO CLEAR");
-    key_down(white(9)); frame(); key_up(white(9)); frame();
-    bad += check("CLEAR: DELETE SEC / CLEAR SONG / CLEAR PAT with nothing there: NOTHING TO ..; a song: its dialog",
-                 ok && ui.confirm == CF_CLEAR_SONG);
+    ok = !ui.confirm && msg_is("NOTHING TO CLEAR");
+    bad += check("CLEAR PAT with nothing there: NOTHING TO CLEAR", ok);
     /* 7: REC while a family button is held still arms (combo); hold alone opens no map */
     ok = 1;
     {
@@ -6439,11 +6170,7 @@ static int test_seq_tools(void)
               msg_is("KICK MUTED");
         tl_key(7);
         ok &= !(drum_mute[song.sel % NPART] & 1u) && msg_is("KICK ON");
-        chain.running = 1;
-        tl_key(7);
-        ok &= (drum_mute[song.sel % NPART] & 1u) && msg_is("KICK MUTED") && !memcmp(TSEL->step, kept, sizeof kept);
-        chain.running = 0;
-        bad += check("  F4 MUTE toggles the selected lane (each drum on its own); a song playing still mutes", ok);
+        bad += check("  F4 MUTE toggles the selected lane (each drum on its own)", ok);
     }
     {
         step_t kept[NSTEP];
@@ -6461,13 +6188,6 @@ static int test_seq_tools(void)
     go_seq_step(); frame();
     ok &= !ui.lock && str_eq(cur_page()->title, "STEP");
     bad += check("  no double-tap SEQ lock; Step section has no sticky map", ok);
-    chain.running = 1;
-    go_title("SEQ TOOLS"); frame();
-    memcpy(ref, TSEL->step, sizeof ref);
-    tl_key(4);
-    ok = msg_is("STOP TO EDIT") && !memcmp(TSEL->step, ref, sizeof ref);
-    chain.running = 0;
-    bad += check("  while a song plays: STOP TO EDIT", ok);
     return bad;
 }
 
@@ -7772,7 +7492,6 @@ static void head_state(uint32_t s)
     song.playing = s == HS_PLAY_REC || s == HS_SONG || s == HS_BEAT2 || s == HS_OCT;
     song.rec = s == HS_PLAY_REC || s == HS_COUNTIN ? 1u << song.sel : s == HS_REC_OTHER ? 1u << ((song.sel + 1u) % NTRK) : 0u;
     clk_pos = 0; clk_step = s == HS_BEAT2 ? 4u : 8u;    /* (the 2nd beat: the metronome mirrored; else the 3rd) */
-    if (s == HS_SONG) { chain.running = 1; chain.row = 2; }
     if (s == HS_MSG) ui_message("SAVED 03 BASS");
     if (s == HS_MSG2) ui_say("LOADED ", "07 A VERY LONG PATTERN NAME");
     if (s == HS_OCT) song.octave = 2;
@@ -7789,7 +7508,7 @@ static void head_state(uint32_t s)
 }
 static void head_clear(void)
 {
-    chain.running = 0; ui.msg_t = 0; song.octave = 0; usb.config = 0; song.playing = 0; song.rec = 0; ui.bpm_t = 0;
+    ui.msg_t = 0; song.octave = 0; usb.config = 0; song.playing = 0; song.rec = 0; ui.bpm_t = 0;
     ui_prefs &= ~PREF_BPM_LOCK; ui.layer = ui.lock = 0; cin_total = cin_left = 0; song.batt_raw = 600;
 }
 static int test_head_centres(void)
@@ -7879,235 +7598,8 @@ static int test_head_metronome(void)
     return bad;
 }
 
-/* SONG lanes (1.2, song_chain.c): a section names a slot per track ("-": silent). Every slot plays the track's live
- * steps, LEN / DIV, QUANTIZE and automation; "-" plays nothing and releases; the section's length is its clock track's
- * loop (the first lane not silent; every lane silent: a 4/4 bar); all four restart together; STOP restores */
-static uint32_t lanes_until(uint32_t row, uint32_t max)   /* blocks of 32 until the section changes (or the song ends) */
-{
-    uint32_t n = 0;
-    while (n < max && chain.running && chain.row == row) {
-        events_block(32);
-        n++;
-    }
-    return n;
-}
-static int lanes_near(uint32_t blocks, uint32_t samples) { return blocks * 32u + 32u >= samples && blocks * 32u <= samples + 32u; }   /* (to a block) */
-static int test_song_lanes(void)
-{
-    int bad = 0, ok;
-    uint32_t n = 0, k, i, rev[NTRK];
-    ui_power_on();
-    for (k = 0; k < NTRK; k++) rev[k] = (uint32_t)trk[k].p[P_REV];
-    for (k = 0; k < NTRK; k++) {                      /* the working patterns: notes 48 + k, LEN 3 of 1/16, no automation */
-        track_t *t = &trk[k];
-        motion_clear(t);
-        for (i = 0; i < 16u; i++) {
-            step_set_note(&t->step[i], 0, (uint8_t)(48u + k));
-            t->step[i].n = 1;
-            t->step[i].time = ST_NOTE;
-        }
-        t->p[P_SLEN] = 3;
-        t->p[P_SDIV] = 2;
-        t->p[P_SQNT] = 1;
-    }
-    chain_config.count = 4;
-    chain_config.row[0] = (chain_row_t){{0, 1, CHAIN_SILENT, 1}, 1};
-    chain_config.row[1] = (chain_row_t){{CHAIN_SILENT, 1, 0, CHAIN_SILENT}, 2};
-    chain_config.row[2] = (chain_row_t){{CHAIN_SILENT, CHAIN_SILENT, CHAIN_SILENT, CHAIN_SILENT}, 1};
-    chain_config.row[3] = (chain_row_t){{1, 0, 1, 0}, 1};
-    bad += check("SONG lanes prepare", chain_prepare() == 0);
-    events_block(32);
-    ok = chain.running && chain.row == 0u && chain.clk == 0u;
-    ok &= step_note(&seq_steps(&trk[0])[0], 0) == 48 && step_note(&seq_steps(&trk[1])[0], 0) == 49 && step_note(&seq_steps(&trk[3])[0], 0) == 51;
-    ok &= seq_steps(&trk[2]) == chain_silent && !trk[2].seq_n && trk[0].seq_n == 1 && trk[0].seq_notes[0] == 48;
-    ok &= trk[0].p[P_SLEN] == 3 && trk[1].p[P_SLEN] == 3 && trk[3].p[P_SLEN] == 3 && trk[1].seq_notes[0] == 49;
-    bad += check("SONG lanes: each playing track its live steps and LEN (T1, T2, T4 play; T3 \"-\")", ok);
-    n = lanes_until(0, 4000);
-    bad += check("  section 1 lasts T1's live loop (3 x 1/16)", chain.row == 1u && lanes_near(n, 3u * div_samples(2)));
-    ok = chain.clk == 1u && !trk[0].seq_n && !trk[3].seq_n && trk[2].seq_notes[0] == 50 && trk[1].seq_notes[0] == 49;
-    for (k = 0; k < NTRK; k++) ok &= trk[k].seq_idx == 0u;
-    ok &= trk[2].p[P_REV] == (int16_t)rev[2] && trk[2].p[P_SLEN] == 3 && trk[2].p[P_SQNT] == 1;
-    bad += check("SONG lanes: T1 \"-\" releases its note; all four from step 1 together; T3 back to its live values", ok);
-    ok = 1;
-    n = 0;
-    while (n < 8000u && chain.running && chain.row == 1u) {
-        events_block(32);
-        n++;
-        ok &= chain.row != 1u || (!trk[0].seq_n && !trk[3].seq_n);
-    }
-    bad += check("SONG lanes: T1 silent: the section counts T2's live loop (3 x 1/16) x 2, the silent lanes stay silent",
-                 ok && chain.row == 2u && lanes_near(n, 6u * div_samples(2)));
-    ok = chain.clk == 0u && trk[2].p[P_REV] == (int16_t)rev[2];
-    n = 0;
-    while (n < 8000u && chain.running && chain.row == 2u) {
-        events_block(32);
-        n++;
-        for (k = 0; k < NTRK; k++) ok &= chain.row != 2u || !trk[k].seq_n;   /* (the block it ends in plays the next) */
-    }
-    bad += check("SONG lanes: every lane silent: nothing plays for a 4/4 bar (16 x 1/16); T3's automation back",
-                 ok && chain.row == 3u && lanes_near(n, 16u * div_samples(2)));
-    ok = trk[0].seq_notes[0] == 48 && trk[1].seq_notes[0] == 49 && trk[2].seq_notes[0] == 50 && trk[3].seq_notes[0] == 51;
-    ok &= trk[0].p[P_SLEN] == 3 && trk[1].p[P_SLEN] == 3 && trk[2].p[P_SDIV] == 2 && trk[2].p[P_SQNT] && trk[3].p[P_SLEN] == 3;
-    bad += check("SONG lanes: every lane plays the live tracks with their LEN DIV and QUANTIZE", ok);
-    n = lanes_until(3, 8000);
-    ok = !chain.running && !song.playing && lanes_near(n + 1u, 3u * div_samples(2));
-    for (k = 0; k < NTRK; k++)
-        ok &= trk[k].p[P_SLEN] == 3 && trk[k].p[P_SDIV] == 2 && trk[k].p[P_SQNT] == 1 && step_note(&trk[k].step[0], 0) == 48u + k &&
-              trk[k].p[P_REV] == (int16_t)rev[k] && !trk[k].seq_n;
-    bad += check("SONG lanes: the end stops; the working patterns, LEN DIV and QUANTIZE back", ok);
-    chain_config.count = 1;
-    chain_config.row[0] = (chain_row_t){{CHAIN_SILENT, 2, CHAIN_SILENT, CHAIN_SILENT}, 1};
-    ok = chain_prepare() == 0 && chain.armed;
-    events_block(32);
-    ok &= chain.running && seq_steps(&trk[1]) == trk[1].step && seq_steps(&trk[0]) == chain_silent;
-    seq_stop();
-    bad += check("SONG lanes: a lane on any slot plays the live track; \"-\" plays nothing", ok);
-    chain_config.row[0].slot[0] = 5;
-    bad += check("SONG lanes: a slot past \"-\" is no section", !chain_valid(&chain_config));
-    chain_defaults(&chain_config);
-    return bad;
-}
-
-/* SONG's lanes drawn (ui_graph.c graph_song): a run of one slot merges into one block (no gap at the boundary), "-" is a
- * gap, the cell selected is THEME (only its section), the playhead crosses all four lanes */
-static int test_song_lanes_drawn(void)
-{
-    song_lay_t L;
-    int bad = 0, ok;
-    int32_t xb, y0, y1, y2;
-    uint32_t k;
-    ui_power_on();
-    trk[0].p[P_SLEN] = 16; trk[0].p[P_SDIV] = 2;
-    project_save(0); project_save(1);
-    fm1_ms += 1000u;
-    chain_config.count = 3;
-    chain_config.row[0] = (chain_row_t){{0, 0, CHAIN_SILENT, 1}, 1};
-    chain_config.row[1] = (chain_row_t){{0, 1, CHAIN_SILENT, 1}, 1};
-    chain_config.row[2] = (chain_row_t){{1, 1, 0, CHAIN_SILENT}, 1};
-    ui.song_row = 1; ui.song_trk = 0;
-    ui_prefs |= PREF_ANIM_OFF;
-    go_page(GR_SONG); frames(100);
-    song_layout(&L);
-    xb = SG_X0 + L.x[1] - 1;                         /* the boundary between sections 1 and 2 */
-    y0 = SG_LY(0) + SG_LH - 1; y1 = SG_LY(1) + SG_LH - 1; y2 = SG_LY(2) + SG_LH - 1;   /* (under the letters) */
-    ok = sg_px(xb, SG_LY(3) + SG_LH - 1) == T_RAISE;  /* T4: B B -: one block over the boundary */
-    ok &= sg_px(xb, y1) != T_RAISE && sg_px(xb, y1) != T_THEME;   /* T2: A then B: two blocks, the gap */
-    ok &= sg_px(SG_X0 + L.x[0] + 4, y2) != T_RAISE && sg_px(SG_X0 + L.x[0] + 4, y2) != T_THEME;   /* T3 "-": nothing */
-    bad += check("SONG lanes drawn: a run of one slot one block, another slot a new one, \"-\" a gap", ok);
-    ok = sg_px(SG_X0 + L.x[1] + 2, y0) == T_THEME && sg_px(SG_X0 + L.x[0] + 2, y0) == T_RAISE && sg_px(xb, y0) == T_RAISE;
-    bad += check("SONG lanes drawn: the cell (section 2, T1) THEME, the rest of its block RAISE", ok);
-    ui.song_trk = 2; ui.song_row = 0; frames(100);
-    ok = sg_px(SG_X0 + L.x[0] + 4, SG_LY(2)) == T_THEME && sg_px(SG_X0 + L.x[0], SG_LY(2) + 4) == T_THEME &&
-         sg_px(SG_X0 + L.x[0] + 4, SG_LY(2) + 4) != T_THEME;
-    bad += check("SONG lanes drawn: the cursor on a \"-\" cell: its outline only", ok);
-    chain_prepare(); events_block(32);
-    for (k = 0; k < 600u; k++) events_block(32);
-    ui.song_row = 2; frames(50);
-    ok = 1;
-    {
-        int32_t sp = SG_X0 + song_playx(&L) - sgv.off;
-        for (k = 0; k < NTRK; k++) ok &= sg_px(sp, SG_LY(k) + 1) == T_ACCENT;
-        ok &= sp > SG_X0 + 4 && sg_px(sp, SG_Y + SG_H) == T_ACCENT && sg_px(sp, SG_RY + 3) == T_ACCENT;
-    }
-    bad += check("SONG lanes drawn: the playhead crosses the four lanes to the ruler (ACCENT)", ok);
-    seq_stop(); frames(50);
-    ui_prefs &= ~PREF_ANIM_OFF;
-    chain_defaults(&chain_config);
-    ui.song_row = ui.song_trk = 0;
-    return bad;
-}
-
-/* SONG's pictures (project.c proj_density, ui_graph.c sg_picture): a slot's picture is that track's steps there (a
- * cell a step at LEN 16: rest 0, tie 1, note or hit 2, accent 3; at LEN 32 two steps a cell, their mean rounded up),
- * the other tracks' their own; drawn in its lane as bars that high (THEME on RAISE, INK in the cell selected), REPS
- * passes notched; a slot saved again is read again. (The panel's text in its bands: tests/ui_render.c song_bands) */
-static uint32_t sg_bar(int32_t x, int32_t k)          /* lane k's bar height at column x (THEME or INK pixels) */
-{
-    uint32_t n = 0;
-    int32_t y;
-    for (y = SG_LY(k) + SG_PAD; y < SG_LY(k) + SG_PAD + SG_PH; y++)
-        n += sg_px(x, y) == T_THEME || sg_px(x, y) == T_INK;
-    return n;
-}
-static int test_song_pictures(void)
-{
-    song_lay_t L;
-    int bad = 0, ok;
-    uint32_t i, d, want, lv[16] = {0};
-    int32_t sx, wt;
-    ui_power_on();
-    for (i = 0; i < NTRK; i++) {                     /* every track empty, 1/16, LEN 16 */
-        memset(trk[i].step, 0, sizeof trk[i].step);
-        for (d = 0; d < NSTEP; d++) trk[i].step[d].time = ST_REST;
-        trk[i].p[P_SLEN] = 16; trk[i].p[P_SDIV] = 2;
-    }
-    trk[2].step[5] = (step_t){{60}, 1, ST_NOTE, SF_ACCENT, 100, 0, 0, 0};   /* T3: an accent, its tie, a note, a hit */
-    trk[2].step[6].time = ST_TIE;
-    trk[2].step[8] = (step_t){{62}, 1, ST_NOTE, 0, 100, 0, 0, 0};
-    trk[2].step[12] = (step_t){{0}, 0, ST_NOTE, 0, 100, 1, 0, 0};
-    trk[2].step[14] = (step_t){{64}, 1, ST_NOTE, 0, 100, 0, 0, 101};      /* (CHANCE 0: silent, none) */
-    trk[0].step[0] = (step_t){{40}, 1, ST_NOTE, 0, 100, 0, 0, 0};         /* T1: step 1 only */
-    project_save(1);
-    fm1_ms += 1000u;
-    chain_config.count = 1;
-    chain_config.row[0] = (chain_row_t){{CHAIN_SILENT, CHAIN_SILENT, 1, CHAIN_SILENT}, 1};   /* T3 alone: it clocks */
-    ui.song_row = 0; ui.song_trk = 0;
-    ui_prefs |= PREF_ANIM_OFF;
-    go_page(GR_SONG); frames(100);
-    lv[5] = 3; lv[6] = 1; lv[8] = 2; lv[12] = 2;
-    for (want = 0, i = 0; i < 16u; i++) want |= lv[i] << (2u * i);
-    ok = graph_pcell[1][2] == 16u && graph_pden[1][2] == want && graph_pden[1][0] == 2u && !graph_pden[1][1] &&
-         !graph_pden[1][3];
-    bad += check("SONG pictures: a slot's picture is that track's steps (rest 0, tie 1, note / hit 2, accent 3), "
-                 "the others their own", ok);
-    song_layout(&L);
-    sx = SG_X0 + L.x[0]; wt = L.x[1] - L.x[0] - SG_GAP;
-    ok = 1;
-    for (i = 4; i < 16u; i++) {                      /* (cells 0..3 hold the letter) */
-        int32_t x = sx + (int32_t)((2u * i + 1u) * (uint32_t)wt / 32u);
-        ok &= sg_bar(x, 2) == lv[i] * SG_PH / 3u && sg_px(x, SG_LY(2) + SG_LH - 2) == T_RAISE;
-    }
-    bad += check("SONG pictures: drawn in the lane, a bar a cell as high as its level (THEME on RAISE)", ok);
-    ui.song_trk = 2; frames(100);                     /* the cell selected: INK bars on THEME */
-    ok = 1;
-    for (i = 4; i < 16u; i++) {
-        int32_t x = sx + (int32_t)((2u * i + 1u) * (uint32_t)wt / 32u), y;
-        uint32_t n = 0;
-        for (y = SG_LY(2) + SG_PAD; y < SG_LY(2) + SG_PAD + SG_PH; y++) n += sg_px(x, y) == T_INK;
-        ok &= n == lv[i] * SG_PH / 3u && sg_px(x, SG_LY(2) + SG_LH - 2) == T_THEME;
-    }
-    bad += check("SONG pictures: in the cell selected INK bars on THEME", ok);
-    chain_config.row[0].repeat = 2;                  /* x2: the pattern twice, a notch between */
-    ui.song_trk = 0; frames(100);
-    song_layout(&L);
-    sx = SG_X0 + L.x[0]; wt = L.x[1] - L.x[0] - SG_GAP;
-    ok = sg_bar(sx + wt / 2 + (int32_t)(5u * (uint32_t)wt / 32u + (uint32_t)wt / 64u), 2) == SG_PH &&
-         sg_px(sx + wt / 2, SG_LY(2) + SG_PAD + 1) == T_SURF && sg_px(sx + wt / 2, SG_LY(2) + 1) == T_RAISE;
-    bad += check("SONG pictures: REPS 2 draws the pattern twice, notched between (the block whole)", ok);
-    trk[2].p[P_SLEN] = 32;                           /* LEN 32: two steps a cell, the mean rounded up */
-    memset(trk[2].step, 0, sizeof trk[2].step);
-    for (d = 0; d < NSTEP; d++) trk[2].step[d].time = ST_REST;
-    trk[2].step[0].time = trk[2].step[1].time = ST_NOTE; trk[2].step[0].n = trk[2].step[1].n = 1;   /* 2+2: 2 */
-    trk[2].step[2].time = ST_NOTE; trk[2].step[2].n = 1;                                             /* 2+0: 1 */
-    trk[2].step[4].time = ST_NOTE; trk[2].step[4].n = 1; step_set_fl(&trk[2].step[4], SF_ACCENT);         /* 3+0: 2 */
-    trk[2].step[6].time = ST_NOTE; trk[2].step[6].hit = 2; trk[2].step[6].acc = 2;                 /* 3+1: 2 */
-    trk[2].step[7].time = ST_TIE;
-    project_save(1);
-    fm1_ms += 1000u; frames(100);
-    bad += check("SONG pictures: LEN 32, two steps a cell (their mean rounded up); saved again: read again",
-                 graph_pcell[1][2] == 16u && graph_pden[1][2] == (2u | 1u << 2 | 2u << 4 | 2u << 6));
-    trk[2].p[P_SLEN] = 5;
-    project_save(1);
-    fm1_ms += 1000u; frames(100);
-    bad += check("SONG pictures: LEN 5, a cell a step", graph_pcell[1][2] == 5u && graph_pden[1][2] == (2u | 2u << 2 | 2u << 4 | 3u << 8));
-    ui_prefs &= ~PREF_ANIM_OFF;
-    chain_defaults(&chain_config);
-    ui.song_row = ui.song_trk = 0;
-    return bad;
-}
-
 /* the header's slot letter (ui_draw.c head_slot): the PROJECT slot of the selected track's pattern; "A*" edited since;
- * none at power-on; a song playing: its section's slot ("-" silent); a message hides it */
+ * none at power-on; a message hides it */
 static uint32_t head_ink_cols(int32_t x0, int32_t x1)  /* header columns x0..x1 with anything not BG */
 {
     uint32_t n = 0;
@@ -8149,18 +7641,10 @@ static int test_head_slot(void)
     motion_clear(&trk[0]); motion_set_enabled(&trk[0], 0);
     bad += check("header: a load of B \"B\", a save to A \"A\"; LEN and automation edits mark it, undone clear it",
                  ok && head_is("A"));
-    chain_config.count = 1;
-    chain_config.row[0] = (chain_row_t){{1, CHAIN_SILENT, 0, 0}, 4};
-    chain_prepare(); events_block(32); frames(50);
-    ok = chain.running && head_is("B");
-    song.sel = 1; ok &= head_is("-");
-    song.sel = 0;
     ui_message("SAVED"); frames(20);
-    ok &= !head_ink_cols(23, 32);
-    seq_stop(); ui.msg_t = 0; frames(50);
-    bad += check("header: a song playing: its section's slot (\"1 B\", T2 \"-\"); a message hides it; STOP: \"A\"", ok &&
-                 head_is("A"));
-    chain_defaults(&chain_config);
+    ok = !head_ink_cols(23, 32);
+    ui.msg_t = 0; frames(50);
+    bad += check("header: a message hides the slot", ok && head_is("A"));
     return bad;
 }
 
@@ -10098,11 +9582,6 @@ int main(void)
     bad += test_menu_tabs();
     bad += test_menu_project_rows();
     bad += test_information();
-    bad += test_chain();
-    bad += test_song_timeline();
-    bad += test_song_lanes();
-    bad += test_song_lanes_drawn();
-    bad += test_song_pictures();
     bad += test_head_slot();
     bad += test_product_ux();
     bad += test_page_cycles();

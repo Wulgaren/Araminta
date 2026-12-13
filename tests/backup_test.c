@@ -72,8 +72,6 @@ static void reset(void)
     memset(nor, 0xFF, sizeof nor);
     memset(&song, 0, sizeof song);
     memset(trk, 0, sizeof trk);
-    memset(&chain, 0, sizeof chain);
-    chain_defaults(&chain_config);
     proj_slot_used = 0;
     memset(proj_slot_sum, 0, sizeof proj_slot_sum);
     memset(up_bank, 0, sizeof up_bank);
@@ -190,7 +188,6 @@ static void power_cycle(void)
     memset(&ui, 0, sizeof ui);
     proj_name[0] = 0;
     song.playing = 0;
-    chain_defaults(&chain_config);
     host_tracks_init();
     for (k = 0; k < NTRK; k++)
         trk[k].eng_req = trk[k].engine = (uint8_t)TRK_DEF[k][0];

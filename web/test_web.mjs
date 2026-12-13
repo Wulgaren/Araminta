@@ -161,11 +161,11 @@ async function editorMock() {
   ok(E.CMD.SONG === 33 && E.CMD.UI_STATE === 34 && E.CMD.FAV_SET === 38, "editor: preferences preserve the existing SONG command");
   const baseInfo = [116,101,115,116,0, 0, 69, 27, 64, 61, 4];
   const untagged = E.parse[E.CMD.INFO]([...baseInfo, 15]);
-  ok(!untagged.chainRows && !untagged.uiCaps, "editor: an untagged PR capability cannot masquerade as SONG or preferences");
-  const oldSong = E.parse[E.CMD.INFO]([...baseInfo, 16]);
-  ok(oldSong.chainRows === 16 && !oldSong.uiCaps, "editor: existing SONG firmware remains compatible without preference probes");
+  ok(!untagged.uiCaps, "editor: an untagged PR capability cannot masquerade as preferences");
+  const tagOnly = E.parse[E.CMD.INFO]([...baseInfo, 16]);
+  ok(!tagOnly.uiCaps, "editor: the SONG byte alone is no preference capability");
   const tagged = E.parse[E.CMD.INFO]([...baseInfo, 16, 0x55, 1, 11]);
-  ok(tagged.chainRows === 16 && tagged.uiCaps === 11, "editor: tagged preference extension advertises its supported controls");
+  ok(tagged.uiCaps === 11, "editor: tagged preference extension advertises its supported controls");
   const pending = E.parse[E.CMD.FAV_SET]([4, 0, 0, 64, 1]);
   ok(pending.rc === 4 && pending.on && pending.engine === 0, "editor: queued favorite response is applied while waiting for STOP");
   const names = [];
@@ -1301,7 +1301,7 @@ async function editorFm6Bank() {
   [...m.access.inputs.values()][0].onmidimessage = (e) => link.receive(e.data);
   const rq = (x, o) => link.request(x, o);
   const info = E.parse[C.INFO](await rq(E.req.info()));
-  ok(info.fm6Bank === 128 && info.songLanes === 4 && info.fm6.caps === 3, "FM6 bank: INFO 56 01 00 01 (128) after the SONG lanes tag");
+  ok(info.fm6Bank === 128 && info.fm6.caps === 3, "FM6 bank: INFO 56 01 00 01 (128) after the tagged blocks");
   {
     const b0 = E.req.fm6bBegin(0), b3 = E.req.fm6bBegin(3), l0 = E.req.fm6bList(0), l3 = E.req.fm6bList(3);
     ok(b0[1].length === 0 && l0[1].length === 0 && b3[1].length === 1 && b3[1][0] === 3 &&
@@ -1376,7 +1376,7 @@ async function editorFm6Bank() {
   const l2 = new E.Link((d) => [...old.access.outputs.values()][0].send(d), { timeout: 100 });
   [...old.access.inputs.values()][0].onmidimessage = (ev) => l2.receive(ev.data);
   const i2 = E.parse[C.INFO](await l2.request(E.req.info()));
-  ok(i2.fm6Bank === 0 && i2.songLanes === 4, "FM6 bank: firmware before 1.4.1: no 56 tag (the editor offers no bank sending)");
+  ok(i2.fm6Bank === 0, "FM6 bank: firmware before 1.4.1: no 56 tag (the editor offers no bank sending)");
   l2.close(); old.stop();
 }
 
@@ -1457,45 +1457,6 @@ function fm6TabNoBank() {
 }
 
 /* ------------------------------------------------- editor tabs and strings --- */
-async function editorSong() {
-  const m = E.makeMockDevice({ auto: false });
-  const link = new E.Link((d) => [...m.access.outputs.values()][0].send(d), { timeout: 100 });
-  [...m.access.inputs.values()][0].onmidimessage = (e) => link.receive(e.data);
-  const rq = (r) => link.request(r);
-  const C = E.CMD;
-  const info = E.parse[C.INFO](await rq(E.req.info()));
-  ok(info.chainRows === 16, "SONG: INFO capability appended");
-  const ask = async (op = 0, rows = []) => E.parse[C.SONG](await rq(E.req.song(op, rows)));
-  const rows = [{ slot: 0, repeat: 4 }, { slot: 1, repeat: 2 }, { slot: 0, repeat: 1 }];
-  let r = await ask(1, rows);
-  ok(r.rc === 0 && JSON.stringify(r.rows) === JSON.stringify(rows), "SONG: rows and repeats round trip");
-  r = await ask(2);
-  ok(r.rc === 4 && !r.playing, "SONG: missing source rejected before PLAY");
-  await rq(E.req.project(1, 1));
-  r = await ask(2);
-  ok(!r.rc && r.playing && r.row === 0 && r.remaining === 4, "SONG: PLAY starts from row 1");
-  r = await ask(1, [{ slot: 0, repeat: 1 }]);
-  ok(r.rc === 2 && r.count === 3, "SONG: editing during PLAY refused, rows kept");
-  await ask(3);
-  r = E.parse[C.SONG](await rq([C.SONG, [1, 1, 0, 0]]));
-  ok(r.rc === 1 && r.count === 3, "SONG: zero repeats rejected without changing rows");
-  r = E.parse[C.SONG](await rq([C.SONG, [1, 2, 0, 1]]));
-  ok(r.rc === 1 && r.count === 3, "SONG: short row list rejected");
-  await rq(E.req.project(1, 2));
-  await ask(1, []);
-  await rq(E.req.project(0, 2));
-  r = await ask();
-  ok(JSON.stringify(r.rows) === JSON.stringify(rows) && !r.playing, "SONG: project save/load recalls the chain");
-  await ask(1, []);
-  r = await ask(2);
-  ok(r.rc === 1 && !r.playing, "SONG: empty chain does not PLAY");
-  link.close(); m.stop();
-  const old = E.makeMockDevice({ auto: false, v5: true });
-  const l = new E.Link((d) => [...old.access.outputs.values()][0].send(d));
-  [...old.access.inputs.values()][0].onmidimessage = (e) => l.receive(e.data);
-  ok(E.parse[C.INFO](await l.request(E.req.info())).chainRows === 0, "SONG: older firmware has no capability");
-  l.close(); old.stop();
-}
 
 /* MOD DST: an engine parameter that is an empty EDIT card ("-", min == max) is not a choice. */
 function editorDstSlots() {
@@ -1895,7 +1856,6 @@ await preferenceReplies();
 await editorTracks();
 await editorMixer();
 await editorTrackParam();
-await editorSong();
 editorDstSlots();
 await editorMotionRows();
 editorMotionLimits();

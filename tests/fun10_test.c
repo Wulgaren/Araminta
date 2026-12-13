@@ -692,30 +692,6 @@ static int formats(void)
     }
     bad += check("FUN20 round trip: 4096 bytes, nudges, MOTION_FILE_MAX disk records, LFO 2, QUANTIZE", ok);
     /* Old np 103/104 (pre-insert-chain) migration: inschain_test + params_by_count / ins_migrate. */
-    {   /* the song's sections (1.2; FUN16 wire): a slot per track, "-" silent, 2 bytes a row, 36 in all after the steps */
-        project_t c = a, d;
-        uint32_t at = 68u + NTRK * (P_COUNT + 1u + 2u + NSTEP * 9u);   /* +1/track: P_IORD high byte */
-        uint32_t w0, w15;
-        c.chain.count = CHAIN_ROWS;
-        for (i = 0; i < CHAIN_ROWS; i++)
-            c.chain.row[i] = (chain_row_t){{(uint8_t)(i % 5u), (uint8_t)((i + 1u) % 5u), (uint8_t)((i + 2u) % 5u),
-                                            (uint8_t)((i * 3u) % 5u)}, (uint8_t)(1u + i)};
-        c.sum = proj_sum(&c);
-        ok = proj_pack(&st, &c);
-        ok = ok && proj_import(&d, &st, sizeof st);
-        printf(" im=%d", ok);
-        ok = ok && !memcmp(&c, &d, sizeof c);
-        printf(" mc=%d hdr=%d ccount=%u dcount=%u\n", ok, st.raw[at] == CHAIN_ROWS, c.chain.count, d.chain.count);
-        ok = ok && st.raw[at] == CHAIN_ROWS && !st.raw[at + 1u] && !st.raw[at + 2u] && !st.raw[at + 3u];
-        w0 = (uint32_t)st.raw[at + 4u] | (uint32_t)st.raw[at + 5u] << 8;
-        w15 = (uint32_t)st.raw[at + 4u + 2u * 15u] | (uint32_t)st.raw[at + 5u + 2u * 15u] << 8;
-        ok &= (w0 & 7u) == 0 && (w0 >> 3 & 7u) == 1 && (w0 >> 6 & 7u) == 2 && (w0 >> 9 & 7u) == 0 && (w0 >> 12) == 0 &&
-              (w15 >> 12) == 15 && (w15 & 7u) == (15u * 3u) % 5u && (w15 >> 3 & 7u) == 16u % 5u;
-        c.chain.row[3].slot[2] = 5;                   /* past "-": refused (pack and load) */
-        c.sum = proj_sum(&c);
-        ok &= !proj_pack(&st, &c);
-        bad += check("FUN11 round trip: 16 sections, a slot per track (A..D, -), the bytes in place", ok);
-    }
     project_save(2);
     motion_clear(t); t->p[P_SQNT] = 1; step_set_nudge(&t->step[1], 0);
     project_load(2);
@@ -741,9 +717,6 @@ static int formats(void)
     a.g[G_TAPEMODE] = TAPE_SEND;                      /* before MASTER owners: none */
     memset(a.fx_master, 0, sizeof a.fx_master);
     a.fx_master_order = 0;
-    chain_defaults(&a.chain);                         /* a song of rows {slot, repeat} (36 bytes then) */
-    a.chain.count = 3;
-    a.chain.row[0] = chain_row_of(0, 4); a.chain.row[1] = chain_row_of(3, 16); a.chain.row[2] = chain_row_of(1, 1);
     for (k = 0; k < NTRK; k++) {
         ins_migrate(a.t[k].p, 99u);                   /* insert chain as load of np 99 would leave it */
         a.t[k].fx_sl_pos = 8;                         /* older formats: SLICER last */
@@ -754,19 +727,7 @@ static int formats(void)
     bad += check("FUN9 (1.1, 64 records of 4 bytes): exactly the project (LFO 2 / QUANTIZE defaults, nudges 0)", ok);
     {
         uint8_t c9[3648];
-        uint32_t sum, at = 68u + NTRK * (99u + 2u + NSTEP * 9u);
-        ok = b.chain.count == 3u && !memcmp(&b.chain.row[1], &(chain_row_t){{3, 3, 3, 3}, 16}, sizeof(chain_row_t)) &&
-             v9[at] == 3 && v9[at + 4u] == 0 && v9[at + 5u] == 4 && v9[at + 6u] == 3 && v9[at + 7u] == 16;
-        memcpy(c9, v9, sizeof c9);
-        c9[at + 6u] = 4;                              /* a row on slot 4: never in a FUN9 */
-        sum = proj_hash(c9, 3644u); memcpy(c9 + 3644u, &sum, 4);
-        ok &= !proj_import(&b, c9, sizeof c9);
-        bad += check("  its song: rows {slot, repeat} load as sections with the four tracks on the row's slot; slot 4 refused", ok);
-        proj_import(&b, v9, sizeof v9);
-    }
-    {
-        uint8_t c9[3648];
-        uint32_t sum, mo = 68u + NTRK * (99u + 2u + NSTEP * 9u) + sizeof(chain_v9_t);
+        uint32_t sum, mo = 68u + NTRK * (99u + 2u + NSTEP * 9u) + CHAIN_WIRE9_SIZE;
         memcpy(c9, v9, sizeof c9);
         c9[mo] = 65;                                  /* 65 records: never in a FUN9 */
         sum = proj_hash(c9, 3644u); memcpy(c9 + 3644u, &sum, 4);

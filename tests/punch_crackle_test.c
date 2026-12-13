@@ -135,7 +135,6 @@ static int host_apply_project(const project_t *input)
     panic_req = (1u << NTRK) - 1u;
     seq_stop();
     transport_req = 0;
-    chain_config = p.chain;
     motion = p.motion;
     memset(motion_active, 0, sizeof motion_active);
     motion_base_valid = 0;
