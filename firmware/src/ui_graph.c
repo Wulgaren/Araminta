@@ -1494,8 +1494,8 @@ static void song_hatch(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
  * blocks as wide as each entry lasts (a sequence RAISE with its number, a pause SURF outlined MID and named "-n"),
  * the cursor entry THEME outlined ACCENT; the empty track keeps a RAISE guide, the append point (cursor at ADD) a
  * 1 px ACCENT tick. A list shorter than the section loops on its own: its repeats draw DIM and hatched, the
- * numbers kept, an infinity mark on the first repeat of each pass, so the space after its own entries reads as a
- * loop, not silence. */
+ * numbers kept, every repeat on its infinity mark, so the space after the list's own entries reads as a loop, not
+ * silence. */
 static void graph_song(void)
 {
     int32_t gh = (int32_t)graph_h(), x0 = 32, x1 = 228, lane_h = (gh - 17 - 3 - 3 * 3) / 4, t, i;
@@ -1578,11 +1578,10 @@ static void graph_song(void)
                 fmt_int(b + 1, (int32_t)ARR_PAUSE[e - PB_N]);
             }
             tw = text_w(&AF_S, b);
-            gx = i == 0 ? SONG_INF_W + 2 : 0;      /* a pass starts on the infinity mark */
+            gx = SONG_INF_W + 2;                   /* every repeat carries the infinity mark */
             if (w >= tw + gx + 6) {
                 int32_t tx = x + (w - tw - gx) / 2;
-                if (i == 0)
-                    song_inf(tx, ly + CAP_IN(S, lane_h) + AF_S_CAP_Y + AF_S_CAP_H / 2, T_DIM);
+                song_inf(tx, ly + CAP_IN(S, lane_h) + AF_S_CAP_Y + AF_S_CAP_H / 2, T_DIM);
                 cv_text_on(tx + gx, ly + CAP_IN(S, lane_h), &AF_S, b, T_DIM, T_SURF);
             }
             x += w;
