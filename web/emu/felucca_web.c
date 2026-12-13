@@ -367,6 +367,48 @@ static void web_ms(void)
 static float out_l[1024], out_r[1024];
 EXPORT float *web_out_l(void) { return out_l; }
 EXPORT float *web_out_r(void) { return out_r; }
+/* the SONG page's four knobs are cursors, not parameters: the section, the track, the entry (ADD is the last) and
+ * the entry's PLAYS value. Their ranges come from the song as it stands, so the slider stops at the real count. */
+static param_desc_t song_sec_desc = {"SECTION", F_INT, 0, 1, 0, 0, 0};
+static param_desc_t song_trk_desc = {"TRACK", F_INT, 0, 1, 0, 0, 0};
+static param_desc_t song_ent_desc = {"ENTRY", F_INT, 0, 1, 0, 0, 0};
+static const param_desc_t song_plays_desc = {"PLAYS", F_INT, 0, 15, 0, 0, 0};
+static int16_t song_knob_tmp[4];
+static const param_desc_t *web_song_param(uint32_t slot, int16_t **vp)
+{
+    uint32_t n = arr_list_n(arr_ui_sec, arr_ui_trk);
+    if (!arr.nsec || arr_ui_sec >= arr.nsec)
+        return 0;
+    switch (slot & 3u) {
+    case 0:
+        if (arr.nsec < 2u)
+            return 0;
+        song_sec_desc.max = (int16_t)(arr.nsec - 1u);
+        song_knob_tmp[0] = (int16_t)arr_ui_sec;
+        *vp = &song_knob_tmp[0];
+        return &song_sec_desc;
+    case 1:
+        if (NTRK < 2u)
+            return 0;
+        song_trk_desc.max = (int16_t)(NTRK - 1u);
+        song_knob_tmp[1] = (int16_t)arr_ui_trk;
+        *vp = &song_knob_tmp[1];
+        return &song_trk_desc;
+    case 2:
+        if (!n)
+            return 0;
+        song_ent_desc.max = (int16_t)n;
+        song_knob_tmp[2] = (int16_t)(arr_ui_ent > n ? n : arr_ui_ent);
+        *vp = &song_knob_tmp[2];
+        return &song_ent_desc;
+    default:
+        if (arr_ui_ent >= n || arr_sec_locked(arr_ui_sec))
+            return 0;
+        song_knob_tmp[3] = (int16_t)arr_entry(&arr.sec[arr_ui_sec][arr_ui_trk], arr_ui_ent);
+        *vp = &song_knob_tmp[3];
+        return &song_plays_desc;
+    }
+}
 /* the numeric parameter a page knob turns, found as edit_param finds it; 0 when its knob does something else (a page
  * walk, an action, a slot, an empty card). The page's slider shows its range and value. */
 static const param_desc_t *web_knob_param(uint32_t k, int16_t **vp)
@@ -378,9 +420,11 @@ static const param_desc_t *web_knob_param(uint32_t k, int16_t **vp)
         return 0;
     if (ui.home) {
         d = home_param(slot, vp);
+    } else if (pg->graph == GR_SONG) {
+        d = web_song_param(slot, vp);
     } else {
         if (pg->graph == GR_GENERATION || pg->graph == GR_DXSND || pg->graph == GR_EVENTS ||
-            pg->graph == GR_SONG || pg->graph == GR_BROWSE || pg->graph == GR_USER ||
+            pg->graph == GR_BROWSE || pg->graph == GR_USER ||
             fop_page(pg->graph) || pg->scope == SC_STEP || pg->scope == SC_TRK ||
             (pg->graph == GR_MOD && (slot == 0u || slot == 2u)) ||
             ((act_cols() >> slot) & 1u) || lock_held() != 0u ||
@@ -577,13 +621,38 @@ EXPORT void web_master(uint32_t v) { web_master_adc = v > 1023u ? 1023u : v; }
  * it names. An ordered list moves by its place; anything else searches the fewest detents to the value. */
 EXPORT void web_knob_abs(uint32_t k, int32_t pos)
 {
+    const page_t *pg = cur_page();
     int16_t *vp;
-    const param_desc_t *d = web_knob_param(k, &vp);
+    const param_desc_t *d;
     const uint8_t *o;
     int32_t v, target, lo, hi, n, up;
+    pos = pos < 0 ? 0 : pos > 1000 ? 1000 : pos;
+    if (!ui.home && !ui.menu && !ui.confirm && pg->graph == GR_SONG) {
+        uint32_t entries = arr_list_n(arr_ui_sec, arr_ui_trk);
+        if (!arr.nsec)
+            return;
+        switch (k & 3u) {
+        case 0:
+            arr_ui_sec = (uint8_t)((pos * (arr.nsec - 1u) + 500) / 1000);
+            break;
+        case 1:
+            arr_ui_trk = (uint8_t)((pos * (NTRK - 1u) + 500) / 1000);
+            break;
+        case 2:
+            arr_ui_ent = (uint8_t)((pos * entries + 500) / 1000);
+            break;
+        default:
+            if (arr_ui_ent < entries && !arr_sec_locked(arr_ui_sec))
+                arr_ent_set(arr_ui_sec, arr_ui_trk, arr_ui_ent, (uint32_t)((pos * 15 + 500) / 1000));
+            break;
+        }
+        arr_cur_clamp();
+        ui.force = 1;
+        return;
+    }
+    d = web_knob_param(k, &vp);
     if (!d)
         return;
-    pos = pos < 0 ? 0 : pos > 1000 ? 1000 : pos;
     v = *vp;
     o = enum_order(d);
     if (o) {
