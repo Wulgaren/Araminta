@@ -7,12 +7,15 @@
  * 256), then the 32-byte header at offset 0 LAST. The header is the commit
  * record (magic, seq, length, payload CRC, header CRC); on load the valid
  * copy with the newest seq wins (including wrap), so a write torn at any point leaves the
- * previous copy in charge.
+ * previous copy in charge. A header's rsv[0] can stamp a store's generation (st_save_to's gen):
+ * st_load_gen then takes the newest copy of that generation, else the newest unstamped one,
+ * so a multi-object store loads one generation whole.
  *
  * Flash access goes through three hooks (also used by the host test):
  *   st_read(off, dst, n)   st_erase(off)   st_prog(off, src, n)
  */
 #define ST_MAGIC 0x554C4546u                   /* "FELU" */
+#define ST_GEN_NONE 0xFFFFFFFFu                /* a header's rsv[0]: not part of a store's committed generation */
 #define ST_SECTOR 4096u
 #define ST_PAYLOAD_OFF 256u
 #define ST_PAYLOAD_MAX (2u * ST_SECTOR - ST_PAYLOAD_OFF)   /* the largest object: a project spans two sectors */
@@ -136,47 +139,79 @@ static int st_body(uint32_t obj, uint32_t copy, const st_hdr_t *h)   /* payload 
     return 0;
 }
 
-/* the current copy: the newest valid sequence (A on a tie), -1 when
- * neither is valid. Headers first, so only the winner's payload is read (it
- * is left in st_buf); *h gets its header. */
-static int st_current(uint32_t obj, st_hdr_t *h)
+/* the copy a load takes: with a generation, the newest valid copy stamped with it, else the newest
+ * unstamped one (a bank written before the generations); ST_GEN_NONE: the newest valid copy.
+ * A on a tie, -1 when no copy qualifies. Headers first, so only the winner's payload is read (it is
+ * left in st_buf); *h gets its header. */
+static int st_pick(uint32_t obj, uint32_t gen, st_hdr_t *h)
 {
     st_hdr_t a, b;
+    uint32_t pass;
     int va = st_head(obj, 0, &a) == 0, vb = st_head(obj, 1, &b) == 0;
-    if (vb && (!va || (b.seq != a.seq && b.seq - a.seq < 0x80000000u))) {
-        if (st_body(obj, 1, &b) == 0) {
+    for (pass = 0; pass < (gen == ST_GEN_NONE ? 1u : 2u); pass++) {
+        int ca, cb;
+        if (pass == 0u && gen != ST_GEN_NONE)
+            ca = va && a.rsv[0] == gen, cb = vb && b.rsv[0] == gen;
+        else if (pass == 0u)
+            ca = va, cb = vb;
+        else
+            ca = va && a.rsv[0] == ST_GEN_NONE, cb = vb && b.rsv[0] == ST_GEN_NONE;
+        if (cb && (!ca || (b.seq != a.seq && b.seq - a.seq < 0x80000000u))) {
+            if (st_body(obj, 1, &b) == 0) {
+                *h = b;
+                return 1;
+            }
+            cb = 0;
+        }
+        if (ca && st_body(obj, 0, &a) == 0) {
+            *h = a;
+            return 0;
+        }
+        if (cb && st_body(obj, 1, &b) == 0) {
             *h = b;
             return 1;
         }
-        vb = 0;
-    }
-    if (va && st_body(obj, 0, &a) == 0) {
-        *h = a;
-        return 0;
-    }
-    if (vb && st_body(obj, 1, &b) == 0) {
-        *h = b;
-        return 1;
     }
     return -1;
 }
+static int st_current(uint32_t obj, st_hdr_t *h) { return st_pick(obj, ST_GEN_NONE, h); }
+
+/* the seq a save into obj will write (0 when neither copy is valid) */
+static uint32_t st_next_seq(uint32_t obj)
+{
+    st_hdr_t h;
+    return (st_current(obj, &h) < 0 ? 0u : h.seq) + 1u;
+}
+/* the seq of the copy a load takes */
+static uint32_t st_seq(uint32_t obj)
+{
+    st_hdr_t h;
+    return st_current(obj, &h) < 0 ? 0u : h.seq;
+}
+/* the generation of the newest copy: a store loads its other objects in it */
+static uint32_t st_gen(uint32_t obj)
+{
+    st_hdr_t h;
+    return st_current(obj, &h) < 0 ? ST_GEN_NONE : h.rsv[0];
+}
 
 /* load the whole object into dst; returns its length, or -1 if it does not fit */
-static int st_load(uint32_t obj, void *dst, uint32_t max)
+static int st_load_gen(uint32_t obj, void *dst, uint32_t max, uint32_t gen)
 {
     uint32_t i;
     st_hdr_t h;
-    if (!st_obj_ok(obj) || st_current(obj, &h) < 0 || h.len > max)
+    if (!st_obj_ok(obj) || st_pick(obj, gen, &h) < 0 || h.len > max)
         return -1;
     for (i = 0; i < h.len; i++)
         ((uint8_t *)dst)[i] = st_buf[i];
     return (int)h.len;
 }
+static int st_load(uint32_t obj, void *dst, uint32_t max) { return st_load_gen(obj, dst, max, ST_GEN_NONE); }
 
 /* save into copy `to` (0 A, 1 B; -1: the one that is not the current copy, as st_save). A single-copy
  * object (a project) always writes copy 0 over its whole span: its two sectors are erased first, so a save
  * is destructive there by design (the autosave keeps the music being saved). */
-static int st_save_to(uint32_t obj, const void *src, uint32_t len, int to)
+static int st_save_to(uint32_t obj, const void *src, uint32_t len, int to, uint32_t gen)
 {
     uint32_t seq, base, off, nsec;
     int cur, rc, single;
@@ -225,7 +260,8 @@ static int st_save_to(uint32_t obj, const void *src, uint32_t len, int to)
     h.seq = seq + 1u;
     h.len = len;
     h.crc = st_crc32(st_buf, len);
-    h.rsv[0] = h.rsv[1] = 0xFFFFFFFFu;
+    h.rsv[0] = gen;                                    /* (a store's generation: st_pick reads it) */
+    h.rsv[1] = 0xFFFFFFFFu;
     h.hcrc = st_crc32(&h, sizeof h - 4u);
     if ((rc = st_prog(base, &h, sizeof h)) != 0)       /* the commit record, last */
         return rc;
@@ -238,7 +274,7 @@ static int st_save_to(uint32_t obj, const void *src, uint32_t len, int to)
     return 0;
 }
 
-static int st_save(uint32_t obj, const void *src, uint32_t len) { return st_save_to(obj, src, len, -1); }
+static int st_save(uint32_t obj, const void *src, uint32_t len) { return st_save_to(obj, src, len, -1, ST_GEN_NONE); }
 
 /* Pre-3.10 autosave B was one sector at 0xE6000. A now spans 0xE5000..0xE6FFF, so a still-valid old B must move
  * into the gap (new B) before any 2-sector A write erases it. Idempotent and power-cut safe: a half-written gap

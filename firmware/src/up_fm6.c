@@ -310,7 +310,7 @@ static int upf_save(void)
     n = upf_pack(st_buf, ST_PAYLOAD_SECTOR);
     if (!n)
         return 2;
-    return st_save_to(OBJ_UPFM6, st_buf, n, to) ? 2 : 0;   /* st_save_to: src == st_buf keeps the pack */
+    return st_save_to(OBJ_UPFM6, st_buf, n, to, ST_GEN_NONE) ? 2 : 0;   /* st_save_to: src == st_buf keeps the pack */
 #else
     return 3;
 #endif

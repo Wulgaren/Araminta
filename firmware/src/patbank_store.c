@@ -14,8 +14,10 @@
  *                  refused: pb_meta_ok).
  *   object 5       the song (arrange.c arr_put), at OBJ_SONG0 + s. A store without one (written before the song
  *                  existed) or with a damaged one loads the default song.
- * A store holds each sequence whole, the playing ones too, and wins over the project record on a load: the store is
- * written before the record, so a power cut between the two leaves a record older than the store, never the other way. */
+ * A store holds each sequence whole, the playing ones too. Its objects are stamped with the generation of the record
+ * they belong to (a project slot's storage seq, or the live store's own meta, written last), and a load takes only
+ * that generation's copies: a save that fails before its record leaves the previous generation to load, never a mix
+ * of the two. The live store's record (the autosave) may be older than its bank: the bank's meta is its commit. */
 #if FELUCCA_FLASH
 #define PB_META_FIX (PB_HDR + NTRK + PB_NSEQ + 2u * PB_NSEQ)
 #define PB_REC_B 3u                              /* an automation record on flash: place (track << 6 | step), id, value (as the project record's) */
@@ -29,6 +31,18 @@ _Static_assert(PB_BM <= 16u, "a bitmap is at most 16 bytes");
 
 /* store s's object o -> its storage.c object */
 static uint32_t pb_obj(uint32_t s, uint32_t o) { return o == PB_SONG_O ? OBJ_SONG0 + s : OBJ_PB0 + s * PB_NOBJ + o; }
+/* the local music's committed generation: its meta object is written last (pb_store_save), so its newest copy is
+ * the last complete flush, whether or not the autosave record after it was written */
+static uint32_t pb_live_gen(void) { return st_gen(pb_obj(PB_LIVE, PB_META_O)); }
+/* the copy of store s's object o to write: not the one a load of generation keep takes. A retry after a failed
+ * save then reuses its own uncommitted copy, and the committed generation's copy survives it. -1: the storage's
+ * own choice (no copy of that generation) */
+static int pb_write_to(uint32_t s, uint32_t o, uint32_t keep)
+{
+    st_hdr_t h;
+    int held = st_pick(pb_obj(s, o), keep, &h);
+    return held < 0 ? -1 : 1 - held;
+}
 
 static int pb_playing(uint32_t q) { return q % PB_N == pb_cur[q / PB_N]; }
 /* sequence q's automation records: the playing one's are the track's (motion), the others' the mirror's */
@@ -127,20 +141,25 @@ static uint32_t pb_build(uint32_t o)
     return pos;
 }
 
-/* store s's meta object -> pb_wire: its length, or -1 (none, damaged, or of another format) */
-static int pb_new_meta(uint32_t s)
+/* store s's meta object -> pb_wire: its length, or -1 (none, damaged, or of another format). gen: the
+ * store's committed generation (the record it belongs to), or ST_GEN_NONE: the newest copy */
+static int pb_new_meta(uint32_t s, uint32_t gen)
 {
-    int n = st_load(pb_obj(s, PB_META_O), pb_wire, sizeof pb_wire);
+    int n = st_load_gen(pb_obj(s, PB_META_O), pb_wire, sizeof pb_wire, gen);
     if (n < 0 || !pb_meta_valid((uint32_t)n))
         return -1;
     return n;
 }
 
-/* the objects of `mask` of store s -> flash; 0 ok, 2 a flash error, 3 too much automation, 4 a track's sequences do not
- * fit its object. Syncs the playing sequences first, and writes nothing of a store that does not fit whole. */
-static int pb_store_save(uint32_t s, uint32_t mask)
+/* the objects of `mask` of store s -> flash, stamped with generation gen; 0 ok, 2 a flash error, 3 too much
+ * automation, 4 a track's sequences do not fit its object. Syncs the playing sequences first, and writes nothing
+ * of a store that does not fit whole. gen is the seq of the record the store belongs to (a project slot's, or
+ * the autosave's): a load takes only the copies stamped with the record it loaded, so a save that fails before
+ * its record leaves the previous generation to load, never a mix of the two. */
+static int pb_store_save(uint32_t s, uint32_t mask, uint32_t gen)
 {
-    uint32_t o, t;
+    static const uint8_t order[PB_SONG_O + 1u] = {0, 1, 2, 3, PB_SONG_O, PB_META_O};  /* (the meta commits it) */
+    uint32_t i, o, t, keep;
     pb_need();
     pb_sync_all();
     if (!pb_meta_ok())
@@ -148,14 +167,17 @@ static int pb_store_save(uint32_t s, uint32_t mask)
     for (t = 0; t < NTRK; t++)
         if (((mask >> t) & 1u) && pb_track_size(t) > PB_OBJ_MAX)
             return 4;
-    for (o = 0; o <= PB_SONG_O; o++)
+    keep = s == PB_LIVE ? pb_live_gen() : st_seq(OBJ_PROJECT0 + s);   /* (the generation the record commits now) */
+    for (i = 0; i <= PB_SONG_O; i++) {
+        o = order[i];
         if ((mask >> o) & 1u) {
             uint32_t n = pb_build(o);
             if (!n)
                 return 3;
-            if (st_save(pb_obj(s, o), pb_wire, n))
+            if (st_save_to(pb_obj(s, o), pb_wire, n, pb_write_to(s, o, keep), gen))
                 return 2;
         }
+    }
     return 0;
 }
 
@@ -186,15 +208,18 @@ static int pb_object_ok(uint32_t o, uint32_t n)
 }
 
 /* store s's meta object -> empty (0 bytes, as a store never saved lists in a backup): the slot's bank is gone (a
- * restored project record has no bank of its own). A later save writes all six objects again */
+ * restored project record has no bank of its own). Stamped with the record's generation, so it is the copy a load
+ * takes. A later save writes all six objects again */
 static void pb_store_drop(uint32_t s)
 {
-    (void)st_save(pb_obj(s, PB_META_O), pb_wire, 0);
+    uint32_t gen = s == PB_LIVE ? pb_live_gen() : st_seq(OBJ_PROJECT0 + s);
+    (void)st_save_to(pb_obj(s, PB_META_O), pb_wire, 0, pb_write_to(s, PB_META_O, gen), gen);
 }
 
 /* store s -> the mirror, the playing sequences (steps, LEN, automation: the store's win over the loaded music's) and the song, after
- * the music was loaded; 0: no such store (the mirror holds just the loaded music, pb_reset_to_live) */
-static int pb_store_load(uint32_t s)
+ * the music was loaded; 0: no such store (the mirror holds just the loaded music, pb_reset_to_live).
+ * gen: the generation the record that was loaded commits (its storage seq), or ST_GEN_NONE for the backup restore */
+static int pb_store_load(uint32_t s, uint32_t gen)
 {
     PB_WIRE_USE();
     uint32_t q, t, pos, n, k;
@@ -202,7 +227,7 @@ static int pb_store_load(uint32_t s)
     motion_store_t in;
     int nn;
     pb_reset_to_live();
-    nn = pb_new_meta(s);
+    nn = pb_new_meta(s, gen);
     if (nn < 0)
         return 0;
     n = (uint32_t)nn;
@@ -240,7 +265,7 @@ static int pb_store_load(uint32_t s)
         pb_len[q] = len[q] >= (uint32_t)TP[P_SLEN].min && len[q] <= (uint32_t)TP[P_SLEN].max ? len[q] : (uint8_t)TP[P_SLEN].def;
     memset(pb_asz, 0, sizeof pb_asz);                   /* (the arena: every sequence empty, the objects fill it) */
     for (t = 0; t < NTRK; t++) {                        /* the tracks' sequences; one that does not parse stays empty */
-        n = (uint32_t)st_load(pb_obj(s, t), pb_wire, sizeof pb_wire);
+        n = (uint32_t)st_load_gen(pb_obj(s, t), pb_wire, sizeof pb_wire, gen);
         if ((int)n >= (int)PB_HDR && pb_object_ok(t, n)) {
             pos = PB_HDR;
             for (k = 0; k < PB_N; k++) {
@@ -264,7 +289,7 @@ static int pb_store_load(uint32_t s)
         pb_rehash(t);
         pb_sync(t);
     }
-    nn = st_load(pb_obj(s, PB_SONG_O), pb_wire, sizeof pb_wire);
+    nn = st_load_gen(pb_obj(s, PB_SONG_O), pb_wire, sizeof pb_wire, gen);
     if (nn < 0 || !arr_get(pb_wire, (uint32_t)nn))
         arr_default(pb_cur);                            /* (a store older than the song, or a damaged one) */
     pb_dirty = PB_ALLOBJ;
@@ -272,7 +297,9 @@ static int pb_store_load(uint32_t s)
     return 1;
 }
 
-/* the autosave's companion (project.c autosave_poll): the live store, the objects that changed; 0 ok */
+/* the autosave's companion (project.c autosave_poll): the live store, all of it when any object changed, stamped
+ * with the seq the next OBJ_AUTOSAVE write takes; 0 ok. One generation for the store, so an autosave that fails
+ * after it leaves every object's previous copy to load together */
 static int pb_flush_live(void)
 {
     uint32_t m;
@@ -280,7 +307,7 @@ static int pb_flush_live(void)
     m = pb_dirty;
     if (!m)
         return 0;
-    if (pb_store_save(PB_LIVE, m))
+    if (pb_store_save(PB_LIVE, PB_ALLOBJ, st_next_seq(OBJ_AUTOSAVE)))
         return 1;
     pb_dirty &= (uint8_t)~m;
     return 0;

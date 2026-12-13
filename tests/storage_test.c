@@ -187,7 +187,7 @@ int main(void)
         st_save(OBJ_FM6BANK, bank, sizeof bank);         /* B (seq 2): the newest */
         bad += check("a bank copy does not read as the patches object (its type)", st_load(OBJ_UPFM6, back, sizeof back) < 0);
         bad += check("st_save_to: the first patches write into A, the bank's older copy; the bank's B still loads",
-                     st_save_to(OBJ_UPFM6, tab, sizeof tab, 0) == 0 &&
+                     st_save_to(OBJ_UPFM6, tab, sizeof tab, 0, ST_GEN_NONE) == 0 &&
                      st_load(OBJ_UPFM6, back, sizeof back) == (int)sizeof tab && !memcmp(back, tab, sizeof tab) &&
                      st_load(OBJ_FM6BANK, back, sizeof back) == (int)sizeof bank && !memcmp(back, bank, sizeof bank));
         tab[0] ^= 1;

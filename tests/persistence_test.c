@@ -32,6 +32,7 @@ static void panel_setup(void) {}
 
 static uint8_t flash_ok = 1;
 static int erase_error, fail_after = -1;
+static uint32_t fail_off;                        /* a program anywhere in this record's two sectors fails */
 static uint32_t erases, as_erases;               /* (as_erases: one count per autosave write = first sector of A or B) */
 static int st_read(uint32_t off, void *dst, uint32_t n) { memcpy(dst, nor + off, n); return 0; }
 static int st_erase(uint32_t off)
@@ -46,6 +47,7 @@ static int st_prog(uint32_t off, const void *src, uint32_t n)
 {
     const uint8_t *s = src;
     uint32_t i;
+    if (fail_off && off >= fail_off && off < fail_off + 2u * 4096u) return -9;
     if (fail_after == 0) return -9;
     if (fail_after > 0) fail_after--;
     for (i = 0; i < n; i++) nor[off + i] &= s[i];
@@ -103,6 +105,7 @@ static void reset(void)
     flash_ok = 1;
     erase_error = 0;
     fail_after = -1;
+    fail_off = 0;
     up_gen = erases = 0;
     irq_start_race = irq_races = 0;
 }
@@ -649,12 +652,11 @@ int main(void)
     }
     step_set_note(&trk[0].step[0], 0, 72);
     /* 3.10 single-copy: after a successful force-autosave, a torn project write erases the only copy;
-     * autosave (AS_PROGS st_prog: the payload in 256 B pieces + header) is the recovery. fail_after = the
-     * bank's own progs (the slot's five objects, then the live store's four track objects, a page and a header
-     * each) + AS_PROGS: bank and autosave ok, project tears. */
-    fail_after = AS_PROGS + 2 * (int)PB_NOBJ + 2 * (int)NTRK;
+     * autosave (AS_PROGS st_prog: the payload in 256 B pieces + header) is the recovery. fail_off = the
+     * project record's sectors, so the bank and autosave writes pass and the record tears. */
+    fail_off = 0x97000u;
     project_save(0);
-    fail_after = -1;
+    fail_off = 0;
     bad += check("torn project save: SAVE ERROR and the only copy is gone", !strcmp(ui.msg, "SAVE ERROR") &&
                   !project_used(0) && st_load(OBJ_PROJECT0, &got, sizeof got) < 0);
     {

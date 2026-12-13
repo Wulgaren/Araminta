@@ -24,13 +24,14 @@ static void panel_setup(void) {}
 
 static uint8_t nor[0x100000], flash_ok = 1;
 static int erase_error, fail_after = -1;
+static uint32_t erase_err_at = ~0u;               /* one sector's erase fails (a save that fails after the bank) */
 static uint32_t erases, as_erases;               /* (as_erases: the autosave's two sectors, 0xE5000 / 0x93000) */
 static int st_read(uint32_t off, void *dst, uint32_t n) { memcpy(dst, nor + off, n); return 0; }
 static int st_erase(uint32_t off)
 {
     erases++;
     as_erases += off == 0xE5000u || off == 0x93000u;
-    if (erase_error) return -8;
+    if (erase_error || off == erase_err_at) return -8;
     memset(nor + off, 0xFF, 4096);
     return 0;
 }
@@ -82,8 +83,8 @@ static void mir_load(void)
             pb_mget(q, pb_pat[q]);
     }
 }
-static int t_save(uint32_t s, uint32_t o) { mir_store(); return pb_store_save(s, o); }
-static int t_load(uint32_t s) { int r = pb_store_load(s); mir_load(); return r; }
+static int t_save(uint32_t s, uint32_t o, uint32_t gen) { mir_store(); return pb_store_save(s, o, gen); }
+static int t_load(uint32_t s, uint32_t gen) { int r = pb_store_load(s, gen); mir_load(); return r; }
 #define pb_store_save t_save
 #define pb_store_load t_load
 
@@ -124,6 +125,7 @@ static void reset(void)
     flash_ok = 1;
     erase_error = 0;
     fail_after = -1;
+    erase_err_at = ~0u;
     ui_prefs = 0;
     ui_prefs2 = 0;
     proj_slot_used = 0;
@@ -140,6 +142,14 @@ static void note(uint32_t t, uint32_t i, uint32_t n)       /* step i of track t:
     s->time = ST_NOTE; s->n = 1; step_set_note(s, 0, n); s->vel = 100;
 }
 static int has(uint32_t t, uint32_t i, uint32_t n) { return trk[t].step[i].n == 1 && step_note(&trk[t].step[i], 0) == n; }
+static int note_sounded(uint32_t t, uint32_t n)      /* a voice of track t holds note n */
+{
+    uint32_t i;
+    for (i = 0; i < NVOICE; i++)
+        if (trk[t].v[i].active && trk[t].v[i].note == n)
+            return 1;
+    return 0;
+}
 
 /* the song player (arrange.c): sequence s of track t made len steps long, a note on each step */
 static void mkseq(uint32_t t, uint32_t s, uint32_t len)
@@ -509,6 +519,34 @@ int main(void)
         bad += check("a flash failing in the middle of SAVE: SAVE ERROR, the project as it was", ok);
     }
 
+    {   /* the bank is written before the record: a failure on the record must not mix the two generations */
+        reset();
+        note(0, 0, 40);
+        trk[0].p[P_ATK] = 10;
+        ok = project_save_as(0, "OLD") == 0;
+        note(0, 0, 41);
+        trk[0].p[P_ATK] = 20;
+        erase_err_at = 0x97000u;                        /* (the record's first sector: every bank object is in) */
+        ok &= project_save_as(0, "NEW") != 0 && !strcmp(ui.msg, "SAVE ERROR");
+        erase_err_at = ~0u;
+        project_load(0);
+        ok &= has(0, 0, 40) && !has(0, 0, 41) && trk[0].p[P_ATK] == 10;
+        bad += check("a record write failing after the bank committed: the old project loads, not a mix", ok);
+    }
+
+    {   /* a second failed save must reuse its own uncommitted copies, not the committed generation's */
+        reset();
+        note(0, 0, 40);
+        ok = project_save_as(0, "OLD") == 0;
+        note(0, 0, 41);
+        erase_err_at = 0x97000u;
+        ok &= project_save_as(0, "NEW") != 0 && project_save_as(0, "NEW") != 0;
+        erase_err_at = ~0u;
+        project_load(0);
+        ok &= has(0, 0, 40) && !has(0, 0, 41);
+        bad += check("a save failing twice: the committed bank still loads whole", ok);
+    }
+
     {   /* the sparse format: sizes */
         const uint8_t *v;
         uint32_t len, t2, i2;
@@ -516,7 +554,7 @@ int main(void)
         for (t2 = 0; t2 < NTRK; t2++)                                                    /* (the playing sequences are the tracks' steps: empty ones) */
             for (i2 = 0; i2 < NSTEP; i2++)
                 step_clear(&trk[t2].step[i2]);
-        ok = pb_store_save(0, PB_ALLOBJ) == 0;
+        ok = pb_store_save(0, PB_ALLOBJ, ST_GEN_NONE) == 0;
         for (t2 = 0; t2 < NTRK; t2++) {
             v = view(OBJ_PB0 + t2, &len);
             ok &= v && len == PB_HDR + PB_N * (1u + PB_BM) && v[0] == 'P' && v[1] == 'B' && v[2] == PB_FMT && v[3] == t2;
@@ -524,7 +562,7 @@ int main(void)
         v = view(OBJ_PB0 + PB_META_O, &len);
         ok &= v && len < 700u && v[3] == PB_META_O && !view(OBJ_PB0 + 5u, &len);     /* (an empty store: 80 bytes a track; five objects only) */
         fill_mirror(1, 12);                                                              /* 12 steps in every sequence */
-        ok &= pb_store_save(1, PB_ALLOBJ) == 0;
+        ok &= pb_store_save(1, PB_ALLOBJ, ST_GEN_NONE) == 0;
         v = view(OBJ_PB0 + PB_NOBJ + 2u, &len);
         ok &= v && len > 8u * 40u && len < 8u * (1u + PB_BM + 12u * 7u) + 8u;   /* (12 steps of up to 7 bytes) */
         bad += check("sparse sequence banks: an empty store is 80 bytes a track, 12 steps a sequence about 0.6 KB", ok);
@@ -539,10 +577,10 @@ int main(void)
         pb_mo[10].count = 2; pb_mo[10].on = 1; pb_mo[10].ev[0].step = 3; pb_mo[10].ev[1].step = 9;
         pb_pat[5][0] = 77; pb_pat[5][4] = 0;                          /* (a step of no notes with a stale note byte) */
         memcpy(keep, pb_pat, sizeof keep);
-        ok = pb_store_save(2, PB_ALLOBJ) == 0;
+        ok = pb_store_save(2, PB_ALLOBJ, ST_GEN_NONE) == 0;
         memset(pb_pat, 0, sizeof pb_pat);
         pb_clear_all();
-        ok &= pb_store_load(2) == 1 && pats_equal((const uint8_t (*)[PB_PAT_B])pb_pat, (const uint8_t (*)[PB_PAT_B])keep);
+        ok &= pb_store_load(2, ST_GEN_NONE) == 1 && pats_equal((const uint8_t (*)[PB_PAT_B])pb_pat, (const uint8_t (*)[PB_PAT_B])keep);
         ok &= pb_cur[1] == 3 && pb_cur[2] == 6 && pb_mo[10].count == 2 && pb_mo[10].ev[1].step == 9;
         for (q2 = 0; q2 < PB_NSEQ; q2++)
             ok &= q2 % PB_N == eq_cur[q2 / PB_N] || pb_len[q2] == (uint8_t)(8u + (q2 * 5u + 3u) % 57u);
@@ -557,10 +595,10 @@ int main(void)
                 uint8_t *b = pb_pat[q2] + i2 * PB_STEP_B;
                 memset(b, 0x55, PB_STEP_B); b[4] = 4;                  /* (every byte of every step set: 10 bytes a step) */
             }
-        rc = (uint32_t)pb_store_save(0, PB_ALLOBJ);
+        rc = (uint32_t)pb_store_save(0, PB_ALLOBJ, ST_GEN_NONE);
         ok = rc == 4u && !view(OBJ_PB0, &q2);
         fill_mirror(2, 10);
-        ok &= pb_store_save(0, PB_ALLOBJ) == 0;
+        ok &= pb_store_save(0, PB_ALLOBJ, ST_GEN_NONE) == 0;
         bad += check("sparse sequence banks: a track whose lists do not fit its object is refused, nothing written", ok);
     }
 
@@ -577,11 +615,11 @@ int main(void)
         arr.nsec = 3;
         arr.sec[0][0].n = 3; memcpy(arr.sec[0][0].e, two, 4);
         arr.sec[2][3].n = 16; memset(arr.sec[2][3].e, 0x77, 8);              /* (16 times sequence 8) */
-        ok &= pb_store_save(2, PB_ALLOBJ) == 0;
+        ok &= pb_store_save(2, PB_ALLOBJ, ST_GEN_NONE) == 0;
         v = view(OBJ_SONG0 + 2u, &len);
         ok &= v && len == 4u + 3u * NTRK * 9u && v[0] == 'S' && v[1] == 'G' && v[2] == 1u && v[3] == 3u;
         memset(&arr, 0, sizeof arr);
-        ok &= pb_store_load(2) == 1 && arr.nsec == 3 && arr.sec[0][0].n == 3 && !memcmp(arr.sec[0][0].e, two, 4) &&
+        ok &= pb_store_load(2, ST_GEN_NONE) == 1 && arr.nsec == 3 && arr.sec[0][0].n == 3 && !memcmp(arr.sec[0][0].e, two, 4) &&
               arr.sec[2][3].n == 16 && arr.sec[2][3].e[7] == 0x77 && arr.sec[1][0].n == 0 && arr.sec[3][0].n == 0;
         bad += check("song: a store's sections, lists and pauses come back from 0xD2000 + 8 KB a store", ok);
     }
@@ -597,7 +635,7 @@ int main(void)
             pb_cur[1] = 3; pb_cur[2] = 6;
             arr.nsec = 1;
             arr.sec[0][1].n = 1; arr.sec[0][1].e[0] = 0x0A;
-            ok &= pb_store_save(1, PB_ALLOBJ) == 0;
+            ok &= pb_store_save(1, PB_ALLOBJ, ST_GEN_NONE) == 0;
             if (i2 == sizeof dmg / sizeof dmg[0])
                 ok &= st_save(OBJ_SONG0 + 1u, w, 0) == 0;                     /* (an older store: none) */
             else {
@@ -607,7 +645,7 @@ int main(void)
                 ok &= st_save(OBJ_SONG0 + 1u, w, sizeof w) == 0;
             }
             memset(&arr, 0x5A, sizeof arr);
-            ok &= pb_store_load(1) == 1 && arr.nsec == 1;
+            ok &= pb_store_load(1, ST_GEN_NONE) == 1 && arr.nsec == 1;
             for (t2 = 0; t2 < NTRK; t2++)
                 ok &= arr.sec[0][t2].n == 1 && arr.sec[0][t2].e[0] == (t2 == 1 ? 3u : t2 == 2 ? 6u : 0u) && arr.sec[1][t2].n == 0;
         }
@@ -843,6 +881,64 @@ int main(void)
         arr_cur_clamp();
         ok = arr_ui_sec == 0u && arr_ui_trk == 1u && arr_ui_ent == 3u;
         bad += check("song page: the cursor is clamped inside the song and its list", ok);
+    }
+
+    {   /* NUDGE: the entry must not switch under its own delayed note */
+        int32_t mix[CTL];
+        uint32_t blk, heard48 = 0, heard60 = 0, heard72 = 0;
+        reset();
+        mkseq(0, 1, 2);
+        note(0, 0, 72); note(0, 1, 72);                 /* sequence 2 */
+        pb_select(0, 0);
+        trk[0].p[P_SLEN] = 2;
+        note(0, 0, 48); note(0, 1, 60);                 /* sequence 1: the last step plays late */
+        trk[0].p[P_SQNT] = 0;
+        step_set_nudge(&trk[0].step[1], 4);
+        pb_select(0, 1); pb_select(0, 0);               /* (through the mirror, as an entry does) */
+        song_list(0, 0, "12");
+        arr_cue(0);
+        transport_req = 1;
+        for (blk = 0; blk < 200000u && !(heard60 && heard72); blk++) {
+            mix_block(mix, CTL);
+            heard48 |= note_sounded(0, 48);
+            heard60 |= note_sounded(0, 60);
+            heard72 |= note_sounded(0, 72);
+            arr_poll();
+        }
+        transport_req = 2;
+        mix_block(mix, CTL);
+        arr_poll();
+        ok = heard48 && heard60 && heard72;
+        bad += check("song: the outgoing sequence's delayed note sounds before the entry switches", ok);
+    }
+
+    {   /* a switch the song cannot make: report and stop, do not play another sequence */
+        int32_t mix[CTL];
+        uint32_t blk, nblk;
+        reset();
+        mkseq(0, 0, 1);
+        mkseq(0, 1, 1);
+        pb_select(0, 0);
+        motion.count = (uint8_t)(PB_MO_MAX + 1u);       /* 57: the playing sequence cannot be kept */
+        motion.on = 1;
+        for (i = 0; i < motion.count; i++) {
+            motion.event[i].place = (uint8_t)i;
+            motion.event[i].param = P_ATK;
+            motion.event[i].value = (int16_t)i;
+        }
+        song_list(0, 0, "12");
+        arr_cue(0);
+        transport_req = 1;
+        nblk = 2u * div_samples((uint32_t)trk[0].p[P_SDIV]) / CTL + 64u;
+        for (blk = 0; blk < nblk && !ui.msg[0]; blk++) {
+            mix_block(mix, CTL);
+            arr_poll();
+        }
+        ok = !song.playing && !strcmp(ui.msg, "AUTOMATION FULL") && pb_cur[0] == 0;
+        transport_req = 2;
+        mix_block(mix, CTL);
+        arr_poll();
+        bad += check("song: a sequence switch that fails stops the song and says why", ok);
     }
 
     printf(bad ? "patbank test FAILED\n" : "patbank test passed\n");

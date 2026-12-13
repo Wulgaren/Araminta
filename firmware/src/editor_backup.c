@@ -167,13 +167,15 @@ static uint32_t ed_bk_commit(void)
 #if FELUCCA_FLASH
         uint32_t k = ed_bk_id - 40u, song = k >= OBJ_PB_N;
         uint32_t s = song ? k - OBJ_PB_N : k / PB_NOBJ, o = song ? PB_SONG_O : k % PB_NOBJ;
+        uint32_t gen = s == PB_LIVE ? pb_live_gen() : st_seq(OBJ_PROJECT0 + s);  /* (the store's commit) */
         if (ed_bk_len && !pb_object_ok(o, ed_bk_len)) return 2;
-        if (o == PB_META_O && (!flash_ok || st_save(pb_obj(s, PB_SONG_O), raw, 0))) return 4;
+        if (o == PB_META_O && (!flash_ok ||
+                               st_save_to(pb_obj(s, PB_SONG_O), raw, 0, pb_write_to(s, PB_SONG_O, gen), gen))) return 4;
         if (!ed_bk_len && o == PB_META_O)
             pb_store_drop(s);                       /* (size 0: no bank, as if never saved) */
-        else if (!flash_ok || st_save(pb_obj(s, o), raw, ed_bk_len)) return 4;
+        else if (!flash_ok || st_save_to(pb_obj(s, o), raw, ed_bk_len, pb_write_to(s, o, gen), gen)) return 4;
         if ((o == PB_META_O || o == PB_SONG_O) && s == PB_LIVE)
-            (void)pb_store_load(PB_LIVE);           /* (the live record, id 0, is in RAM already) */
+            (void)pb_store_load(PB_LIVE, pb_live_gen());   /* (the live record, id 0, is in RAM already) */
         sync_reload = 1; ui.force = 1;
         return 0;
 #else

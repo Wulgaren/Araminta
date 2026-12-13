@@ -89,7 +89,7 @@ static uint32_t arr_entry(const arr_list_t *l, uint32_t i);   /* (the player: en
 static uint32_t arr_steps(uint32_t sec, uint32_t t);          /* (the player: the steps of a list) */
 
 static void arr_edit_done(void);              /* (the player, below: an edit while the song runs) */
-static void arr_enter(uint32_t t, uint32_t sec, uint32_t i, uint32_t prime);
+static int arr_enter(uint32_t t, uint32_t sec, uint32_t i, uint32_t prime);
 /* the song changed: the live store's song object and the autosave's signature */
 static void arr_touch(void)
 {
@@ -281,6 +281,7 @@ static struct {
     uint8_t base[NTRK];                  /* seq_nstart[t] before its step 1: the entry's steps started are seq_nstart - base */
     uint8_t cut[NTRK];                   /* the entry the next section (or the start) begins with is in */
     uint8_t flip, cued;
+    uint8_t err;                         /* pb_select's failure code: the song stops, it does not play the wrong sequence */
 } arr_play;
 
 /* entry i of a list: 0..7 sequence, 8..15 pause */
@@ -350,24 +351,28 @@ static void arr_edit_done(void)
     if (song.playing)
         for (t = 0; t < NTRK; t++)
             if (arr_play.cut[t]) {
-                if (arr_run.bound)
-                    arr_enter(t, arr_run.nsec, 0, 1);         /* (re-prime a track already entered the next section) */
-                else {                                        /* (one section left: it goes on from its list's top) */
-                    arr_enter(t, arr_run.sec, 0, 1);
+                if (arr_run.bound) {
+                    if ((arr_play.err = (uint8_t)arr_enter(t, arr_run.nsec, 0, 1)))
+                        return;                           /* (re-prime a track already entered the next section) */
+                } else {                                        /* (one section left: it goes on from its list's top) */
+                    if ((arr_play.err = (uint8_t)arr_enter(t, arr_run.sec, 0, 1)))
+                        return;
                     arr_play.ent[t] = 0;
                     arr_play.cut[t] = 0;
                 }
             }
 }
 /* entry i of track t's list in section sec goes in. prime: the track's next step is the entry's step 1 (its playhead on
- * the entry's last step); else (late) the entry goes on from the step the track is on */
-static void arr_enter(uint32_t t, uint32_t sec, uint32_t i, uint32_t prime)
+ * the entry's last step); else (late) the entry goes on from the step the track is on. Returns pb_select's failure
+ * code (the entry did not go in: the track is left as it was) */
+static int arr_enter(uint32_t t, uint32_t sec, uint32_t i, uint32_t prime)
 {
     const arr_list_t *l = &arr.sec[sec][t];
     track_t *tr = &trk[t];
     uint32_t e = l->n ? arr_entry(l, i) : PB_N, p = !l->n ? ARR_SILENT : e >= PB_N ? ARR_PAUSE[e - PB_N] : 0u, f;
-    if (!p)
-        (void)pb_select(t, e);                          /* (refused: the one playing goes on) */
+    int rc = 0;
+    if (!p && (rc = pb_select(t, e)) != 0)
+        return rc;
     f = motion_guard();
     seq_pause[t] = (uint8_t)p;
     if (prime) {
@@ -376,6 +381,7 @@ static void arr_enter(uint32_t t, uint32_t sec, uint32_t i, uint32_t prime)
     } else
         arr_play.base[t] = (uint8_t)(seq_nstart[t] - (tr->seq_idx % seq_len(tr) + 1u));
     motion_unguard(f);
+    return 0;
 }
 /* PLAY (the UI, before its transport request): the song from section sec, each track's first entry in */
 static void arr_cue(uint32_t sec)
@@ -385,7 +391,11 @@ static void arr_cue(uint32_t sec)
     sec = sec < arr.nsec ? sec : 0u;
     arr_ready(sec);
     for (t = 0; t < NTRK; t++) {
-        arr_enter(t, sec, 0, 1);
+        int rc = arr_enter(t, sec, 0, 1);
+        if (rc) {
+            arr_play.err = (uint8_t)rc;                 /* (the start's arr_poll stops it and says why) */
+            return;
+        }
         arr_play.cut[t] = 1;
     }
     arr_play.cued = 1;
@@ -395,12 +405,21 @@ static void arr_poll(void)
 {
     uint32_t t, clk;
     pb_need();
+    if (arr_play.err) {                                       /* a sequence the song needs did not go in: stop */
+        uint32_t rc = arr_play.err;
+        arr_play.err = 0;
+        arr_play.cued = 0;
+        ui_message(rc == 4u ? "SEQUENCES FULL" : "AUTOMATION FULL");
+        seq_stop();
+        transport_req = 0;
+        return;
+    }
     if (arr_play.flip != arr_run.flip) {                      /* a section (or the song) has started */
         arr_play.flip = arr_run.flip;
         arr_play.cued = 0;
         for (t = 0; t < NTRK; t++) {
-            if (!arr_play.cut[t])
-                arr_enter(t, arr_run.sec, 0, 0);        /* (late) */
+            if (!arr_play.cut[t] && (arr_play.err = (uint8_t)arr_enter(t, arr_run.sec, 0, 0)))
+                return;                                 /* (late; a failed switch stops the song in the next poll) */
             arr_play.cut[t] = 0;
             arr_play.ent[t] = 0;
         }
@@ -421,12 +440,16 @@ static void arr_poll(void)
         const arr_list_t *l = &arr.sec[arr_run.sec][t];
         if (arr_play.cut[t])
             continue;
-        if (arr_run.bound && !arr_run.left && seq_left(&trk[t]) >= seq_left(&trk[clk])) {
-            arr_enter(t, arr_run.nsec, 0, 1);           /* the section ends within this step */
+        if (arr_run.bound && !arr_run.left && !trk[t].nd_late &&   /* (a NUDGE latched: the section switch waits) */
+            seq_left(&trk[t]) >= seq_left(&trk[clk])) {
+            if ((arr_play.err = (uint8_t)arr_enter(t, arr_run.nsec, 0, 1)))   /* the section ends within this step */
+                return;
             arr_play.cut[t] = 1;
-        } else if (l->n && (uint8_t)(seq_nstart[t] - arr_play.base[t]) >= seq_len(&trk[t])) {
+        } else if (l->n && !trk[t].nd_late &&       /* (a NUDGE latched for this step: the switch waits for it) */
+                   (uint8_t)(seq_nstart[t] - arr_play.base[t]) >= seq_len(&trk[t])) {
             arr_play.ent[t] = (uint8_t)((arr_play.ent[t] + 1u) % l->n);   /* on the entry's last step: the next one */
-            arr_enter(t, arr_run.sec, arr_play.ent[t], 1);
+            if ((arr_play.err = (uint8_t)arr_enter(t, arr_run.sec, arr_play.ent[t], 1)))
+                return;
         }
     }
 }

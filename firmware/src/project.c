@@ -1293,8 +1293,9 @@ static int proj_unpack(project_t *q, const uint8_t *b, uint32_t st)
 #ifndef PROJ_HOST
 #if FELUCCA_FLASH
 /* the sequence banks (patbank_store.c, included after this file: its object RAM is proj_wire) */
-static int pb_store_save(uint32_t s, uint32_t mask);
-static int pb_store_load(uint32_t s);
+static int pb_store_save(uint32_t s, uint32_t mask, uint32_t gen);
+static int pb_store_load(uint32_t s, uint32_t gen);
+static uint32_t pb_live_gen(void);
 static int pb_flush_live(void);
 #endif
 _Static_assert(PF_NFX == PROJ_LANE_NFX && PF_OCTD == PROJ_LANE20_OCTD && sizeof pfx_lane == PROJ_LANE_SIZE,
@@ -1478,7 +1479,7 @@ static int project_save_as(uint32_t slot, const char *name)
     }
 #if FELUCCA_FLASH
     if (flash_ok) {                                    /* the sequences first: the record is what makes the slot */
-        int rc = pb_store_save(slot & 3u, PB_ALLOBJ);
+        int rc = pb_store_save(slot & 3u, PB_ALLOBJ, st_next_seq(OBJ_PROJECT0 + (slot & 3u)));
         if (rc) {
             ui_message(rc == 3 ? "AUTOMATION FULL" : rc == 4 ? "SEQUENCES FULL" : "SAVE ERROR");
             return 2;
@@ -1708,7 +1709,8 @@ static void project_load(uint32_t slot)
         step_from_set((slot & 3u) + 1u);
 #if FELUCCA_FLASH
         if (flash_ok)
-            (void)pb_store_load(slot & 3u);             /* (the project's other sequences, and the one that plays) */
+            (void)pb_store_load(slot & 3u,
+                                st_seq(OBJ_PROJECT0 + (slot & 3u)));   /* (the sequences, in the record's generation) */
 #endif
     }
 }
@@ -1949,7 +1951,7 @@ static int autosave_boot(int allowed)
         if (n > 0 && proj_import(&proj_scratch, &proj_wire, n)) {
             proj_bound(&proj_scratch);
             if (!project_restore_runtime(&proj_scratch)) {
-                (void)pb_store_load(PB_LIVE);
+                (void)pb_store_load(PB_LIVE, pb_live_gen());   /* (the bank's own last complete flush) */
                 ui_message("RESTORED");
                 rc = 1;
             }
