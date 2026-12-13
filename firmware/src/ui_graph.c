@@ -1120,11 +1120,12 @@ static uint32_t graph_signature(void)
             h = (h ^ pr_held()) * 16777619u;
         }
     }
-    if (pg->graph == GR_SONG) {                      /* the song, its section, track and entry cursor */
+    if (pg->graph == GR_SONG) {                      /* the song, its cursors, and the playing section's lock */
         h = fnv(h, &arr, sizeof arr);
         h = fnv(h, &arr_ui_sec, 1);
         h = fnv(h, &arr_ui_trk, 1);
         h = fnv(h, &arr_ui_ent, 1);
+        h ^= (uint32_t)arr_sec_locked(arr_ui_sec) * 40503u;   /* the header's CAN'T EDIT */
     }
     return h;
 }
@@ -1584,7 +1585,7 @@ static void graph_song(void)
             if (w >= tw + gx + 6) {
                 int32_t tx = x + (w - tw - gx) / 2;
                 if (i == 0)
-                    song_inf(tx, ly + CAP_IN(S, lane_h) + AF_S_CAP_H / 2, T_DIM);
+                    song_inf(tx, ly + CAP_IN(S, lane_h) + AF_S_CAP_Y + AF_S_CAP_H / 2, T_DIM);
                 cv_text_on(tx + gx, ly + CAP_IN(S, lane_h), &AF_S, b, T_DIM, T_SURF);
             }
             x += w;
