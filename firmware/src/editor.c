@@ -19,7 +19,8 @@ enum { ED_INFO = 1, ED_GET, ED_SET, ED_DUMP, ED_DESC, ED_STEP_GET, ED_STEP_SET, 
        ED_TRACK_PARAM, ED_TRACK_CHANGED, ED_SONG,
        ED_UI_STATE, ED_UI_SET, ED_UI_PALETTES, ED_FAV_GET, ED_FAV_SET,
        ED_MOTION = 64, ED_BACKUP_LIST, ED_BACKUP_GET, ED_BACKUP_PUT,
-       ED_MATRIX = 103 };                                                   /* 4.2: the eight matrix slots (INFO 58 01) */
+       ED_MATRIX = 103,                                                    /* 4.2: the eight matrix slots (INFO 58 01) */
+       ED_SONG2 = 104 };                                                   /* the whole song read / written, play from a section */
 
 /* the longest reply, MOTION op 8: header 5, track / rc / on / count / max 7, every record 4 + its kind 1, F7 */
 static uint8_t ed_out[5u + 7u + MOTION_MAX * 5u + 1u] __attribute__((section(".pool")));
@@ -408,6 +409,8 @@ static int ed_args_ok(uint32_t cmd, const uint8_t *a, uint32_t n)
                a[0] < NTRK;
     case ED_SONG:
         return n && (a[0] == 1u || a[0] == 5u || n == 1u);
+    case ED_SONG2:                                 /* ops 0..6 (the lengths in the handler) */
+        return n && a[0] <= 6u;
     case ED_MATRIX:                                /* track (get), or track, slot, SRC, DST, AMT + 64 (set) */
         return (n == 1u || (n == 5u && a[1] < NMSLOT)) && a[0] < NTRK;
     default:
@@ -478,6 +481,7 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
         ed_b(0x56); ed_b(1); ed_b(FM6_NBANK_TOTAL); ed_b(FM6_NBANK_TOTAL >> 7); /* 128 voices as two 7-bit bytes (00 01); cmds 74..77; SLOT 17..144 = B1..B128 */
         ed_b(0x58); ed_b(1); ed_b(NMSLOT);   /* 4.2: MATRIX (cmd 103), the matrix's eight slots; 5..8 have no id */
         ed_b(0x59); ed_b(1); ed_b(1);   /* BEND: motion id 61 is the automation-only bend lane */
+        ed_b(0x5A); ed_b(1); ed_b(1);   /* SONG cmd 104: the whole song read / written, play from a section */
         break;
     case ED_MATRIX: {                                      /* track [, slot, SRC, DST, AMT + 64] -> track, 8 slots */
         track_t *t = &trk[a[0]];
@@ -827,6 +831,99 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
         transport_req = 2;
         ed_b(3); ed_b(0);
         break;
+    case ED_SONG2: {                                    /* cmd 104: the song's meta, one section, PLAY, STOP, edits */
+        uint32_t op = a[0], rc = 0, s, t, i;
+        if (op == 0u) {                                 /* META GET: counts only */
+            if (na != 1u) return;
+            ed_b(0); ed_b(0);
+            ed_b(arr.nsec);
+            ed_b(song.playing ? 1 : 0);
+            ed_b(song.playing ? arr_run.sec : 127);
+            for (t = 0; t < NTRK; t++)
+                ed_b((uint8_t)trk[t].p[P_SDIV]);
+            for (t = 0; t < NTRK; t++)
+                for (i = 0; i < PB_N; i++)
+                    ed_b(pb_len[t * PB_N + i]);
+            for (s = 0; s < arr.nsec; s++)
+                for (t = 0; t < NTRK; t++)
+                    ed_b(arr.sec[s][t].n);
+            break;
+        }
+        if (op == 1u) {                                 /* SECTION GET: s -> s, 4 x (n + 16 entries) */
+            if (na != 2u || a[1] >= arr.nsec) return;
+            s = a[1];
+            ed_b(1); ed_b(0); ed_b(s);
+            for (t = 0; t < NTRK; t++) {
+                ed_b(arr.sec[s][t].n);
+                for (i = 0; i < ARR_ENT; i++)
+                    ed_b((arr.sec[s][t].e[i / 2u] >> (i & 1u) * 4u) & 15u);
+            }
+            break;
+        }
+        if (op == 4u) {                                 /* SECTION SET: s, 4 x (n + 16 entries) */
+            if (na != 2u + NTRK * (ARR_ENT + 1u) || a[1] >= arr.nsec) return;
+            s = a[1];
+            for (t = 0; t < NTRK && !rc; t++) {
+                const uint8_t *l = a + 2u + t * (ARR_ENT + 1u);
+                if (l[0] > ARR_ENT)
+                    rc = 1;
+                else
+                    for (i = 0; i < ARR_ENT; i++)
+                        if (l[1u + i] > 15u) { rc = 1; break; }
+            }
+            if (!rc && (song.playing || seq_counting()))
+                rc = 2;
+            else if (!rc) {
+                for (t = 0; t < NTRK; t++) {
+                    const uint8_t *l = a + 2u + t * (ARR_ENT + 1u);
+                    arr_list_t *x = &arr.sec[s][t];
+                    x->n = l[0];
+                    memset(x->e, 0, sizeof x->e);
+                    for (i = 0; i < l[0]; i++)
+                        arr_nib(x, i, l[1u + i]);
+                }
+                arr_cur_clamp();
+                arr_touch();
+                ui.force = 1;
+            }
+            ed_b(4); ed_b(rc); ed_b(arr.nsec); ed_b(song.playing ? 1 : 0);
+            break;
+        }
+        if (op == 5u || op == 6u) {                     /* SECTION ADD / DEL: s */
+            if (na != 2u || a[1] >= arr.nsec) return;
+            s = a[1];
+            if ((op == 5u && arr.nsec >= ARR_SEC) || (op == 6u && arr.nsec <= 1u))
+                rc = 1;
+            else if (song.playing || seq_counting())
+                rc = 2;
+            else {
+                if (op == 5u) arr_sec_add(s);
+                else arr_sec_del(s);
+                arr_cur_clamp();
+                ui.force = 1;
+            }
+            ed_b(op); ed_b(rc); ed_b(arr.nsec); ed_b(song.playing ? 1 : 0);
+            break;
+        }
+        if (op == 2u) {                                 /* PLAY: section below nsec, transport stopped */
+            if (na != 2u || a[1] >= arr.nsec) return;
+            if (song.playing || seq_counting())
+                rc = 2;
+            else {
+                arr_cue(a[1]);
+                transport_req = 1;
+            }
+            ed_b(2); ed_b(rc); ed_b(arr.nsec); ed_b(song.playing ? 1 : 0);
+            break;
+        }
+        if (op == 3u) {                                 /* STOP */
+            if (na != 1u) return;
+            transport_req = 2;
+            ed_b(3); ed_b(0); ed_b(arr.nsec); ed_b(song.playing ? 1 : 0);
+            break;
+        }
+        return;                                         /* any other op: no reply */
+    }
     default:
         return;
     }

@@ -1146,3 +1146,30 @@ device gone at ~0.3 s, the MIDI port gone at ~0.57 s and back at ~1.15 s; ON -> 
 at ~0.6 s while the MIDI port was not seen to disappear at all (so do not wait for a disconnect event: after
 a real change, wait ~1.5 s and open again). What the editor sends in that window is lost, `WATCH` ends with the
 bus reset (send `INFO` and `WATCH` again after reconnecting), and a backup in progress answers rc 5 (stale).
+
+## SONG: command 104
+
+INFO appends `5A 01 01` after the BEND tag (`59 01 01`). The song is up to 16 sections, each four tracks' lists of
+up to 16 entries; an entry below 8 plays that sequence (0..7), and an entry e ≥ 8 is a pause of 1, 2, 3, 4, 5, 8,
+16 or 32 steps (e − 8). Every byte is 7 bit: a list travels as its count n (0..16) followed by 16 entry bytes
+(entry i, 0..15), so no byte carries two entries. Entries at i ≥ n are 0. Command 33 op 3 still stops the transport.
+
+| op | Request args | Reply args |
+| --- | --- | --- |
+| 0 META GET | — | op 0, rc 0, nsec, playing (0/1), cur, the four tracks' DIV (`P_SDIV`, id 30), then 4 × 8 sequence LEN (track-major), then for s = 0..nsec-1 and t = 0..3 the list count n (counts only) |
+| 1 SECTION GET | 1, s (s < nsec) | op 1, rc 0, s, then for t = 0..3: n and the 16 entry bytes |
+| 2 PLAY | 2, s (s < nsec) | op 2, rc, nsec, playing (0/1) |
+| 3 STOP | 3 | op 3, rc, nsec, playing (0/1) |
+| 4 SECTION SET | 4, s, then 4 × (n and 16 entry bytes) | op 4, rc, nsec, playing (0/1) |
+| 5 SECTION ADD | 5, s | op 5, rc, nsec, playing (0/1) |
+| 6 SECTION DEL | 6, s | op 6, rc, nsec, playing (0/1) |
+
+`cur` is the section playing while the transport plays, else 127. META GET is at most 111 bytes, SECTION GET 77, and
+SECTION SET takes 70 request args.
+
+`rc`: 0 ok; 1 invalid (SECTION SET: a count above 16 or an entry above 15; SECTION ADD: nsec is already 16; SECTION
+DEL: one section; nothing changes); 2 the transport is playing or counting in (ops 2, 4, 5 and 6; nothing changes).
+
+SECTION SET overwrites that section, storing the entries at i ≥ n as 0. SECTION ADD copies section s after the last
+one; SECTION DEL removes it. SET requires a stopped transport. PLAY cues that section and asks the transport to
+start. A section at or past nsec, any other op, or a wrong argument count gets no reply.

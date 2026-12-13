@@ -945,6 +945,52 @@ async function editorRatchet() {
   o.done();
 }
 
+/* SONG: command 104 (INFO 5A, EDITOR_PROTOCOL.md "SONG"): meta, one section, play / stop, edits */
+async function editorSong() {
+  const { rq, done } = attachMock({});
+  const C = E.CMD;
+  const info = E.parse[C.INFO](await rq(E.req.info()));
+  ok(info.song === 1, "song: INFO 5A 01 01");
+
+  let m = E.parse[C.SONG2](await rq(E.req.song2Meta()));
+  ok(m.op === 0 && m.rc === 0 && m.nsec === 1 && m.playing === false && m.cur === 127
+    && js(m.div) === "[2,2,2,2]" && m.len.length === 4 && m.len.every((l) => l.length === 8)
+    && js(m.counts) === "[[1,1,1,1]]", "song: META GET defaults (nsec 1, cur 127, DIV 2, counts 1)");
+
+  let sec = E.parse[C.SONG2](await rq(E.req.song2Section(0)));
+  ok(sec.op === 1 && sec.rc === 0 && sec.s === 0 && js(sec.lists) === "[[0],[0],[0],[0]]",
+    "song: SECTION GET 0: four lists of [0]");
+
+  let r = E.parse[C.SONG2](await rq(E.req.song2Set(0, [[1, 9], [2], [], []])));
+  ok(r.op === 4 && r.rc === 0 && r.nsec === 1 && r.playing === false, "song: SECTION SET 0");
+  sec = E.parse[C.SONG2](await rq(E.req.song2Section(0)));
+  m = E.parse[C.SONG2](await rq(E.req.song2Meta()));
+  ok(js(sec.lists) === "[[1,9],[2],[],[]]" && js(m.counts) === "[[2,1,0,0]]",
+    "song: SECTION SET readback, META counts [2,1,0,0]");
+
+  const bad = [4, 0, 17, ...new Array(67).fill(0)];   /* (req.song2Set validates; the raw frame does not) */
+  r = E.parse[C.SONG2](await rq([C.SONG2, bad]));
+  sec = E.parse[C.SONG2](await rq(E.req.song2Section(0)));
+  ok(r.rc === 1 && js(sec.lists) === "[[1,9],[2],[],[]]", "song: SECTION SET count 17 -> rc 1, unchanged");
+
+  r = E.parse[C.SONG2](await rq(E.req.song2Add(0)));
+  const s1 = E.parse[C.SONG2](await rq(E.req.song2Section(1)));
+  ok(r.rc === 0 && r.nsec === 2 && js(s1.lists) === "[[1,9],[2],[],[]]", "song: SECTION ADD 0 copies it after the last");
+  r = E.parse[C.SONG2](await rq(E.req.song2Del(0)));
+  const s0 = E.parse[C.SONG2](await rq(E.req.song2Section(0)));
+  ok(r.rc === 0 && r.nsec === 1 && js(s0.lists) === "[[1,9],[2],[],[]]", "song: SECTION DEL 0 leaves the copy");
+
+  r = E.parse[C.SONG2](await rq(E.req.song2Play(0)));
+  m = E.parse[C.SONG2](await rq(E.req.song2Meta()));
+  ok(r.rc === 0 && r.playing === true && m.playing === true && m.cur === 0, "song: PLAY 0 -> playing, cur 0");
+  r = E.parse[C.SONG2](await rq(E.req.song2Set(0, [[1], [], [], []])));
+  ok(r.rc === 2, "song: SECTION SET while playing -> rc 2");
+  r = E.parse[C.SONG2](await rq(E.req.song2Stop()));
+  m = E.parse[C.SONG2](await rq(E.req.song2Meta()));
+  ok(r.rc === 0 && r.playing === false && m.playing === false && m.cur === 127, "song: STOP -> not playing, cur 127");
+  done();
+}
+
 async function editorLive() {
   const C = E.CMD;
   const { m, link, rq, sent, ev, done } = attachMock({ watchMs: 250 });
@@ -1851,6 +1897,7 @@ await analogOscPages();
 await editorLibrarian();
 await editorGrid();
 await editorRatchet();
+await editorSong();
 await editorLive();
 await preferenceReplies();
 await editorTracks();

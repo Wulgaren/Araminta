@@ -374,28 +374,29 @@ static int preferences(void)
     uint32_t i;
     reset();
     uint32_t n = request(ED_INFO, a, 0);
-    for (i = n > 47u ? n - 47u : 0u; i + 2u < n; i++)
+    for (i = n > 50u ? n - 50u : 0u; i + 2u < n; i++)
         no57 &= host_wire[i] != 0x57;
     bad += check("INFO: 16 after NTRK and the tagged blocks, no SONG lanes tag",
         ED_SONG == 33 && ED_UI_STATE == 34 && ED_FAV_SET == 38 && no57 &&
-        host_wire[n - 49] == NTRK && host_wire[n - 48] == 16 &&
-        host_wire[n - 47] == 0x55 && host_wire[n - 46] == 1 && host_wire[n - 45] == 9 &&
-        host_wire[n - 44] == 0x4d && host_wire[n - 43] == 1 &&
-        host_wire[n - 42] == 64u && host_wire[n - 41] == 1 &&   /* (64 kept: 41 01 says 128) */
-        host_wire[n - 40] == 0x42 && host_wire[n - 39] == 1 && host_wire[n - 38] == 3 &&
-        host_wire[n - 37] == 0x46 && host_wire[n - 36] == 1 && host_wire[n - 35] == FM6_NFACTORY &&
-        host_wire[n - 34] == 0 &&                        /* (no bank since 1.0.3) */
-        host_wire[n - 33] == 0x53 && host_wire[n - 32] == 1 && host_wire[n - 31] == 3 &&
-        host_wire[n - 30] == 0x50 && host_wire[n - 29] == 1 && host_wire[n - 28] == 3 &&   /* FM6 v2: no bank, preset patches */
-        host_wire[n - 27] == 0x4E && host_wire[n - 26] == 1 && host_wire[n - 25] == 25 &&   /* MENU settings: 25 items */
-        host_wire[n - 24] == 0x52 && host_wire[n - 23] == 1 && host_wire[n - 22] == 4 &&   /* RATCH */
-        host_wire[n - 21] == 0x4C && host_wire[n - 20] == 1 && host_wire[n - 19] == 1 &&   /* 1.1 parameter locks */
-        host_wire[n - 18] == 0x41 && host_wire[n - 17] == 1 && host_wire[n - 16] == 127 && host_wire[n - 15] == 1 &&   /* 255 */
-        host_wire[n - 14] == 0x54 && host_wire[n - 13] == 1 && host_wire[n - 12] == NUDGE_DIV &&   /* 1.2: NUDGE */
-        host_wire[n - 11] == 0x56 && host_wire[n - 10] == 1 && host_wire[n - 9] == 0 &&
-        host_wire[n - 8] == 1 &&   /* 128 voices: two 7-bit bytes 00 01 */
-        host_wire[n - 7] == 0x58 && host_wire[n - 6] == 1 && host_wire[n - 5] == NMSLOT &&   /* 4.2: MATRIX */
-        host_wire[n - 4] == 0x59 && host_wire[n - 3] == 1 && host_wire[n - 2] == 1);   /* BEND: motion id 61 */
+        host_wire[n - 52] == NTRK && host_wire[n - 51] == 16 &&
+        host_wire[n - 50] == 0x55 && host_wire[n - 49] == 1 && host_wire[n - 48] == 9 &&
+        host_wire[n - 47] == 0x4d && host_wire[n - 46] == 1 &&
+        host_wire[n - 45] == 64u && host_wire[n - 44] == 1 &&   /* (64 kept: 41 01 says 128) */
+        host_wire[n - 43] == 0x42 && host_wire[n - 42] == 1 && host_wire[n - 41] == 3 &&
+        host_wire[n - 40] == 0x46 && host_wire[n - 39] == 1 && host_wire[n - 38] == FM6_NFACTORY &&
+        host_wire[n - 37] == 0 &&                        /* (no bank since 1.0.3) */
+        host_wire[n - 36] == 0x53 && host_wire[n - 35] == 1 && host_wire[n - 34] == 3 &&
+        host_wire[n - 33] == 0x50 && host_wire[n - 32] == 1 && host_wire[n - 31] == 3 &&   /* FM6 v2: no bank, preset patches */
+        host_wire[n - 30] == 0x4E && host_wire[n - 29] == 1 && host_wire[n - 28] == 25 &&   /* MENU settings: 25 items */
+        host_wire[n - 27] == 0x52 && host_wire[n - 26] == 1 && host_wire[n - 25] == 4 &&   /* RATCH */
+        host_wire[n - 24] == 0x4C && host_wire[n - 23] == 1 && host_wire[n - 22] == 1 &&   /* 1.1 parameter locks */
+        host_wire[n - 21] == 0x41 && host_wire[n - 20] == 1 && host_wire[n - 19] == 127 && host_wire[n - 18] == 1 &&   /* 255 */
+        host_wire[n - 17] == 0x54 && host_wire[n - 16] == 1 && host_wire[n - 15] == NUDGE_DIV &&   /* 1.2: NUDGE */
+        host_wire[n - 14] == 0x56 && host_wire[n - 13] == 1 && host_wire[n - 12] == 0 &&
+        host_wire[n - 11] == 1 &&   /* 128 voices: two 7-bit bytes 00 01 */
+        host_wire[n - 10] == 0x58 && host_wire[n - 9] == 1 && host_wire[n - 8] == NMSLOT &&   /* 4.2: MATRIX */
+        host_wire[n - 7] == 0x59 && host_wire[n - 6] == 1 && host_wire[n - 5] == 1 &&   /* BEND: motion id 61 */
+        host_wire[n - 4] == 0x5A && host_wire[n - 3] == 1 && host_wire[n - 2] == 1);   /* SONG: cmd 104 */
     request(ED_UI_SET, a, 2);
     bad += check("UI_SET updates the actual palette and reports RAM-only saving",
         host_wire[5] == 3 && settings.palette == 7 && T_BG == UI_PALETTES[7].bg);
@@ -631,6 +632,78 @@ static int song_protocol(void)
     bad += check("SONG op 1 gets no reply", !request(ED_SONG, a, 2));
     a[0] = 3; a[1] = 0;
     bad += check("SONG op 3 with an extra byte gets no reply", !request(ED_SONG, a, 2));
+    return bad;
+}
+
+/* SONG cmd 104: META GET, one section read / written, sections added / removed, PLAY, STOP */
+static int song2_protocol(void)
+{
+    uint8_t a[2u + NTRK * (16u + 1u)];
+    uint32_t n;
+    int bad = 0;
+    reset();
+    seq_stop();                                          /* (reset() leaves the transport's count-in where it was) */
+    pb_clear_all();                                      /* (a known song and sequence state) */
+    a[0] = 0;
+    n = request(ED_SONG2, a, 1);                         /* META GET, the default song */
+    bad += check("SONG2 META GET: one section, stopped, cur 127",
+                 n == 51u && host_wire[4] == ED_SONG2 && host_wire[5] == 0 && host_wire[6] == 0 &&
+                 host_wire[7] == 1 && host_wire[8] == 0 && host_wire[9] == 127);
+    memset(a, 0, sizeof a);
+    a[0] = 4; a[1] = 0;                                  /* SECTION SET 0: track 0 [1, 9] (9 = a pause of 2 steps) */
+    a[2] = 2; a[3] = 1; a[4] = 9;
+    n = request(ED_SONG2, a, sizeof a);
+    bad += check("SONG2 SECTION SET: section 0, reply 4 0 1 0",
+                 n == 10u && host_wire[4] == ED_SONG2 && host_wire[5] == 4 && host_wire[6] == 0 &&
+                 host_wire[7] == 1 && host_wire[8] == 0);
+    a[0] = 1; a[1] = 0;
+    n = request(ED_SONG2, a, 2);                         /* SECTION GET 0 */
+    bad += check("SONG2 SECTION GET: the list read back",
+                 n == 77u && host_wire[5] == 1 && host_wire[6] == 0 && host_wire[7] == 0 &&
+                 host_wire[8] == 2 && host_wire[9] == 1 && host_wire[10] == 9 && host_wire[25] == 0);
+    a[0] = 5; a[1] = 0;
+    n = request(ED_SONG2, a, 2);                         /* SECTION ADD 0 */
+    bad += check("SONG2 SECTION ADD: two sections",
+                 n == 10u && host_wire[5] == 5 && host_wire[6] == 0 && host_wire[7] == 2);
+    a[0] = 1; a[1] = 1;
+    n = request(ED_SONG2, a, 2);                         /* SECTION GET 1: the copy */
+    bad += check("SONG2 SECTION ADD: section 1 is the copy",
+                 n == 77u && host_wire[7] == 1 && host_wire[8] == 2 && host_wire[9] == 1 && host_wire[10] == 9);
+    a[0] = 6; a[1] = 0;
+    n = request(ED_SONG2, a, 2);                         /* SECTION DEL 0 */
+    bad += check("SONG2 SECTION DEL: one section, the copy remains",
+                 n == 10u && host_wire[5] == 6 && host_wire[6] == 0 && host_wire[7] == 1);
+    a[0] = 1; a[1] = 0;
+    n = request(ED_SONG2, a, 2);
+    bad += check("SONG2 SECTION DEL: what was section 1 is now 0",
+                 n == 77u && host_wire[8] == 2 && host_wire[9] == 1 && host_wire[10] == 9);
+    memset(a, 0, sizeof a);
+    a[0] = 4; a[1] = 0; a[2] = 17;                       /* count above 16 */
+    n = request(ED_SONG2, a, sizeof a);
+    bad += check("SONG2 SECTION SET refuses a count above 16 and leaves the song",
+                 n == 10u && host_wire[5] == 4 && host_wire[6] == 1 && arr.sec[0][0].n == 2 &&
+                 arr.sec[0][0].e[0] == 0x91);
+    a[2] = 1; a[3] = 16;                                 /* entry above 15 */
+    n = request(ED_SONG2, a, sizeof a);
+    bad += check("SONG2 SECTION SET refuses an entry above 15 and leaves the song",
+                 n == 10u && host_wire[5] == 4 && host_wire[6] == 1 && arr.sec[0][0].n == 2 &&
+                 arr.sec[0][0].e[0] == 0x91);
+    a[0] = 2; a[1] = 0;                                  /* PLAY 0 */
+    n = request(ED_SONG2, a, 2);
+    bad += check("SONG2 PLAY asks the transport to start",
+                 n == 10u && host_wire[5] == 2 && host_wire[6] == 0 && transport_req == 1);
+    a[0] = 3;
+    n = request(ED_SONG2, a, 1);                         /* STOP */
+    bad += check("SONG2 STOP asks the transport to stop",
+                 n == 10u && host_wire[5] == 3 && host_wire[6] == 0 && transport_req == 2);
+    a[0] = 1; a[1] = 1;                                  /* section past nsec */
+    bad += check("SONG2 SECTION GET past nsec: no reply", !request(ED_SONG2, a, 2));
+    a[0] = 7;
+    bad += check("SONG2 op 7: no reply", !request(ED_SONG2, a, 1));
+    a[0] = 0;
+    n = request(ED_INFO, a, 0);
+    bad += check("SONG2 INFO tail still ends 5A 01 01",
+                 n > 4u && host_wire[n - 4] == 0x5A && host_wire[n - 3] == 1 && host_wire[n - 2] == 1);
     return bad;
 }
 
@@ -1392,7 +1465,7 @@ static int alloc_preserves_cgld(void)
 int main(void)
 {
     int bad = preferences() + motion_locks() + dump_order() + slown_descriptor() + pitch_locks() + bend_automation() +
-              matrix_edits_preserve_fx_locks() + editor_fx_order() + framing() + dispatch() + uart_recovery() + steps() + preset_flash_stop() + song_protocol() + malformed_saves() +
+              matrix_edits_preserve_fx_locks() + editor_fx_order() + framing() + dispatch() + uart_recovery() + steps() + preset_flash_stop() + song_protocol() + song2_protocol() + malformed_saves() +
               fm6_patches() + user_preset_roundtrip() + matrix_protocol() + live_sync() + usb_burst() + menu_protocol() + drum_kit_retired() +
               alloc_preserves_cgld();
     printf("%s\n", bad ? "EDITOR TEST FAILED" : "editor test passed");
