@@ -140,6 +140,63 @@ static void note(uint32_t t, uint32_t i, uint32_t n)       /* step i of track t:
     s->time = ST_NOTE; s->n = 1; step_set_note(s, 0, n); s->vel = 100;
 }
 static int has(uint32_t t, uint32_t i, uint32_t n) { return trk[t].step[i].n == 1 && step_note(&trk[t].step[i], 0) == n; }
+
+/* the song player (arrange.c): sequence s of track t made len steps long, a note on each step */
+static void mkseq(uint32_t t, uint32_t s, uint32_t len)
+{
+    uint32_t i;
+    (void)pb_select(t, s);
+    trk[t].p[P_SLEN] = (int16_t)len;
+    for (i = 0; i < len; i++)
+        note(t, i, 60u + s);
+}
+/* track t's list in section sec: '1'..'8' sequences, 'a'..'h' pauses of 1 2 3 4 5 8 16 32 steps */
+static void song_list(uint32_t sec, uint32_t t, const char *l)
+{
+    arr_list_t *L = &arr.sec[sec][t];
+    uint32_t i, e;
+    memset(L, 0, sizeof *L);
+    for (i = 0; l[i]; i++) {
+        e = l[i] >= 'a' ? 8u + (uint32_t)(l[i] - 'a') : (uint32_t)(l[i] - '1');
+        L->e[i / 2u] |= (uint8_t)(e << (i & 1u) * 4u);
+    }
+    L->n = (uint8_t)i;
+    if (arr.nsec < sec + 1u)
+        arr.nsec = (uint8_t)(sec + 1u);
+}
+/* PLAY (from section sec) for `steps` steps of track 1, the main loop after every block. Per track, each step that
+ * starts: "<sequence><step> " or "-<step> " in a pause ("!" after it: a pause sounded), and the block it started in */
+static char trace[NTRK][1024];
+static uint32_t at_blk[NTRK][64];
+static void song_run(uint32_t sec, uint32_t steps)
+{
+    int32_t o[2 * CTL];
+    uint32_t t, blk, n[NTRK] = {0};
+    uint8_t seen[NTRK];
+    for (t = 0; t < NTRK; t++) {
+        trace[t][0] = 0;
+        seen[t] = seq_nstart[t];
+    }
+    arr_cue(sec);
+    transport_req = 1;
+    for (blk = 0; n[0] < steps && blk < 1000000u; blk++) {
+        mix_block(o, CTL);
+        for (t = 0; t < NTRK; t++) {
+            if (seen[t] == seq_nstart[t])
+                continue;
+            seen[t] = seq_nstart[t];
+            at_blk[t][n[t] < 63u ? n[t] : 63u] = blk;
+            n[t]++;
+            sprintf(trace[t] + strlen(trace[t]), "%c%u%s ", seq_pause[t] ? '-' : (char)('1' + pb_cur[t]),
+                    trk[t].seq_idx, seq_pause[t] && trk[t].seq_n ? "!" : "");
+        }
+        arr_poll();
+    }
+    transport_req = 2;
+    mix_block(o, CTL);
+    arr_poll();
+}
+static int same_blocks(uint32_t t, uint32_t k, uint32_t t0, uint32_t k0) { return at_blk[t][k] == at_blk[t0][k0]; }
 static void as_run(uint32_t ms)
 {
     uint32_t end = fm1_ms + ms;
@@ -515,6 +572,65 @@ int main(void)
         pb_reset_to_live();
         ok &= arr.nsec == 1 && arr.sec[0][3].n == 1 && arr.sec[0][3].e[0] == 0 && (pb_dirty >> PB_SONG_O & 1u);
         bad += check("song: none or damaged in a store, and new music: one section, each track its sequence", ok);
+    }
+
+    {   /* one section: each track plays its list left to right and loops it on its own, never restarted */
+        reset();
+        mkseq(0, 0, 2); mkseq(0, 1, 3);
+        mkseq(1, 0, 4);
+        song_list(0, 0, "12");
+        song_list(0, 1, "1");
+        song_run(0, 12);
+        ok = !strcmp(trace[0], "10 11 20 21 22 10 11 20 21 22 10 11 ") &&
+             !strcmp(trace[1], "10 11 12 13 10 11 12 13 10 11 12 13 ");
+        if (!ok) printf("  T1 %s\n  T2 %s\n", trace[0], trace[1]);
+        bad += check("song, one section: a list plays its sequences in turn and loops, the tracks apart", ok);
+    }
+    {   /* a pause: that many silent steps, then the list goes on */
+        reset();
+        mkseq(0, 0, 2);
+        song_list(0, 0, "1c");
+        song_run(0, 8);
+        ok = !strcmp(trace[0], "10 11 -0 -1 -2 10 11 -0 ");
+        if (!ok) printf("  T1 %s\n", trace[0]);
+        bad += check("song: a pause plays its steps silent, then the list goes on", ok);
+    }
+    {   /* sections: the longest list is the section; the others loop and are cut; all start the next one on step 1 */
+        uint32_t k;
+        reset();
+        mkseq(0, 1, 3); mkseq(0, 0, 4);
+        mkseq(1, 1, 3); mkseq(1, 2, 2); mkseq(1, 0, 2);
+        mkseq(3, 0, 8);
+        song_list(0, 0, "1"); song_list(0, 1, "23"); song_list(0, 2, ""); song_list(0, 3, "b");
+        song_list(1, 0, "2"); song_list(1, 1, "1"); song_list(1, 2, ""); song_list(1, 3, "1");
+        song_run(0, 18);
+        ok = !strcmp(trace[0], "10 11 12 13 10 20 21 22 20 21 22 20 21 10 11 12 13 10 ") &&
+             !strcmp(trace[1], "20 21 22 30 31 10 11 10 11 10 11 10 11 20 21 22 30 31 ") &&
+             !strcmp(trace[2], "-0 -1 -2 -3 -4 -0 -1 -2 -3 -4 -5 -6 -7 -0 -1 -2 -3 -4 ") &&
+             !strcmp(trace[3], "-0 -1 -0 -1 -0 10 11 12 13 14 15 16 17 -0 -1 -0 -1 -0 ");
+        for (k = 0; k < 18u; k++)
+            ok &= same_blocks(1, k, 0, k) && same_blocks(2, k, 0, k) && same_blocks(3, k, 0, k);
+        if (!ok) printf("  T1 %s\n  T2 %s\n  T3 %s\n  T4 %s\n", trace[0], trace[1], trace[2], trace[3]);
+        bad += check("song, sections: the longest list sets the length, the others loop and are cut, all restart", ok);
+        song_run(1, 8);
+        ok = !strcmp(trace[0], "20 21 22 20 21 22 20 21 ") && !strcmp(trace[3], "10 11 12 13 14 15 16 17 ");
+        if (!ok) printf("  T1 %s\n  T4 %s\n", trace[0], trace[3]);
+        bad += check("song: PLAY from section 2 starts there", ok);
+    }
+    {   /* a longer DIV is cut in the middle of its step; every list empty: 16 silent steps */
+        reset();
+        mkseq(0, 0, 8);
+        mkseq(1, 0, 3);
+        trk[1].p[P_SDIV] = 1;                                                   /* 1/8 */
+        song_list(0, 0, "1"); song_list(0, 1, "1"); song_list(0, 2, ""); song_list(0, 3, "");
+        song_list(1, 0, ""); song_list(1, 1, ""); song_list(1, 2, ""); song_list(1, 3, "");
+        song_run(0, 32);
+        ok = !strcmp(trace[0], "10 11 12 13 14 15 16 17 -0 -1 -2 -3 -4 -5 -6 -7 -8 -9 -10 -11 -12 -13 -14 -15 "
+                               "10 11 12 13 14 15 16 17 ") &&
+             !strcmp(trace[1], "10 11 12 10 -0 -1 -2 -3 -4 -5 -6 -7 10 11 12 10 ") &&
+             same_blocks(1, 3, 0, 6) && same_blocks(1, 4, 0, 8) && same_blocks(1, 12, 0, 24);
+        if (!ok) printf("  T1 %s\n  T2 %s\n", trace[0], trace[1]);
+        bad += check("song: a 1/8 track cut in its step starts the next section on time; all empty: 16 steps", ok);
     }
 
     printf(bad ? "patbank test FAILED\n" : "patbank test passed\n");

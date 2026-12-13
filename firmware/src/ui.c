@@ -1770,8 +1770,8 @@ static void track_select(uint32_t i)
 }
 
 #include "ui_events.c"                            /* SEQ > AUTOMATION: locks, events, CHANCE, RATCH as a list (an action page) */
-#include "arrange.c"                              /* the song: sections of per-track lists of sequences and pauses */
 #include "patbank.c"                              /* eight sequences per track: the mirror and the switch */
+#include "arrange.c"                              /* the song: sections of per-track lists of sequences and pauses */
 /* EDIT > SOUND / TONE / MOVEMENT (ui_dx.c, included by ui_input.c): the DRUM-X sound edited and its patch */
 static uint8_t dx_ui_lane, dx_ui_side;
 static uint32_t dx_pagen(const page_t *pg)            /* "SOUND" -> 1; "TONE" -> 2; "MOVEMENT" -> 3 */

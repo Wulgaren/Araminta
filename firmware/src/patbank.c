@@ -31,6 +31,7 @@ typedef struct { uint8_t count, on; pb_ev_t ev[PB_MO_MAX]; } pb_mo_t;
 static void pb_ev_from(pb_ev_t *d, const motion_event_t *e) { d->step = (uint8_t)(e->place & 63u); d->param = e->param; d->value = e->value; }
 static void pb_ev_to(motion_event_t *e, uint32_t t, const pb_ev_t *s) { e->place = (uint8_t)(t << 6 | s->step); e->param = s->param; e->value = s->value; }
 
+static void arr_default(const uint8_t *cur);   /* (arrange.c) */
 static uint8_t pb_cur[NTRK];             /* the sequence each track plays, 0..7 */
 static uint8_t pb_len[PB_NSEQ];          /* LEN of each (the playing one's is the track's P_SLEN) */
 static pb_mo_t pb_mo[PB_NSEQ];           /* (the playing sequence's: motion) */

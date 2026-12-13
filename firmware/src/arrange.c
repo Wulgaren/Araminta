@@ -69,3 +69,131 @@ static int arr_get(const uint8_t *w, uint32_t n)
     memcpy(arr.sec, w + ARR_HDR, n - ARR_HDR);
     return 1;
 }
+
+/* ------------------------------------------------------------- the player --- */
+/* The main loop plays the song (arr_poll, every pass): a track's next entry goes in (pb_select, or a pause: seq.c
+ * seq_pause) on its entry's last step, the playhead put on the new one's last step so the next step is its step 1.
+ * The section ends when its clock track (the longest list, in steps x DIV) ends its list; the other tracks loop their
+ * lists and are cut there: on the clock's final step, a track whose step lasts to the section's end gets the next
+ * section's first entry, and the audio ISR (seq.c arr_boundary) starts every track on its step 1. One section: no end,
+ * each track loops its list on its own. PLAY: arr_cue readies the section to start from; a start it did not ready
+ * (MIDI Start, the free take) starts section 1, each track's first entry put in a pass late. */
+static const uint8_t ARR_PAUSE[8] = {1, 2, 3, 4, 5, 8, 16, 32};   /* the steps of a pause, entry 8..15 */
+#define ARR_SILENT 16u                   /* an empty list: a silent track, round 16 steps (every list empty: the section) */
+static struct {
+    uint8_t ent[NTRK];                   /* the entry of its list track t plays */
+    uint8_t base[NTRK];                  /* seq_nstart[t] before its step 1: the entry's steps started are seq_nstart - base */
+    uint8_t cut[NTRK];                   /* the entry the next section (or the start) begins with is in */
+    uint8_t flip, cued;
+} arr_play;
+
+/* entry i of a list: 0..7 sequence, 8..15 pause */
+static uint32_t arr_entry(const arr_list_t *l, uint32_t i) { return (uint32_t)(l->e[i / 2u] >> (i & 1u) * 4u) & 15u; }
+/* the steps of track t's list in section sec (0: empty) */
+static uint32_t arr_steps(uint32_t sec, uint32_t t)
+{
+    const arr_list_t *l = &arr.sec[sec][t];
+    uint32_t i, e, n = 0, len;
+    for (i = 0; i < l->n; i++) {
+        e = arr_entry(l, i);
+        len = e >= PB_N ? ARR_PAUSE[e - PB_N] : e == pb_cur[t] ? (uint32_t)trk[t].p[P_SLEN] : pb_len[t * PB_N + e];
+        n += len ? len : 1u;
+    }
+    return n;
+}
+/* section sec is the one the next start or section end begins: its clock and steps for the ISR (seq.c arr_run) */
+static void arr_ready(uint32_t sec)
+{
+    uint32_t t, k, n, clk = 0, steps = ARR_SILENT, best = 0, multi = arr.nsec > 1u, f;
+    uint64_t time;
+    for (t = 0; t < NTRK; t++) {
+        if (!(n = arr_steps(sec, t)))
+            continue;
+        time = (uint64_t)n * div_samples((uint32_t)trk[t].p[P_SDIV]);
+        if (time > best) {
+            best = (uint32_t)(time > 0xFFFFFFFFu ? 0xFFFFFFFFu : time);
+            clk = t;
+            steps = n;
+        }
+        for (k = 0; k < arr.nsec && !multi; k++)
+            multi = arr.sec[k][t].n != 1u || arr_entry(&arr.sec[k][t], 0) >= PB_N;
+    }
+    f = motion_guard();
+    arr_run.nsec = (uint8_t)sec;
+    arr_run.bound = (uint8_t)(arr.nsec > 1u);
+    arr_run.nclk = (uint8_t)(arr_run.bound ? clk : 0u);    /* (one section: no clock, the tracks tick in their order) */
+    arr_run.nleft = (uint16_t)(arr_run.bound ? steps : 0u);
+    arr_run.multi = (uint8_t)multi;
+    motion_unguard(f);
+}
+/* entry i of track t's list in section sec goes in. prime: the track's next step is the entry's step 1 (its playhead on
+ * the entry's last step); else (late) the entry goes on from the step the track is on */
+static void arr_enter(uint32_t t, uint32_t sec, uint32_t i, uint32_t prime)
+{
+    const arr_list_t *l = &arr.sec[sec][t];
+    track_t *tr = &trk[t];
+    uint32_t e = l->n ? arr_entry(l, i) : PB_N, p = !l->n ? ARR_SILENT : e >= PB_N ? ARR_PAUSE[e - PB_N] : 0u, f;
+    if (!p)
+        (void)pb_select(t, e);                          /* (refused: the one playing goes on) */
+    f = motion_guard();
+    seq_pause[t] = (uint8_t)p;
+    if (prime) {
+        tr->seq_idx = (uint16_t)(seq_len(tr) - 1u);
+        arr_play.base[t] = seq_nstart[t];
+    } else
+        arr_play.base[t] = (uint8_t)(seq_nstart[t] - (tr->seq_idx % seq_len(tr) + 1u));
+    motion_unguard(f);
+}
+/* PLAY (the UI, before its transport request): the song from section sec, each track's first entry in */
+static void arr_cue(uint32_t sec)
+{
+    uint32_t t;
+    pb_need();
+    sec = sec < arr.nsec ? sec : 0u;
+    arr_ready(sec);
+    for (t = 0; t < NTRK; t++) {
+        arr_enter(t, sec, 0, 1);
+        arr_play.cut[t] = 1;
+    }
+    arr_play.cued = 1;
+}
+/* main loop, every pass */
+static void arr_poll(void)
+{
+    uint32_t t, clk;
+    pb_need();
+    if (arr_play.flip != arr_run.flip) {                      /* a section (or the song) has started */
+        arr_play.flip = arr_run.flip;
+        arr_play.cued = 0;
+        for (t = 0; t < NTRK; t++) {
+            if (!arr_play.cut[t])
+                arr_enter(t, arr_run.sec, 0, 0);        /* (late) */
+            arr_play.cut[t] = 0;
+            arr_play.ent[t] = 0;
+        }
+        arr_ready((arr_run.sec + 1u) % arr.nsec);
+    }
+    if (!song.playing) {
+        if (arr_play.cued && !transport_req && !cin_left)
+            arr_play.cued = 0;                                /* (a cue nothing started: a count-in let go) */
+        if (!arr_play.cued) {                                 /* stopped: the sequences in, a start from section 1 readied */
+            memset((void *)seq_pause, 0, sizeof seq_pause);
+            memset(arr_play.cut, 0, sizeof arr_play.cut);
+            arr_ready(0);
+        }
+        return;
+    }
+    clk = arr_run.clk;
+    for (t = 0; t < NTRK; t++) {
+        const arr_list_t *l = &arr.sec[arr_run.sec][t];
+        if (arr_play.cut[t])
+            continue;
+        if (arr_run.bound && !arr_run.left && seq_left(&trk[t]) >= seq_left(&trk[clk])) {
+            arr_enter(t, arr_run.nsec, 0, 1);           /* the section ends within this step */
+            arr_play.cut[t] = 1;
+        } else if (l->n && (uint8_t)(seq_nstart[t] - arr_play.base[t]) >= seq_len(&trk[t])) {
+            arr_play.ent[t] = (uint8_t)((arr_play.ent[t] + 1u) % l->n);   /* on the entry's last step: the next one */
+            arr_enter(t, arr_run.sec, arr_play.ent[t], 1);
+        }
+    }
+}

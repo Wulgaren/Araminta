@@ -50,8 +50,35 @@ static volatile uint8_t panic_req;       /* bit per track: release every soundin
 static volatile uint8_t midi_hint;       /* MIDI IN played track n - 1, which is not the selected one (the UI says so) */
 
 static uint32_t trk_index(const track_t *t) { return (uint32_t)(t - trk); }
+/* The song player's side in the audio ISR (arrange.c plays the song from the main loop). seq_pause: track k plays a
+ * pause of that many silent steps, its sequence left in place (0: its sequence). seq_nstart: + 1 each step track k
+ * starts. arr_run: the section playing (sec) and its clock, the track with the longest list (clk), whose steps still
+ * to start in it are `left`; on its final step (left 0) its end is the section's: with `bound` (more than one
+ * section) every track then starts the next section (nsec, its clock nclk and its steps nleft, which the main loop
+ * readies) on its step 1 together. flip + 1 at each. `multi`: the song switches sequences (not the default song) */
+static volatile uint8_t seq_pause[NTRK];
+static volatile uint8_t seq_nstart[NTRK];
+static volatile struct {
+    uint8_t sec, clk, nsec, nclk, bound, multi, flip;
+    uint16_t left, nleft;
+} arr_run;
+static const step_t seq_silent[NSTEP];   /* a pause's steps */
+/* the section readied starts (seq_start, arr_boundary) */
+static void arr_turn(void)
+{
+    arr_run.sec = arr_run.nsec;
+    arr_run.clk = arr_run.nclk;
+    arr_run.left = arr_run.nleft;
+    arr_run.flip++;
+}
 /* the steps track t plays */
-static const step_t *seq_steps(const track_t *t) { return t->step; }
+static const step_t *seq_steps(const track_t *t) { return seq_pause[trk_index(t)] ? seq_silent : t->step; }
+/* the steps track t plays round: its LEN, or its pause's */
+static uint32_t seq_len(const track_t *t)
+{
+    uint32_t p = seq_pause[trk_index(t)];
+    return p ? p : t->p[P_SLEN] > 0 ? (uint32_t)t->p[P_SLEN] : 1u;
+}
 static uint32_t step_samples(const track_t *t, uint32_t period, uint32_t idx);   /* defined below: motion.c reads it */
 #define ND_NONE 0u                      /* track_t nd_late / nd_early: nothing latched (seq_tick; else its seq_pos + 1) */
 
@@ -1272,21 +1299,27 @@ static void keyboard_block(void)
 }
 
 /* -------------------------------------------------------- sequencer --- */
+/* track t from its step 0 (PLAY, a song's section: seq_start, arr_boundary) */
+static void seq_rewind(track_t *t)
+{
+    t->seq_idx = (uint16_t)(seq_len(t) - 1u);
+    t->seq_pos = 0x7FFFFFFF;                       /* step 0 fires on the first block */
+    t->arp_pos = 0xFFFFFFF;                        /* arp from note 1 with the seq (PLAY / Start / restart / section) */
+    t->arp_idx = 0xFFFFFFFFu;
+    t->rskip_n = 0;
+    t->rh_n = 0;
+    t->rat_left = 0;
+    t->nd_late = t->nd_early = ND_NONE;            /* (a nudged play from before: not after it) */
+    t->nd_fired = 0;
+}
 static void seq_start(void)
 {
     uint32_t i;
     motion_begin();
+    arr_turn();                                    /* the song from the section readied (arrange.c) */
     for (i = 0; i < NTRK; i++) {                   /* every track from its step 0, together */
         track_t *t = &trk[i];
-        t->seq_idx = (uint16_t)(t->p[P_SLEN] - 1);
-        t->seq_pos = 0x7FFFFFFF;                   /* step 0 fires on the first block */
-        t->arp_pos = 0xFFFFFFF;                    /* arp from note 1 with the seq (PLAY / Start / restart) */
-        t->arp_idx = 0xFFFFFFFFu;
-        t->rskip_n = 0;
-        t->rh_n = 0;
-        t->rat_left = 0;
-        t->nd_late = t->nd_early = ND_NONE;
-        t->nd_fired = 0;
+        seq_rewind(t);
         if (t->p[P_LTRIG] && t->p[P_LSYNC])        /* LFO 2 FREE + SYNC: in time with the bars from PLAY */
             t->lfo_ph = (uint32_t)t->p[P_LPHASE] << 25;
     }
@@ -1621,7 +1654,7 @@ static __attribute__((noinline)) void seq_step(track_t *t, const step_t *s, uint
     uint32_t i, j, gate = period * (uint32_t)t->p[P_SGATE] / 128u;
     uint32_t vel = (step_fl(s) & SF_ACCENT) ? 127u : (s->vel ? s->vel : 96u);
     uint32_t slide_in = t->seq_hold && t->seq_n && !(skip & SEQ_REP);
-    uint32_t len = t->p[P_SLEN] ? (uint32_t)t->p[P_SLEN] : 1u;
+    uint32_t len = seq_len(t);
     uint32_t next_tie = seq_steps(t)[(idx + 1u) % len].time == ST_TIE;
     uint32_t hits = step_ratchet(s);
     uint8_t nn[4 + NLANE], vv[4 + NLANE];           /* the notes it plays: its notes, then its hits */
@@ -1776,11 +1809,10 @@ static int32_t seq_nudge(const track_t *t, const step_t *s)
 static __attribute__((noinline)) void seq_play(track_t *t, uint32_t idx, uint32_t period)
 {
     const step_t *s;
-    const motion_store_t *m = &motion;
-    uint32_t skip = SEQ_ROLLED, i, k, len;
+    const motion_store_t *m = seq_pause[trk_index(t)] ? 0 : &motion;   /* (a pause: no automation) */
+    uint32_t skip = SEQ_ROLLED, i, k;
     if ((t->pfx & PFX_RND) && !(rng() & 1u)) {          /* (JIANT) RANDOM: half the steps, any in the pattern */
-        len = (uint32_t)t->p[P_SLEN];
-        idx = rng() % (len ? len : 1u);
+        idx = rng() % seq_len(t);
     }
     s = &seq_steps(t)[idx];
     if (step_chance(s) < 100u && rng() % 100u >= step_chance(s))
@@ -1837,7 +1869,7 @@ static __attribute__((noinline)) void seq_nd_start(track_t *t, uint32_t period, 
     else
         seq_play(t, t->seq_idx, period);
     t->nd_fired = 0;
-    if ((d = seq_nudge(t, &seq_steps(t)[nx])) < 0) {
+    if ((nx || !arr_run.multi) && (d = seq_nudge(t, &seq_steps(t)[nx])) < 0) {   /* (a song: the next one is not in yet) */
         uint32_t at = step_samples(t, period, t->seq_idx), back = (uint32_t)-d * period / NUDGE_DIV;
         at = (at > back ? at - back : 0u) + 1u;
         t->nd_early = at < t->nd_late ? t->nd_late : at;   /* (never before this step's own late play) */
@@ -1860,13 +1892,47 @@ static __attribute__((noinline)) void pfx_resync(track_t *t, uint32_t period, ui
     t->seq_pos = pos;
 }
 
+/* the samples of track t's step (its DIV; TAPE CHAIN on this owner: the track's tape runs slower, the others keep the
+ * song's) */
+static uint32_t seq_period(const track_t *t)
+{
+    uint32_t period = div_samples((uint32_t)t->p[P_SDIV]), ts = AUDIO_FAR(tape_seq_speed_q16)(t);
+    return ts != 65536u ? (uint32_t)(((uint64_t)period * ts) >> 16) : period;
+}
+/* main loop (arrange.c): the samples until track t's step ends, as the transport runs (1/2 or x2 TEMPO counted) */
+static uint32_t seq_left(const track_t *t)
+{
+    uint32_t pos = t->seq_pos, cur = step_samples(t, seq_period(t), t->seq_idx), left;
+    left = pos < cur ? cur - pos : 0u;
+    if ((t->pfx & (PFX_HALF | PFX_X2)) == PFX_HALF)
+        left *= 2u;
+    else if ((t->pfx & (PFX_HALF | PFX_X2)) == PFX_X2)
+        left /= 2u;
+    return left;
+}
+/* the clock track c's final step of the section ends (seq_tick, c's n samples of this block): every track starts the
+ * next section on its step 1, c where it is (its idx made its last), the others as far into it as c (they tick after
+ * c in this block, seq_tick's n on: a step shorter than that starts on the block) (not inlined: once a section) */
+static __attribute__((noinline)) void arr_boundary(track_t *c, uint32_t n)
+{
+    uint32_t i, at, pos = c->seq_pos;
+    for (i = 0; i < NTRK; i++) {
+        track_t *t = &trk[i];
+        seq_release(t);
+        seq_rewind(t);
+        at = step_samples(t, seq_period(t), t->seq_idx) + pos;
+        t->seq_pos = t == c ? pos : at >= n ? at - n : 0x7FFFFFFFu;
+    }
+    arr_turn();
+}
+
 static void seq_tick(track_t *t, uint32_t n)
 {
     uint32_t period, len;
     if (t->pfx_rs) {                                  /* 1/2 TEMPO let go */
         t->pfx_rs = 0;
         if (song.playing)
-            pfx_resync(t, div_samples((uint32_t)t->p[P_SDIV]), (uint32_t)t->p[P_SLEN]);
+            pfx_resync(t, div_samples((uint32_t)t->p[P_SDIV]), seq_len(t));
     }
     if ((t->pfx & (PFX_HALF | PFX_X2)) && song.playing) {   /* 1/2 / x2 TEMPO: the transport's samples, scaled */
         uint32_t real = n;
@@ -1888,14 +1954,8 @@ static void seq_tick(track_t *t, uint32_t n)
     }
     if (!song.playing)
         return;
-    period = div_samples((uint32_t)t->p[P_SDIV]);
-    {   /* TAPE CHAIN on this owner: the track's tape runs slower, the others keep the song's */
-        uint32_t ts = AUDIO_FAR(tape_seq_speed_q16)(t);
-        if (ts != 65536u)
-            period = (uint32_t)(((uint64_t)period * ts) >> 16);
-    }
-    len = (uint32_t)t->p[P_SLEN];
-    len = len ? len : 1u;
+    period = seq_period(t);
+    len = seq_len(t);
     t->seq_pos += n;
     for (;;) {
         uint32_t cur_len = step_samples(t, period, t->seq_idx);
@@ -1904,7 +1964,12 @@ static void seq_tick(track_t *t, uint32_t n)
         if (t->seq_pos < cur_len && t->seq_pos != 0x7FFFFFFFu + n)
             break;
         t->seq_pos = t->seq_pos >= 0x7FFFFFFFu ? 0u : t->seq_pos - cur_len;
+        if (trk_index(t) == arr_run.clk && arr_run.bound && !arr_run.left)
+            arr_boundary(t, n);                     /* (its idx now its last: the next is step 0) */
         t->seq_idx = (uint16_t)((t->seq_idx + 1u) % len);
+        seq_nstart[trk_index(t)]++;
+        if (trk_index(t) == arr_run.clk && arr_run.left)
+            arr_run.left--;
         rec_hold(t, t->seq_idx, len);
         if (t->p[P_SQNT] && !t->nd_fired)
             seq_play(t, t->seq_idx, period);        /* QUANTIZE ON: every step on its start, as before 1.2 */
@@ -2048,7 +2113,7 @@ static __attribute__((noinline)) void seq_transport(uint32_t n)
 static void events_rest(uint32_t n)
 {
     chord_auto_tick(n);
-    uint32_t i, pr, seq_n = n;
+    uint32_t i, pr, clk, seq_n = n;
     uint32_t clock_mode = (uint32_t)song.g[G_CLOCK];
     chord_strum_tick(n);                                /* STRUM: the strings due in this block */
     ft_block();
@@ -2138,8 +2203,8 @@ static void events_rest(uint32_t n)
         seq_audition();                               /* (STEP PREVIEW: a step sounds, stopped) */
     for (i = 0; i < NTRK; i++)
         chord_live_tick(&trk[i], n);                 /* PIT GLD: the 1/8 a released chord stays for the next */
-    for (i = 0; i < NTRK; i++)
-        seq_tick(&trk[i], seq_n);
+    for (i = 0, clk = arr_run.clk; i < NTRK; i++)     /* the song's clock first: a section's tracks start together */
+        seq_tick(&trk[(clk + i) % NTRK], seq_n);
     if (cin_flush)
         cin_record();
     if (song.playing)

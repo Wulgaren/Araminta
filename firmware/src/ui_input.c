@@ -548,6 +548,7 @@ static int rec_tap(void)                                /* 1: the arming changed
             ui_message("PLAY FREELY");                /* free take: first note starts it (seq.c) */
             return 1;
         }
+        arr_cue(0);
         transport_req = 1;
     }
     if ((song.rec & bit) && grid_on())
@@ -1367,7 +1368,7 @@ static void act_do(void)
     }
     if (cur_page()->graph == GR_SONG) {
         if (song.playing || seq_counting()) transport_req = 2;
-        else transport_req = 1;
+        else { arr_cue(0); transport_req = 1; }
         return;
     }
     if (cur_page()->graph == GR_USER) {                   /* 1 LOAD, 2 ERASE, 3 SAVE (the NAME screen first) */
@@ -2048,8 +2049,10 @@ static void ui_input(void)
                 break;
             if (song.playing || seq_counting())         /* (a count-in: PLAY stops it) */
                 transport_req = 2;
-            else
+            else {
+                arr_cue(0);
                 transport_req = 1;
+            }
             break;
         case B_SEQ:
         case B_REC:                                     /* tap: above */

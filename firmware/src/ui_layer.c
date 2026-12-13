@@ -606,6 +606,7 @@ static int layer_play(void)
         ui_message("RESTART: CLK IS EXT");
         return 1;
     }
+    arr_cue(0);
     transport_req = song.playing ? 3u : 1u;
     return 1;
 }
