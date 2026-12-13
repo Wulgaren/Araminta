@@ -42,7 +42,7 @@ const E = vm.runInNewContext(proto + `
 ;({ frame, unframe, parse, req, Link, makeMockDevice, CMD, crc32,
    UP, bank, bankPutRecord, patchFileTarget, firmwareAtLeast, capturePatch, auditionPatch, startWatch, libraryFile, readLibraryFile, paramKeys, upName,
    mixer, parseNotes, parseHits, hitsText, LANE_NOTE, LANE_OF, readDevicePreferences, devicePresetRows, engineOrder, ENGINE_ORDER, aliasOf, fmtValue, FM6, enumShown, F,
-   MOTION_PROTO, P_IORD,
+   MOTION_PROTO, P_IORD, guitarType,
    FM4, fromDigital, fromPerc, DRUM_KIT_E,
    MENU: typeof MENU === "undefined" ? null : MENU, MENU_TABS: typeof MENU_TABS === "undefined" ? null : MENU_TABS,
    readDeviceMenu: typeof readDeviceMenu === "undefined" ? null : readDeviceMenu,
@@ -430,9 +430,12 @@ function mockTables() {
   {
     const m0 = E.makeMockDevice({ auto: false }), ph = m0.tables.ENG[9], dr = m0.tables.ENG[10];
     m0.stop();
-    ok(ph.name === "PHYS" && ph.edit[0].names.join() === "BELL,PLUCK,MEMB,RESO,BOWED,PIANO,FLUTE,SAX" && ph.edit[0].max === 7 &&
-       ph.presets.length === 16 && !ph.presets.some((p) => p.name === "RAIN" || p.name === "DRUM KIT"),
-       "editor: PHYS models BELL PLUCK MEMB RESO BOWED PIANO FLUTE SAX (no DUST, no DRUM), 16 presets");
+    ok(ph.name === "PHYS" && ph.edit[0].names.join() === "BELL,PLUCK,MEMB,RESO,BOWED,PIANO,FLUTE,SAX,GUITAR" && ph.edit[0].max === 8 &&
+       ph.presets.length === 18 && !ph.presets.some((p) => p.name === "RAIN" || p.name === "DRUM KIT") &&
+       [12, 16, 17].every((slot, i) => ph.presets[slot].e[0] === 8 && ph.presets[slot].e[6] === [0, 64, 127][i]),
+       "editor: PHYS GUITAR at slots 12, 16 and 17 selects acoustic, single-coil and bass");
+    ok([0, 42, 43, 85, 86, 127].map(E.guitarType).join() ===
+       "Acoustic,Acoustic,Single-coil,Single-coil,Bass,Bass", "editor: GUITAR TYPE matches the three device ranges");
     ok(dr.name === "DRUM-X" && dr.edit.map((d) => d.label).join() === "MRPH,TUNE,TONE,DECY,NOIS,FM,FOLD,DRV" &&
        dr.presets.length === 23 && dr.presets[0].name === "FM DRUMS" && dr.presets[11].name === "STD" &&
        dr.presets[17].name === "HOUSE" && dr.presets[18].name === "CR78" &&

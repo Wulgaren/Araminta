@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
-"""Fitted piano, flute, tenor sax and CR-78 drum models (tools/synth/) as one C header of const tables.
+"""Fitted PHYS instruments and CR-78 drums (tools/synth/) as one C header of const tables.
 
 The reference scripts tools/synth/keys.py, tenor.py and drums.py define what the numbers mean;
 this generator only reads their JSON (voices.json, tenor.json, parameters.json) and quantises it
-for a fixed-point renderer. No recorded audio, no NumPy.
+for a fixed-point renderer. guitar.json uses the keys.py format. No recorded audio, no NumPy.
 
   python3 tools/gen_synth.py build/gen/felucca_synth.h   write the header
   python3 tools/gen_synth.py --verify                    decode the quantised tables and check them
@@ -29,15 +29,18 @@ FS = 44100
 PIANO_MS = [0, 3, 7, 12, 18, 26, 38, 53, 75, 100, 130, 165, 200, 245, 290, 340, 390, 440,
             490, 540, 590, 625, 660, 700, 745, 750]
 FLUTE_MS = sorted([0, 5, 11, 19, 28, 38, 49, 61, 75] + list(range(90, 951, 20)) + [400])
+GUITAR_MS = [0, 4, 10, 19, 35, 60, 100, 150, 230, 340, 505, 770, 1150, 1720, 2300, 3350]
 NOISE_BANDS = [0, 500, 1300, 3000, 6000, 10000]
 SAX_MS = [0, 12, 26, 41, 60, 85, 115, 150, 210, 300, 420, 550, 690, 780, 880, 940]
 SAX_PARTIALS = 32
 # tenor.py's breath colour, np.interp over these knots, and the fitted band-pass summary below
 SAX_COLOR_HZ = [0, 320, 900, 1700, 3500, 6500, 10500, 14500]
 SAX_COLOR = [0.0, 0.2, 0.6, 1.4, 1.0, 0.6, 0.18, 0.0]
-MAX_BYTES = 16384
+MAX_BYTES = 40 * 1024  # original 16 KiB plus 24 KiB for the three guitar fits
 
-ROOTS = {"Piano": [36, 48, 60, 72, 84], "Flute": [72, 84, 96], "Sax": [46, 58, 70]}
+ROOTS = {"Piano": [36, 48, 60, 72, 84], "Flute": [72, 84, 96], "Sax": [46, 58, 70],
+         "Guitar": [40, 43, 46, 48, 52, 55, 57, 60, 64, 67],
+         "Strat": [42, 46, 49, 52, 55, 57, 60, 63, 66, 69], "Bass": [28, 31, 34, 37, 40, 43]}
 
 
 def fail(msg):
@@ -356,15 +359,16 @@ def cr78_bytes(lanes):
     return n
 
 
-def raw_bank(name, data, roots):
-    """piano / flute: levels squared to amplitudes, phases in turns, knots from the fixed grids"""
-    nknot = len(PIANO_MS if name == "Piano" else FLUTE_MS)
+def raw_bank(name, data, roots, nknot):
+    """keys.py format: levels squared to amplitudes, phases in turns, knots from the fixed grids"""
     nband = len(NOISE_BANDS) - 1
     zones, top = [], 0.0
     for root in roots:
         where = f"{name} root {root}"
         body = need(data, str(root), name)
         modes = need(body, "modes", where)
+        if not 1 <= len(modes) <= 32:  # phys_add.c PX_ADD_MAXP
+            fail(f"{where}: expected 1..32 partials, got {len(modes)}")
         noise = need(body, "noise", where)
         if len(noise) != nband:
             fail(f"{where}: {len(noise)} noise bands, expected {nband}")
@@ -460,12 +464,13 @@ def quantise(name, zones, full):
 
 def build():
     voices = json.loads((SYNTH / "voices.json").read_text())
+    voices.update(json.loads((SYNTH / "guitar.json").read_text()))
     tenor = json.loads((SYNTH / "tenor.json").read_text())
     out = []
 
-    for name in ("Piano", "Flute"):
-        raw, full = raw_bank(name, voices.get(name, {}), ROOTS[name])
-        knots = PIANO_MS if name == "Piano" else FLUTE_MS
+    for name, knots in (("Piano", PIANO_MS), ("Flute", FLUTE_MS), ("Guitar", GUITAR_MS),
+                        ("Strat", GUITAR_MS), ("Bass", GUITAR_MS)):
+        raw, full = raw_bank(name, voices[name], ROOTS[name], len(knots))
         bands = []
         for lo, hi in zip(NOISE_BANDS, NOISE_BANDS[1:]):
             hz = (lo + hi) / 2
@@ -473,7 +478,7 @@ def build():
             gain = brick_rms(lo, hi) / band_gain(hz, q)
             bands.append({"hz": u16(hz, f"{name} band"), "q8": u16(q * 256, f"{name} band Q"),
                           "gain_q12": u16(gain * 4096, f"{name} band gain")})
-        loop_a, loop_b = (0, 0) if name == "Piano" else (400, 950)
+        loop_a, loop_b = (400, 950) if name == "Flute" else (0, 0)
         out.append({"name": name, "raw": raw, "zones": quantise(name, raw, full),
                     "full": full, "knots": knots, "loop_a": loop_a, "loop_b": loop_b,
                     "bands": bands, "nband": len(bands)})
@@ -510,7 +515,7 @@ def header(voices, lanes):
          "#define FELUCCA_SYNTH_H",
          "#include <stdint.h>",
          "",
-         "/* Fitted piano, flute, tenor sax and CR-78 drum models from tools/synth/ (keys.py, tenor.py,",
+         "/* Fitted PHYS instruments and CR-78 drum models from tools/synth/ (keys.py, tenor.py,",
          " * drums.py). No recorded audio: the renderer builds the sound from these tables.",
          " *",
          " * Levels: 0 is silent; otherwise amp = 2^((v - 255) / 16) * full_scale (0.375 dB steps,",

@@ -32,8 +32,9 @@ stock.
 
 - **PHYS bows.** MODEL BOWED is a bowed string in a viola's body, and the VIOLA preset plays it legato with a
   vibrato that fades in.
-- **Two guitars.** CRUNCH GTR runs PLUCK through the track's distortion and a cabinet filter; ACOUSTIC GTR uses
-  the insert FILTER as its body.
+- **PHYS guitars.** Choose MODEL GUITAR and turn TYPE on EDIT 2 to switch between acoustic, single-coil
+  and electric bass. The ACOUSTIC GTR, SINGLE COIL and ELEC BASS presets set the tone and release for each.
+  CRUNCH GTR still runs PLUCK through the track's distortion and a cabinet filter.
 - **PHYS's names say what they do.** The models read BELL, PLUCK, MEMB, RESO and BOWED, and the knobs STRUC,
   TONE and RING.
 
@@ -95,7 +96,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
 | VOICE | Formant oscillator, sung vowels |
 | TRIO | 3 oscillators, ring mod and sync, multimode filter |
 | WHEEL | Tonewheel organ with drawbars, percussion, click and rotary |
-| PHYS | Physical models: modal, strings, membranes, sympathetic strings, piano, flute, tenor sax |
+| PHYS | Physical models: modal, strings, membranes, sympathetic strings, piano, flute, tenor sax, guitar and bass |
 | NOISE | Noise colours, crackle, shift-register and metallic tones |
 | DRUM-X | 8-lane drum kit (JIANT port), 19 kits, a MODEL per sound |
 

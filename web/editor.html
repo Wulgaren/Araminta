@@ -881,6 +881,11 @@ function parseNotes(s) {
   return out.includes(null) ? null : out;
 }
 
+/* GUITAR uses three equal regions of EDIT 6's full 7-bit range. */
+function guitarType(v) {
+  return ["Acoustic", "Single-coil", "Bass"][v * 3 >> 7];
+}
+
 /* close to the device's param_format (params.c), tables from tools/gen_tables.py */
 function fmtValue(d, v) {
   const sign = (x) => (x > 0 ? "+" + x : String(x));
@@ -1732,7 +1737,7 @@ function makeMockDevice(opt = {}) {
     /* 8: reserved (GRAIN, retired: its sounds load as PHYS's PIANO / FLUTE / SAX; core.h snd_retired_e) */
     { name: "-", titles: ["-", "-"], edit: [RETIRE, RETIRE, RETIRE, RETIRE, RETIRE, RETIRE, RETIRE, RETIRE],
       presets: [] },
-    { name: "PHYS", titles: ["BODY", "EXCT"], edit: [E("MODEL", ["BELL", "PLUCK", "MEMB", "RESO", "BOWED", "PIANO", "FLUTE", "SAX"], 0), D("STRUC", F.PCT, 0, 127, 64),
+    { name: "PHYS", titles: ["BODY", "EXCT"], edit: [E("MODEL", ["BELL", "PLUCK", "MEMB", "RESO", "BOWED", "PIANO", "FLUTE", "SAX", "GUITAR"], 0), D("STRUC", F.PCT, 0, 127, 64),
         D("TONE", F.PCT, 0, 127, 80), D("RING", F.PCT, 0, 127, 80), D("POS", F.PCT, 0, 127, 20), D("ACC", F.PCT, 0, 127, 90),
         D("BOW", F.PCT, 0, 127, 0), D("EXC", F.PCT, 0, 127, 0)],
       presets: [P("BELL TREE", [0, 70, 100, 106, 12, 100, 0, 6], [0, 100, 127, 96], 0), P("MARIMBA", [0, 116, 38, 40, 24, 90, 0, 30], [0, 90, 127, 52], 0),
@@ -1743,10 +1748,12 @@ function makeMockDevice(opt = {}) {
         P("GLASS BOW", [0, 40, 70, 100, 20, 30, 110, 10], [20, 80, 110, 95], 0),
         P("VIOLA", [4, 110, 120, 110, 70, 70, 85, 12], [110, 115, 10, 87], 1),
         P("CRUNCH GTR", [1, 40, 85, 80, 25, 100, 0, 0], [0, 100, 127, 58], 0),
-        P("ACOUSTIC GTR", [1, 40, 70, 85, 30, 90, 0, 10], [0, 100, 127, 55], 0),
+        P("ACOUSTIC GTR", [8, 70, 64, 64, 0, 0, 0, 0], [0, 100, 127, 69], 0),
         P("PIANO", [5, 64, 64, 64, 0, 0, 0, 0], [0, 100, 127, 70], 0),
         P("FLUTE", [6, 64, 64, 64, 0, 0, 0, 0], [0, 100, 127, 60], 0),
-        P("SAX", [7, 64, 64, 64, 64, 127, 127, 127], [0, 100, 127, 60], 1)] },
+        P("SAX", [7, 64, 64, 64, 64, 127, 127, 127], [0, 100, 127, 60], 1),
+        P("SINGLE COIL", [8, 50, 64, 64, 0, 0, 64, 0], [0, 100, 127, 69], 0),
+        P("ELEC BASS", [8, 14, 68, 64, 0, 0, 127, 0], [0, 100, 127, 63], 0)] },
     { name: "DRUM-X", titles: ["KIT", "KIT"], edit: [D("MRPH", F.PCT, 0, 127, 64), D("TUNE", F.PCT, 0, 127, 64),
         D("TONE", F.PCT, 0, 127, 64), D("DECY", F.PCT, 0, 127, 64), D("NOIS", F.PCT, 0, 127, 64), D("FM", F.PCT, 0, 127, 0),
         D("FOLD", F.PCT, 0, 127, 0), D("DRV", F.PCT, 0, 127, 0)],
@@ -3411,8 +3418,23 @@ function paramRow(s, id) {
 function showValue(k, v, force) {
   const c = ctl.get(k);
   if (!c || v == null) return;
+  /* DESC sends the base PHYS labels. Follow MODEL both on local edits and device updates. */
+  if (c.scope === 0 && c.id === dev.info.pe0 && engName() === "PHYS") {
+    const guitar = c.desc.names[v] === "GUITAR";
+    if (c.guitar !== guitar) {
+      c.guitar = guitar;
+      for (const i of [1, 4, 6]) showValue(key(0, c.id + i), dev.dump.p[c.id + i], false);
+    }
+  }
   const [txt0, unit] = fmtValue(c.desc, v), txt = modDst(c.desc, txt0);
   c.out.textContent = unit ? `${txt} ${unit}` : txt;
+  const slot = c.id - dev.info.pe0;
+  if (c.scope === 0 && engName() === "PHYS" && [1, 4, 6].includes(slot)) {
+    const guitar = ctl.get(key(0, dev.info.pe0)).guitar;
+    const label = guitar ? { 1: "NOIS", 4: "VIB", 6: "TYPE" }[slot] : c.desc.label;
+    c.row.firstElementChild.textContent = c.input.title = label;
+    if (guitar && slot === 6) c.out.textContent = guitarType(v);
+  }
   if (force || !touched(k)) c.input.value = String(v);
 }
 /* the user is working on this control: polling and pushes must not move it */

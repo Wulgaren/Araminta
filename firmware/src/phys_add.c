@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* PHYS ADDITIVE: the fitted PIANO, FLUTE and TENOR SAX models of tools/synth/keys.py and tenor.py, from
- * the tables tools/gen_synth.py writes (build/gen/felucca_synth.h). eng_phys.c includes it after
- * phys_dsp.c; three PHYS models (PM_PIANO, PM_FLUTE, PM_SAX) share the state of one voice.
+/* PHYS ADDITIVE: the fitted PIANO, FLUTE and TENOR SAX models of tools/synth/keys.py and tenor.py (and the
+ * GUITAR's acoustic / single coil / bass of tools/synth/guitar.json), from the tables tools/gen_synth.py writes
+ * (build/gen/felucca_synth.h). eng_phys.c includes it after
+ * phys_dsp.c; the PHYS models PM_PIANO, PM_FLUTE, PM_SAX and PM_GUITAR share the state of one voice.
  *
- *   per block   px_add_block: the zone (nearest root: piano / flute; the sax's fixed thresholds), the
- *               playback ratio (the reference's floor(256 ratio) / 256 for piano and flute), the table
+ *   per block   px_add_block: the zone (nearest root: piano / flute / guitar; the sax's fixed thresholds), the
+ *               playback ratio (the reference's floor(256 ratio) / 256 for piano, flute and guitar), the table
  *               age and its wraparound, each partial's amplitude (the log level through px_exp2), phase
  *               offset and phase increment, and the noise bands' SVF coefficients and levels
  *   per sample  px_add_run: one table sine per partial (SINE, Q15: a moment of the accumulator's index)
@@ -26,6 +27,8 @@
  * phys_render), RING speeds the age (2^((64 - RING) / 32): 4x to 0.26x), VIB is tenor.py's delayed
  * 5.07 Hz vibrato (up to 30 cents, +-15 at 64) and its 1.25 Hz pressure sway, ACC the solo pressure
  * brightness, SCOOP the onset pitch scoop (and the legato start pitch / 250 ms age), EXC the attack burst.
+ * The guitar has no SCOOP: its E6 is TYPE (ACOUS 0..42, SINGLE 43..85, BASS 86..127), picking one of the
+ * three fitted voices (3..5 internally, so a change recaches the zone like a new voice).
  *
  * Number formats: signal Q20 (1.0 = 2^20) through to eng_phys.c; amplitude Q20, the bands' level Q16;
  * phase a turn in Q32 (offsets from the table's Q12 are shifted up 1 << 20); age Q16 ms; cents Q16.
@@ -55,7 +58,7 @@ typedef struct {
     int32_t legato0;                                     /* legato start pitch, Q16 cents */
     uint32_t band_ratio;                                 /* the ratio bc was built for */
     uint32_t klast;                                      /* the knot pair base0/base1 hold */
-    uint8_t voice, zone;                                 /* 0 piano, 1 flute, 2 sax */
+    uint8_t voice, zone;                                 /* 0 piano, 1 flute, 2 sax, 3..5 the guitar's TYPE */
     uint8_t started, trig, legato, zone_ok, bvalid, kvalid;
     uint8_t note;                                        /* the note of the last block */
 } px_add_t;
@@ -99,10 +102,15 @@ static void px_add_init(px_add_t *A, uint32_t seed)
     A->note = 0;
 }
 
-/* the zone of a note: nearest root (piano, flute), the sax's fixed split (roots 46 58 70, so 52 and 64) */
+/* the fitted voices: 0 piano, 1 flute, 2 sax, 3..5 the guitar's TYPE (ACOUS, SINGLE, BASS) */
+static const syn_voice_t *const PX_ADD_VOICES[6] = {
+    &SYN_PIANO, &SYN_FLUTE, &SYN_SAX, &SYN_GUITAR, &SYN_STRAT, &SYN_BASS,
+};
+
+/* the zone of a note: nearest root (piano, flute, guitar), the sax's fixed split (roots 46 58 70, so 52 and 64) */
 static uint32_t px_add_zone(uint32_t voice, uint32_t note)
 {
-    const syn_voice_t *V = voice == 0 ? &SYN_PIANO : voice == 1 ? &SYN_FLUTE : &SYN_SAX;
+    const syn_voice_t *V = PX_ADD_VOICES[voice];
     uint32_t i, best = 0, bestd = 0xFFFFu;
     if (voice == 2)
         return note <= 52u ? 0u : note <= 64u ? 1u : 2u;
@@ -167,18 +175,28 @@ static const int32_t PX_ADD_LOG2H[33] = {
     296456, 300480, 304340, 308048, 311616, 315055, 318373, 321578, 324678, 327680,
 };
 
-/* one block. voice: 0 piano, 1 flute, 2 sax; note: the key (the zone and the reference ratio);
- * inc: the voice's phase increment Q32; nois..exc: the dials 0..127; cutoff: vmod cutoff (0..127 << 8) */
+/* one block. voice: 0 piano, 1 flute, 2 sax, 3 guitar (its TYPE picks the acoustic / single coil / bass voice);
+ * note: the key (the zone and the reference ratio); inc: the voice's phase increment Q32; nois..exc: the dials
+ * 0..127 (on the guitar scoop is TYPE); cutoff: vmod cutoff (0..127 << 8) */
 static void px_add_block(px_add_blk_t *B, px_add_t *A, uint32_t voice, uint32_t note, uint32_t inc,
                          int32_t nois, int32_t tone, int32_t ring, int32_t vib, int32_t acc,
                          int32_t scoop, int32_t exc, int32_t cutoff, uint32_t vel, uint32_t n)
 {
-    const syn_voice_t *V = voice == 0 ? &SYN_PIANO : voice == 1 ? &SYN_FLUTE : &SYN_SAX;
-    uint32_t zone = px_add_zone(voice, note);
-    const syn_zone_t *Z = &V->zone[zone];
-    uint32_t nk = V->nknot, k, fr, p, b, active = 0;
+    const syn_voice_t *V;
+    const syn_zone_t *Z;
+    uint32_t zone;
+    uint32_t nk, k, fr, p, b, active = 0;
     int32_t ratio_q16, age_step, ring_q16, pmul, sway = 65536, tone_eff, tilt, log2base = 0, acc_k = 0;
     int32_t nois_scale;
+
+    if (voice == 3u) {                                   /* the guitar's E6 is TYPE, not SCOOP */
+        voice += (uint32_t)(clamp(scoop, 0, 127) * 3) >> 7;
+        scoop = 0;
+    }
+    V = PX_ADD_VOICES[voice];
+    zone = px_add_zone(voice, note);
+    Z = &V->zone[zone];
+    nk = V->nknot;
 
     if (!A->started) {                                   /* first block of a note */
         A->started = 1;
@@ -234,7 +252,7 @@ static void px_add_block(px_add_blk_t *B, px_add_t *A, uint32_t voice, uint32_t 
         }
     }
 
-    /* the reference's playback ratio: 2^((note - root) / 12), floored to 1/256 on piano and flute */
+    /* the reference's playback ratio: 2^((note - root) / 12), floored to 1/256 on piano, flute and guitar */
     ratio_q16 = (int32_t)px_exp2(((int32_t)note - (int32_t)Z->root) * 65536 / 12);
     if (voice != 2)
         ratio_q16 = ((ratio_q16 >> 8) << 8);

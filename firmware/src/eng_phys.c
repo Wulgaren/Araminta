@@ -4,7 +4,7 @@
  * MIT: phys_dsp.c) and Rings' sympathetic strings (Emilie Gillet; MIT: phys_symp.c); this file is the
  * Felucca engine around them.
  *
- * MODEL picks one of eight (the values are stored: new ones are appended):
+ * MODEL picks one of nine (the values are stored: new ones are appended):
  *   BELL    a bank of 12 band-pass modes (bells, bars, plates): STRUC stretches the partials
  *           (below 0.25 compressed, 0.25..0.3 harmonic, above more and more inharmonic), TONE
  *           keeps the high modes ringing and opens the strike, RING the decay (127 rings on),
@@ -33,6 +33,9 @@
  *           noise / breath level, TONE the spectral tilt, RING the table's decay rate, VIB the delayed
  *           5.07 Hz vibrato, ACC the velocity brightness, SCOOP the onset pitch scoop (legato glides from
  *           the previous note), EXC the attack burst. PIANO and FLUTE are polyphonic; SAX is a legato solo
+ *   GUITAR  the fitted acoustic, single-coil and electric bass models of tools/synth/guitar.json, on the same
+ *           state and render path: the same controls, but TYPE (E6) picks ACOUS / SINGLE / BASS where the
+ *           additive models have SCOOP (no scoop here)
  * ACC is the accent at full velocity (brighter, longer, louder strike; velocity scales it), EXC
  * mixes the exciter itself into the output (the mallet / pick). The track's ENV / LFO -> FLT move TONE.
  *
@@ -54,13 +57,13 @@
 #include "phys_bow.c"
 #include "phys_add.c"
 
-enum { PM_MODAL, PM_STRING, PM_MEMB, PM_SYMP, PM_BOW, PM_PIANO, PM_FLUTE, PM_SAX, PM_COUNT };
+enum { PM_MODAL, PM_STRING, PM_MEMB, PM_SYMP, PM_BOW, PM_PIANO, PM_FLUTE, PM_SAX, PM_GUITAR, PM_COUNT };
 #define PHYS_POLY 3
 /* output: model 1.0 -> this (VOICE_FS scale), then a soft knee; per model (a strike of all the modes in
  * phase peaks high but is short). C4 at velocity 100 through the track, peak / rms over 0.1..0.9 s: VIOLA
  * 14056 / 1960, PIANO 17046 / 1886, FLUTE 16214 / 3519, SAX 16315 / 4848 (FLUTE / SAX scaled from the
  * measured 22912 / 4972 and 23032 / 6844 of their earlier gains) */
-static const int32_t PHYS_GAIN[PM_COUNT] = {28000, 12000, 90000, 12000, 28000, 12000, 13800, 8500};
+static const int32_t PHYS_GAIN[PM_COUNT] = {28000, 12000, 90000, 12000, 28000, 12000, 13800, 8500, 12000};
 
 typedef struct {
     uint8_t model;               /* PM_* the state belongs to */
@@ -69,16 +72,17 @@ typedef struct {
         px_string_t s;
         px_symp_t y;
         px_bow_t b;
-        px_add_t a;              /* PIANO, FLUTE, SAX */
+        px_add_t a;              /* PIANO, FLUTE, SAX, GUITAR */
     } u;
 } phys_slot_t;
 
 _Static_assert(sizeof(px_bow_t) <= sizeof(px_symp_t), "BOWED takes no more than SYMP's slot");
-_Static_assert(sizeof(px_add_t) <= sizeof(px_symp_t), "PIANO / FLUTE / SAX take no more than SYMP's slot");
+_Static_assert(sizeof(px_add_t) <= sizeof(px_symp_t), "PIANO / FLUTE / SAX / GUITAR take no more than SYMP's slot");
 ENG_MEM_FITS("PHYS", sizeof(phys_slot_t) * PHYS_POLY);   /* (it sets ENG_MEM_PART) */
 
-static const char *const N_PHYS_MODEL[] = {"BELL", "PLUCK", "MEMB", "RESO", "BOWED", "PIANO", "FLUTE", "SAX"};
+static const char *const N_PHYS_MODEL[] = {"BELL", "PLUCK", "MEMB", "RESO", "BOWED", "PIANO", "FLUTE", "SAX", "GUITAR"};
 static const char *const N_PHYS_CHORD[] = {"OCT", "5TH", "4TH", "MAJ", "MIN", "SUS", "7TH", "ROOT", 0};
+static const char *const N_PHYS_TYPE[] = {"ACOUS", "SINGLE", "BASS", 0};
 /* per model: STRUC .. EXC under their own names (phys_desc; range and default as edit[], 0 = edit[]) */
 static const param_desc_t PHYS_D_HARM = {"HARM", F_PCT, 0, 127, 64, 0, 0};
 static const param_desc_t PHYS_D_BEND = {"BEND", F_PCT, 0, 127, 0, 0, 0};
@@ -88,13 +92,14 @@ static const param_desc_t PHYS_D_BUZZ = {"BUZZ", F_PCT, 0, 127, 0, 0, 0};
 static const param_desc_t PHYS_D_PRES = {"PRES", F_PCT, 0, 127, 96, 0, 0};
 static const param_desc_t PHYS_D_BPOS = {"POS", F_PCT, 0, 127, 56, 0, 0};   /* (nearer the bridge needs more PRES) */
 static const param_desc_t PHYS_D_BODY = {"BODY", F_PCT, 0, 127, 96, 0, 0};
-/* PIANO / FLUTE / SAX: NOIS TONE RING VIB ACC SCOOP EXC */
+/* PIANO / FLUTE / SAX / GUITAR: NOIS TONE RING VIB ACC SCOOP / TYPE EXC */
 static const param_desc_t PHYS_D_NOIS = {"NOIS", F_PCT, 0, 127, 64, 0, 0};
 static const param_desc_t PHYS_D_TONE = {"TONE", F_PCT, 0, 127, 64, 0, 0};
 static const param_desc_t PHYS_D_RING = {"RING", F_PCT, 0, 127, 64, 0, 0};
 static const param_desc_t PHYS_D_VIB = {"VIB", F_PCT, 0, 127, 0, 0, 0};
 static const param_desc_t PHYS_D_ACC = {"ACC", F_PCT, 0, 127, 0, 0, 0};
 static const param_desc_t PHYS_D_SCOOP = {"SCOOP", F_PCT, 0, 127, 0, 0, 0};
+static const param_desc_t PHYS_D_TYPE = {"TYPE", F_INT, 0, 127, 0, N_PHYS_TYPE, 0};
 static const param_desc_t PHYS_D_EXC = {"EXC", F_PCT, 0, 127, 0, 0, 0};
 static const param_desc_t *const PHYS_DESC[PM_COUNT][8] = {
     [PM_MEMB] = {0, &PHYS_D_HARM, 0, 0, 0, 0, &PHYS_D_BEND, 0},
@@ -106,6 +111,8 @@ static const param_desc_t *const PHYS_DESC[PM_COUNT][8] = {
                   &PHYS_D_EXC},
     [PM_SAX] = {0, &PHYS_D_NOIS, &PHYS_D_TONE, &PHYS_D_RING, &PHYS_D_VIB, &PHYS_D_ACC, &PHYS_D_SCOOP,
                 &PHYS_D_EXC},
+    [PM_GUITAR] = {0, &PHYS_D_NOIS, &PHYS_D_TONE, &PHYS_D_RING, &PHYS_D_VIB, &PHYS_D_ACC, &PHYS_D_TYPE,
+                   &PHYS_D_EXC},
 };
 
 static const param_desc_t *phys_desc(const track_t *t, uint32_t k)
@@ -158,6 +165,7 @@ static void phys_reset(phys_slot_t *S, uint32_t md, uint32_t seed)
     case PM_PIANO:
     case PM_FLUTE:
     case PM_SAX:
+    case PM_GUITAR:
         px_add_init(&S->u.a, seed);
         break;
     default:
@@ -200,6 +208,7 @@ static void phys_note_on(track_t *t, voice_t *v)
     case PM_PIANO:
     case PM_FLUTE:
     case PM_SAX:
+    case PM_GUITAR:
         if (!fresh)
             S->u.a.trig = 1;                             /* a retrigger restarts the onset curves */
         break;
@@ -266,7 +275,8 @@ static void phys_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     }
     case PM_PIANO:
     case PM_FLUTE:
-    case PM_SAX: {
+    case PM_SAX:
+    case PM_GUITAR: {
         px_add_blk_t B;
         px_add_block(&B, &S->u.a, md - PM_PIANO, (uint32_t)v->note, f0, p[P_E1], p[P_E2], p[P_E3],
                      p[P_E4], p[P_E5], p[P_E6], p[P_E7], m->cutoff, (uint32_t)v->vel, n);
@@ -315,8 +325,8 @@ static const preset_t PHYS_PRESETS[] = {
     {"VIOLA", {PM_BOW, 110, 120, 110, 70, 70, 85, 12}, {110, 115, 10, 87}, 0, 1, FX(0, 10, 10, 80)},
     /* PLUCK into the track's DISTORT SOFT and a low-pass FILTER (a speaker cabinet): eng_drum.c CRUNCH_MODS */
     {"CRUNCH GTR", {PM_STRING, 40, 85, 80, 25, 100, 0, 0}, {0, 100, 127, 58}, 0, 0, FX(0, 10, 0, 0)},
-    /* PLUCK with the insert FILTER as the body (BP at the top plate, eng_drum.c ACOUSTIC_MODS) */
-    {"ACOUSTIC GTR", {PM_STRING, 40, 70, 85, 30, 90, 0, 10}, {0, 100, 127, 55}, 0, 0, FX(0, 10, 0, 0)},
+    /* GUITAR: {MODEL, NOIS, TONE, RING, VIB, ACC, TYPE, EXC}; ACOUS, SINGLE and BASS on one model */
+    {"ACOUSTIC GTR", {PM_GUITAR, 70, 64, 64, 0, 0, 0, 0}, {0, 100, 127, 69}, 0, 0, FX(0, 20, 0, 13)},
     /* PIANO / FLUTE / SAX: {MODEL, NOIS, TONE, RING, VIB, ACC, SCOOP, EXC}; S=127, R the reference release.
      * voice.c's ENV_EXP: ms(v) = 10000^(v/127), tau = ms(v) / 4.6. R 70 = 160 ms = 34.8 ms tau (piano),
      * R 60 = 77.6 ms = 16.9 ms (flute; the sax's ~17 ms is the same). core.h: retired SAMPLE / GRAIN sounds
@@ -325,8 +335,10 @@ static const preset_t PHYS_PRESETS[] = {
     [PHYS_P_FLUTE] = {"FLUTE", PHYS_E_FLUTE, {0, 100, 127, 60}, 0, 0, FX(0, 20, 30, 60)},
     /* tenor.py solo: 15 cent delayed vibrato, pressure brightness, onset scoop, breath burst; legato mono */
     [PHYS_P_SAX] = {"SAX", PHYS_E_SAX, {0, 100, 127, 60}, 0, 1, FX(0, 10, 20, 50)},
+    {"SINGLE COIL", {PM_GUITAR, 50, 64, 64, 0, 0, 64, 0}, {0, 100, 127, 69}, 0, 0, FX(0, 20, 0, 13)},
+    {"ELEC BASS", {PM_GUITAR, 14, 68, 64, 0, 0, 127, 0}, {0, 100, 127, 63}, 0, 0, FX(0, 20, 0, 0)},
 };
-_Static_assert(NELEM(PHYS_PRESETS) == PHYS_P_SAX + 1u, "core.h PHYS_P_* are the last three PHYS presets");
+_Static_assert(NELEM(PHYS_PRESETS) == PHYS_P_SAX + 3u, "core.h PHYS_P_* are PHYS presets 13..15");
 
 static const engine_t ENG_PHYS = {
     .name = "PHYS",

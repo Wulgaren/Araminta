@@ -468,15 +468,11 @@ static void drums_kit(uint32_t kit, dx_lane_t *k, uint8_t *lay, uint8_t *mdl, in
 
 /* PHYS CRUNCH GTR's amp: DISTORT SOFT at drive 80, a little darker, then the FILTER low-pass at 3.5 kHz as the cabinet */
 static const int8_t CRUNCH_MODS[] = {P_DIST, 80, P_ED_FX, -8, P_IDMIX, 127, P_IFRES, 10, P_IFMIX, 127, -1};
-/* PHYS ACOUSTIC GTR's body: the FILTER band-pass at 196 Hz (the top plate), about half in */
-static const int8_t ACOUSTIC_MODS[] = {P_IFTYPE, IFT_BP, P_IFCUT, 38, P_IFRES, 110, P_IFMIX, 50, -1};
-/* a preset's movement (core.h MODS, params.c preset_mods): DRUM-X's kits' (DRUM_MODS), CRUNCH GTR's and ACOUSTIC
- * GTR's; the others none (PHYS VIOLA's vibrato is the BOWED model's own, phys_bow.c) */
+/* a preset's movement (core.h MODS, params.c preset_mods): DRUM-X's kits' (DRUM_MODS) and CRUNCH GTR's; the others
+ * none (PHYS VIOLA's vibrato is the BOWED model's own, phys_bow.c) */
 static const int8_t *preset_mod(const engine_t *e, uint32_t pi)
 {
     if (e == &ENG_PHYS && pi == 11)
         return CRUNCH_MODS;
-    if (e == &ENG_PHYS && pi == 12)
-        return ACOUSTIC_MODS;
     return e == &ENG_DRUM && pi < DX_NKIT ? DRUM_MODS[pi] : 0;
 }

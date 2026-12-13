@@ -27,7 +27,8 @@
 #endif
 
 static int fails;
-static const char *const MN[PM_COUNT] = {"MODAL", "STRING", "MEMB", "SYMP", "BOWED", "PIANO", "FLUTE", "SAX"};
+static const char *const MN[PM_COUNT] = {"MODAL", "STRING", "MEMB", "SYMP", "BOWED", "PIANO", "FLUTE", "SAX",
+                                         "GUITAR"};
 
 /* ------------------------------------------------------------ stability --- */
 typedef struct { int32_t peak; int64_t sum; uint32_t n, clamp; int32_t tail; } st_t;
@@ -238,16 +239,17 @@ static double zmag(const double *zr, const double *zi, uint32_t n, double f, dou
     return 2.0 * sqrt(re * re + im * im) / wsum;
 }
 
-/* 1. pitch: PIANO / FLUTE / SAX at each zone root and at root + 5 semitones, VIB and SCOOP 0, within 3 cents */
+/* For the guitars, +5 semitones can select a different root. Check all their actual roots. */
 static void pitch_test(void)
 {
-    uint32_t md, zi, oi, bad = 0, cases = 0, frames = (FS * 3u / 5u) / CTL * CTL;
+    uint32_t vi, zi, oi, bad = 0, cases = 0, frames = (FS * 3u / 5u) / CTL * CTL;
     int32_t *buf = malloc(frames * sizeof(int32_t));
     uint32_t a = FS * 12u / 100u, len = FS * 2u / 5u;
     double *zr = malloc(4u * len * sizeof(double)), *zi2 = malloc(4u * len * sizeof(double));
     double wsum[4];
-    for (md = PM_PIANO; md < PM_COUNT; md++) {
-        const syn_voice_t *V = md == PM_PIANO ? &SYN_PIANO : md == PM_FLUTE ? &SYN_FLUTE : &SYN_SAX;
+    for (vi = 0; vi < NELEM(PX_ADD_VOICES); vi++) {
+        uint32_t md = vi < 3u ? PM_PIANO + vi : PM_GUITAR;
+        const syn_voice_t *V = PX_ADD_VOICES[vi];
         int16_t e[8];
         uint32_t i;
         for (i = 0; i < 8u; i++)
@@ -255,10 +257,10 @@ static void pitch_test(void)
         e[1] = 0;                                       /* NOIS */
         e[4] = 0;                                       /* VIB */
         e[5] = 0;                                       /* ACC */
-        e[6] = 0;                                       /* SCOOP */
+        e[6] = vi == 4u ? 64 : vi == 5u ? 127 : 0;      /* guitar TYPE, otherwise SCOOP off */
         e[7] = 0;                                       /* EXC */
         for (zi = 0; zi < V->nzone; zi++)
-            for (oi = 0; oi < 2u; oi++) {
+            for (oi = 0; oi < (md == PM_GUITAR ? 1u : 2u); oi++) {
                 uint32_t note = (uint32_t)V->zone[zi].root + (oi ? 5u : 0u);
                 double target = 440.0 * pow(2.0, ((double)note - 69.0) / 12.0);
                 const syn_zone_t *Z = &V->zone[zi];
@@ -294,22 +296,22 @@ static void pitch_test(void)
                 }
             }
     }
-    printf("phys_test: pitch (%u zone roots and +5 semitones, VIB/SCOOP 0): %s\n", cases, bad ? "FAIL" : "ok");
+    printf("phys_test: pitch (%u notes including all guitar roots, VIB/SCOOP 0): %s\n", cases, bad ? "FAIL" : "ok");
     fails += bad != 0;
     free(buf);
     free(zr);
     free(zi2);
 }
 
-/* 2. table: at each zone root, the first four partials over 80..180 ms against the table at 130 ms (NOIS 0) */
+/* PIANO / FLUTE / SAX share a 130 ms knot. Compare their first four partials over 80..180 ms (NOIS 0). */
 static void table_test(void)
 {
     uint32_t md, zi, bad = 0, cases = 0, frames = (FS * 3u / 10u) / CTL * CTL;
     int32_t *buf = malloc(frames * sizeof(int32_t));
     uint32_t a = FS * 8u / 100u, len = FS / 10u;
     double *zr = malloc(len * sizeof(double)), *zi2 = malloc(len * sizeof(double));
-    for (md = PM_PIANO; md < PM_COUNT; md++) {
-        const syn_voice_t *V = md == PM_PIANO ? &SYN_PIANO : md == PM_FLUTE ? &SYN_FLUTE : &SYN_SAX;
+    for (md = PM_PIANO; md <= PM_SAX; md++) {
+        const syn_voice_t *V = PX_ADD_VOICES[md - PM_PIANO];
         int16_t e[8];
         uint32_t i;
         for (i = 0; i < 8u; i++)
@@ -351,6 +353,35 @@ static void table_test(void)
     free(buf);
     free(zr);
     free(zi2);
+}
+
+/* TYPE changes while the same low note stays in zone zero of all three tables. */
+static void guitar_test(void)
+{
+    static const uint8_t TYPES[] = {0, 42, 43, 85, 86, 127, 0};
+    static const syn_voice_t *const EXPECT[] = {
+        &SYN_GUITAR, &SYN_GUITAR, &SYN_STRAT, &SYN_STRAT, &SYN_BASS, &SYN_BASS, &SYN_GUITAR
+    };
+    px_add_t A;
+    uint32_t i, bad = 0;
+    int16_t e[8] = {PM_GUITAR, 64, 64, 64, 0, 0, 0, 0};
+    int32_t audio[3][64 * CTL];
+    for (i = 0; i < 3; i++) {
+        const preset_t *preset = &ENG_PHYS.presets[i ? 15 + i : 12];
+        e[6] = i == 0 ? 0 : i == 1 ? 64 : 127;
+        bad += preset->e[0] != PM_GUITAR || preset->e[6] != e[6];
+        add_render(PM_GUITAR, 52, e, 100, NELEM(audio[i]), audio[i]);
+    }
+    for (i = 0; i < 3; i++)
+        bad += !memcmp(audio[i], audio[(i + 1) % 3], sizeof audio[i]);
+    px_add_init(&A, 123u);
+    for (i = 0; i < NELEM(TYPES); i++) {
+        px_add_blk_t B;
+        px_add_block(&B, &A, PM_GUITAR - PM_PIANO, 28, pitch_inc(28 * 16), 64, 64, 64, 0, 0, TYPES[i], 0, 0, 100, CTL);
+        bad += PX_ADD_VOICES[A.voice] != EXPECT[i] || A.zone != 0;
+    }
+    printf("phys_test: GUITAR type changes under a held note: %s\n", bad ? "FAIL" : "ok");
+    fails += bad != 0;
 }
 
 /* the whole engine (phys_note_on / phys_render through voice.c): every parameter and the pitch swept, a new
@@ -469,6 +500,7 @@ static void cost(void)
         {"PIANO, 21 partials, noise", PM_PIANO, {PM_PIANO, 127, 64, 64, 0, 0, 0, 0}},
         {"FLUTE, 12 partials, noise", PM_FLUTE, {PM_FLUTE, 127, 64, 64, 0, 0, 0, 0}},
         {"SAX, 32 partials, noise", PM_SAX, {PM_SAX, 127, 64, 64, 0, 0, 0, 0}},
+        {"GUITAR, 19 partials, noise", PM_GUITAR, {PM_GUITAR, 127, 64, 64, 0, 0, 0, 0}},
     };
     uint32_t i, ok = 1;
     double idle = cpu(0, 0, 0, 0), wire = cpu(2, 5, 0, 8) - idle, worst = 0, modal = 0;
@@ -520,7 +552,7 @@ static void demo_write(const char *dir, const char *name, uint32_t secs, void (*
 
 /* a phrase per preset: (time in 1/8 s, note, length in 1/8 s, velocity); chords share a time.
  * PHRASE_DIV 2 means the row is on a 1/16 s grid (the additive phrases, so 0.4375 s is 7 steps). */
-#define NPHRASE 16
+#define NPHRASE 18
 static const uint8_t PHRASE[NPHRASE][24][4] = {
     {{0, 84, 6, 110}, {6, 91, 6, 80}, {12, 96, 6, 100}, {20, 88, 8, 70}, {28, 79, 10, 110}, {29, 86, 10, 90},
      {30, 91, 10, 90}, {44, 84, 12, 120}},                                                  /* BELL TREE */
@@ -563,6 +595,12 @@ static const uint8_t PHRASE[NPHRASE][24][4] = {
                                                                                             /* FLUTE */
     {{2, 53, 7, 100}, {10, 57, 7, 80}, {18, 60, 7, 95}, {26, 63, 7, 87}, {34, 60, 7, 108}, {42, 53, 16, 95}},
                                                                                             /* SAX */
+    {{0, 40, 5, 112}, {0, 52, 5, 100}, {0, 59, 5, 96}, {8, 43, 5, 112}, {8, 55, 5, 100}, {8, 62, 5, 96},
+     {16, 45, 5, 112}, {16, 57, 5, 100}, {16, 64, 5, 96}, {24, 40, 8, 116}, {24, 52, 8, 108}, {24, 59, 8, 104}},
+                                                                                            /* SINGLE COIL */
+    {{0, 28, 3, 116}, {3, 28, 3, 84}, {6, 31, 3, 110}, {9, 33, 3, 108}, {12, 28, 6, 118}, {20, 26, 3, 116},
+     {23, 26, 3, 84}, {26, 28, 3, 110}, {29, 31, 3, 108}, {32, 26, 8, 120}},
+                                                                                            /* ELEC BASS */
 };
 static const uint8_t PHRASE_DIV[NPHRASE] = {[13] = 2, [14] = 2, [15] = 2};
 static void play_preset(uint32_t f, uint32_t pi)
@@ -634,7 +672,7 @@ static void play_model(uint32_t f, uint32_t md)
 static void demos(const char *dir)
 {
     static const char *const MD[PM_COUNT] = {"model_modal", "model_string", "model_memb", "model_symp", "model_bowed",
-                                             "model_piano", "model_flute", "model_sax"};
+                                             "model_piano", "model_flute", "model_sax", "model_guitar"};
     uint32_t i;
     char name[64];
     for (i = 0; i < ENG_PHYS.npresets && i < NPHRASE; i++) {
@@ -661,6 +699,7 @@ int main(int argc, char **argv)
     stability();
     pitch_test();
     table_test();
+    guitar_test();
     torture();
     if (argc > 1)
         demos(argv[1]);
