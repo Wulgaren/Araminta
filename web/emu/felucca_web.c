@@ -367,6 +367,48 @@ static void web_ms(void)
 static float out_l[1024], out_r[1024];
 EXPORT float *web_out_l(void) { return out_l; }
 EXPORT float *web_out_r(void) { return out_r; }
+/* the numeric parameter a page knob turns, found as edit_param finds it; 0 when its knob does something else (a page
+ * walk, an action, a slot, an empty card). The page's slider shows its range and value. */
+static const param_desc_t *web_knob_param(uint32_t k, int16_t **vp)
+{
+    const page_t *pg = cur_page();
+    const param_desc_t *d;
+    uint32_t slot = k & 3u;
+    if (ui.menu || ui.confirm)
+        return 0;
+    if (ui.home) {
+        d = home_param(slot, vp);
+    } else {
+        if (pg->graph == GR_GENERATION || pg->graph == GR_DXSND || pg->graph == GR_EVENTS ||
+            pg->graph == GR_SONG || pg->graph == GR_BROWSE || pg->graph == GR_USER ||
+            fop_page(pg->graph) || pg->scope == SC_STEP || pg->scope == SC_TRK ||
+            (pg->graph == GR_MOD && (slot == 0u || slot == 2u)) ||
+            ((act_cols() >> slot) & 1u) || lock_held() != 0u ||
+            (dly_page(pg) && ((slot == 0u && !song.g[G_DGRAIN]) || slot == 3u)))
+            return 0;
+        d = page_desc(pg, slot, vp);
+    }
+    if (!d || !*vp || d->max <= d->min)
+        return 0;
+    return d;
+}
+EXPORT int32_t web_knob_min(uint32_t k)
+{
+    int16_t *vp;
+    const param_desc_t *d = web_knob_param(k, &vp);
+    return d ? d->min : 0;
+}
+EXPORT int32_t web_knob_max(uint32_t k)
+{
+    int16_t *vp;
+    const param_desc_t *d = web_knob_param(k, &vp);
+    return d ? d->max : 0;
+}
+EXPORT int32_t web_knob_value(uint32_t k)
+{
+    int16_t *vp;
+    return web_knob_param(k, &vp) ? *vp : 0;
+}
 /* the card one of the page's four knobs is drawn in, "LABEL VALUE" (ui_draw.c draw_column's ui.col cache): the
  * page's slider shows it. Empty before the first draw. */
 EXPORT const char *web_card(uint32_t k)
@@ -480,6 +522,38 @@ EXPORT void web_enc(uint32_t role, int32_t n)
         web_enc_steps[panel.enc[role] % 7u] += n * panel.dir[role];
 }
 EXPORT void web_master(uint32_t v) { web_master_adc = v > 1023u ? 1023u : v; }
+/* the page's slider: move a page knob to a value. The detents are the knob turn's own (edit_param's clamps, lists,
+ * ESYNC and CRUSH), but without acceleration: a thumb's place is the value it names. */
+EXPORT void web_knob_abs(uint32_t k, int32_t target)
+{
+    int16_t *vp;
+    const param_desc_t *d = web_knob_param(k, &vp);
+    int32_t v, lo, hi, n, up;
+    if (!d)
+        return;
+    if (target < d->min)
+        target = d->min;
+    if (target > d->max)
+        target = d->max;
+    v = *vp;
+    if (target == v)
+        return;
+    up = target > v;
+    lo = 0;
+    hi = d->max - d->min + 1;
+    while (lo < hi) {
+        n = (lo + hi) / 2;
+        if (up ? param_turn(d, v, n) >= target : param_turn(d, v, -n) <= target)
+            hi = n;
+        else
+            lo = n + 1;
+    }
+    if (!lo)
+        return;
+    web_enc(EN_K1 + (k & 3u), up ? lo : -lo);
+    web_abs_role = EN_K1 + (k & 3u);
+    web_no_accel = 1;
+}
 /* a channel message from Web MIDI, as a USB-MIDI packet arrives (usb.c midi_enqueue): 0 = the ring was full */
 EXPORT uint32_t web_midi(uint32_t status, uint32_t d1, uint32_t d2)
 {

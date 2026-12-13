@@ -496,9 +496,20 @@ static void ui_leds(void)
  * detents of a turn, a single quick detent (a bounce) and a reversal are one step per detent, and the sign is always
  * the detents'. ui.enc_t[role]: bits 0..23 the ms of its last read, bit 24 its direction (+1), 25..31 its ms per
  * detent (127 slow) */
+#ifdef FELUCCA_WEB
+/* the page's slider settles a knob on a value: web_knob_abs queues its detents, and they skip the acceleration */
+static int web_no_accel;
+static uint32_t web_abs_role;
+#endif
 static int32_t accel(uint32_t role, int32_t s, int32_t range)
 {
     uint32_t now = fm1_ms & 0xFFFFFFu, st = ui.enc_t[role], up = s > 0, pi = st >> 25, a, i, m = 1;
+#ifdef FELUCCA_WEB
+    if (web_no_accel && role == web_abs_role) {
+        web_no_accel = 0;
+        return s;
+    }
+#endif
     if (range <= 16 || !s)
         return s;
     a = (uint32_t)(s < 0 ? -s : s);

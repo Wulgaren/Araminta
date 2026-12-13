@@ -386,6 +386,7 @@ function turn(k, n) {
     send({ type: "enc", role: k.role, n });
   }
   drawKnob(k);
+  if (slide && slide.k === k) sliderValue();
 }
 function bindKnob(k) {
   let drag = null, wheel = 0;
@@ -401,7 +402,7 @@ function bindKnob(k) {
     drag.x = e.clientX;
     drag.y = e.clientY;
     stepDrag(k, d, drag, k.role === "master" ? 12 : 6);
-    if (slide && slide.k === k) setThumb(slide.thumb + d / (strack.clientWidth || 1));
+    if (slide && slide.k === k && !slide.abs) setThumb(slide.thumb + d / (strack.clientWidth || 1));
   });
   const end = () => { drag = null; };
   k.hit.addEventListener("pointerup", end);
@@ -430,21 +431,35 @@ document.body.appendChild(knobSlider);
 const sbub = knobSlider.querySelector(".sbub"), sendL = knobSlider.querySelectorAll(".send")[0],
       sendR = knobSlider.querySelectorAll(".send")[1], strack = knobSlider.querySelector(".strack"),
       sthumb = knobSlider.querySelector(".sthumb");
-let slide = null, cards = ["", "", "", ""];
+let slide = null, cards = null;                            // cards: the page's four knob values, from the wasm
 
-function cardText(k) {
-  if (k.role === "master") return "MASTER " + masterValue;
-  const i = k.role - EN["KNOB 1"];
-  return i >= 0 && i < 4 && cards[i] ? cards[i] : k.name;
+function cardIndex(k) { return k.role - EN["KNOB 1"]; }
+function cardOf(k) {
+  if (k.role === "master") return { text: "MASTER " + masterValue, min: 0, max: 1023, value: masterValue };
+  const i = cardIndex(k);
+  return i >= 0 && i < 4 && cards ? cards[i] : null;
 }
 function setThumb(t) {
   if (!slide) return;
   slide.thumb = Math.max(0, Math.min(1, t));
   sthumb.style.left = (slide.thumb * 100) + "%";
 }
+// the knob's text and, when the page gives it a numeric parameter, its range and the thumb's place in it
 function sliderValue() {
   if (!slide) return;
-  const t = cardText(slide.k);
+  const c = cardOf(slide.k);
+  slide.abs = !!c && c.max > c.min;
+  if (slide.abs) {
+    slide.min = c.min;
+    slide.max = c.max;
+    setThumb((c.value - c.min) / (c.max - c.min));
+    sendL.textContent = String(c.min);
+    sendR.textContent = String(c.max);
+  } else {
+    sendL.textContent = "";
+    sendR.textContent = "";
+  }
+  const t = c && c.text ? c.text : slide.k.name;
   if (sbub.textContent !== t) sbub.textContent = t;
 }
 function placeSlider(k) {
@@ -459,31 +474,42 @@ function placeSlider(k) {
   }
 }
 function openSlider(k) {
-  slide = { k, thumb: 0.5, drag: null };
-  sendL.textContent = k.role === "master" ? "0" : "MIN";
-  sendR.textContent = k.role === "master" ? "1023" : "MAX";
+  slide = { k, thumb: 0.5, drag: null, abs: false, min: 0, max: 0 };
   knobSlider.classList.add("open");
   placeSlider(k);
-  setThumb(0.5);
   sliderValue();
 }
 function closeSlider() { slide = null; knobSlider.classList.remove("open"); }
 
+// a thumb's place is the value it names: the page knob jumps there (no knob acceleration), and an end stays put
+function seek(x) {
+  if (!slide) return;
+  const r = strack.getBoundingClientRect();
+  const w = r.width || 1;
+  const t = Math.max(0, Math.min(1, (x - r.left) / w));
+  if (slide.abs) {
+    const v = Math.round(slide.min + t * (slide.max - slide.min));
+    setThumb(t);
+    if (slide.k.role === "master") {
+      masterValue = v;
+      angle.MASTER = -135 + 270 * masterValue / 1023;
+      drawKnob(slide.k);
+      send({ type: "master", value: v });
+    } else send({ type: "encabs", k: cardIndex(slide.k), value: v });
+  } else {                                                   // no numeric parameter: the old relative drag
+    const d = (t - slide.thumb) * w;
+    setThumb(t);
+    stepDrag(slide.k, d, slide.drag, 3);
+  }
+}
 strack.addEventListener("pointerdown", (e) => {
   if (!slide) return;
   e.preventDefault();
   strack.setPointerCapture(e.pointerId);
-  slide.drag = { x: e.clientX, acc: 0, travel: 0 };
+  slide.drag = { x: 0, acc: 0, travel: 0 };
+  seek(e.clientX);
 });
-strack.addEventListener("pointermove", (e) => {
-  if (!slide || !slide.drag) return;
-  const w = strack.clientWidth || 1;
-  const t = Math.max(0, Math.min(1, slide.thumb + (e.clientX - slide.drag.x) / w));
-  const d = (t - slide.thumb) * w;                         // the thumb's move: an end stops the steps
-  slide.drag.x = e.clientX;
-  setThumb(t);
-  stepDrag(slide.k, d, slide.drag, slide.k.role === "master" ? 6 : 3);
-});
+strack.addEventListener("pointermove", (e) => { if (slide && slide.drag) seek(e.clientX); });
 for (const t of ["pointerup", "pointercancel", "lostpointercapture"])
   strack.addEventListener(t, () => { if (slide) slide.drag = null; });
 addEventListener("pointerdown", (e) => {                    // a press outside the knob or the slider closes it
