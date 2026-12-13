@@ -93,6 +93,19 @@ check("PLAY: the sequencer runs, PLAY's green LED", a.ex.web_playing() === 1 && 
 a.tap(B.PLAY);
 a.render(300);
 check("PLAY again stops it", a.ex.web_playing() === 0);
+{ // the song's list advance: T1 (16 steps) plays sequence 1, then sequence 2, then 1 again (arrange.c arr_poll)
+  const q = await device(null);
+  q.render(500);
+  q.ex.web_test_song2();
+  q.tap(B.PLAY);
+  q.render(2600);
+  const mid = q.ex.web_seq(0);
+  q.render(2000);
+  check(`the song's list advances: T1 sequence 2 after its first entry (${mid}), sequence 1 after its second`,
+        mid === 1 && q.ex.web_seq(0) === 0);
+  q.tap(B.PLAY);
+  q.render(200);
+}
 /* Punch-in sticky map (FX sections: Effects → Punch-in; SLICER lives under EFFECTS) */
 a.tap(B.FX); a.tap(B.FX);                                     // EFFECTS → PUNCH
 a.render(200);

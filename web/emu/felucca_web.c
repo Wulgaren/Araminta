@@ -314,6 +314,7 @@ static void web_frame(void)
         song.batt_raw = song.batt_raw ? song.batt_raw + (b - song.batt_raw) / 32 : b;
     master_poll();
     felucca_dbg.ui_frames++;
+    arr_poll();                                  /* main.c: the song: the next sequences in (arrange.c) */
     ui_input();
     settings_poll();
     autosave_poll();
@@ -573,7 +574,30 @@ EXPORT void web_test_cr78(uint32_t mode)
     ui.force = 1;
 }
 
+/* for the test (web/emu/emu_test.mjs): the heavy song, but track 1's list in section 1 is sequence 1 then sequence 2,
+ * both 16 steps and the second a different chord: the player must advance the list (arrange.c arr_poll) */
+EXPORT void web_test_song2(void)
+{
+    static const uint8_t N2[4] = {55, 62, 67, 71};
+    track_t *t = &trk[0];
+    uint32_t i;
+    web_test_heavy();
+    pb_select(0, 1);                             /* track 1's sequence 2 (sequence 1 stays in the bank) */
+    t->p[P_SLEN] = 16;
+    for (i = 0; i < 16u; i++)
+        put_step(t, i, 4, N2, ST_NOTE, 0);
+    pb_select(0, 0);                             /* back to sequence 1 */
+    arr.sec[0][0].n = 2;                         /* T1's list: sequence 1, sequence 2 */
+    memset(arr.sec[0][0].e, 0, sizeof arr.sec[0][0].e);
+    arr_nib(&arr.sec[0][0], 0, 0);
+    arr_nib(&arr.sec[0][0], 1, 1);
+    ui.force = 1;
+}
+
 EXPORT uint32_t web_test_user_preset(uint32_t i) { return (uint32_t)up_used(i); }
+
+/* the sequence track t plays (the test's: the song's list advance) */
+EXPORT uint32_t web_seq(uint32_t t) { return t < NTRK ? pb_cur[t] : 0xFFu; }
 
 EXPORT uint16_t *web_screen(void) { return web_fb; }
 EXPORT uint32_t web_screen_draws(void) { return web_draws; }
