@@ -9,10 +9,12 @@
  * Ids 32..34 held the retired wavetable slots: an older archive's objects are skipped on restore.
  * Ids 40..64 are the sequence banks' objects (40 + s*5 + o = storage.c OBJ_PB0 + s*5 + o): store s (0..3 the project
  * slots A..D, 4 the live music), o 0..3 the eight sequences of track o, 4 the meta object.
+ * Ids 65..69 are the stores' songs (65 + s = storage.c OBJ_SONG0 + s, so id 40 + k is OBJ_PB0 + k throughout). A meta
+ * object restored drops its store's song: the archive's own follows it (a higher id), an older archive has none.
  */
-static const uint8_t ED_BK_IDS[39] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+static const uint8_t ED_BK_IDS[44] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
                                       40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54,
-                                      55, 56, 57, 58, 59, 60, 61, 62, 63, 64};
+                                      55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69};
 #define ED_BK_N ((uint32_t)sizeof ED_BK_IDS)
 #define ED_BK_MAX ((uint32_t)sizeof proj_wire_u.raw)
 #define ED_BK_RAW (proj_wire_u.raw)  /* reuse the existing serialized main-loop scratch */
@@ -83,7 +85,7 @@ static const uint8_t *ed_bk_object(uint32_t id, uint32_t *len)
         }
         return ED_BK_SCRATCH;
     }
-    if (id >= 40u) {                                /* a sequence bank's object (OBJ_PB0 + id - 40) */
+    if (id >= 40u) {                                /* a sequence bank's object or a song (OBJ_PB0 + id - 40) */
         int n = st_load(OBJ_PB0 + id - 40u, ED_BK_SCRATCH, PB_OBJ_MAX);
         if (n > 0) *len = (uint32_t)n;
         return ED_BK_SCRATCH;
@@ -94,7 +96,7 @@ static uint32_t ed_bk_capture(void)
 {
     if (ed_flash_stop()) return 3;
 #if FELUCCA_FLASH
-    if (pb_flush_live()) return 2;                  /* (ids 60..64 as the music is now; before the pack: they share its RAM) */
+    if (pb_flush_live()) return 2;                  /* (ids 60..64, 69 as the music is now; before the pack: they share its RAM) */
 #endif
     project_capture(&proj_scratch);
     if (!proj_pack((project_store_t *)ED_BK_RAW, &proj_scratch)) return 2;
@@ -161,14 +163,16 @@ static uint32_t ed_bk_commit(void)
         if (!ed_bk_len) upf_empty();
         sync_reload = 1; ui.force = 1;
         return upf_save() == 2 ? 4u : 0u;           /* (a failed write keeps the restored RAM copy) */
-    } else if (ed_bk_id >= 40u) {                   /* a sequence bank's object: 40 + s*5 + o */
+    } else if (ed_bk_id >= 40u) {                   /* a sequence bank's object (40 + s*5 + o) or a song (65 + s) */
 #if FELUCCA_FLASH
-        uint32_t s = (ed_bk_id - 40u) / PB_NOBJ, o = (ed_bk_id - 40u) % PB_NOBJ;
+        uint32_t k = ed_bk_id - 40u, song = k >= OBJ_PB_N;
+        uint32_t s = song ? k - OBJ_PB_N : k / PB_NOBJ, o = song ? PB_SONG_O : k % PB_NOBJ;
         if (ed_bk_len && !pb_object_ok(o, ed_bk_len)) return 2;
+        if (o == PB_META_O && (!flash_ok || st_save(pb_obj(s, PB_SONG_O), raw, 0))) return 4;
         if (!ed_bk_len && o == PB_META_O)
             pb_store_drop(s);                       /* (size 0: no bank, as if never saved) */
-        else if (!flash_ok || st_save(OBJ_PB0 + s * PB_NOBJ + o, raw, ed_bk_len)) return 4;
-        if (o == PB_META_O && s == PB_LIVE)
+        else if (!flash_ok || st_save(pb_obj(s, o), raw, ed_bk_len)) return 4;
+        if ((o == PB_META_O || o == PB_SONG_O) && s == PB_LIVE)
             (void)pb_store_load(PB_LIVE);           /* (the live record, id 0, is in RAM already) */
         sync_reload = 1; ui.force = 1;
         return 0;
@@ -212,7 +216,7 @@ static uint32_t ed_bk_write(const uint8_t *a, uint32_t n)
 {
     uint32_t b, obj;
     /* the arguments first: a malformed request never stops the transport */
-    if (n < 2u || a[0] > 3u || (a[1] > 13u && (a[1] < 40u || a[1] > 64u))) return 1;
+    if (n < 2u || a[0] > 3u || (a[1] > 13u && (a[1] < 40u || a[1] > 69u))) return 1;
     if (a[0] == 0u) {
         if (n != 12u || a[6] > 15u || a[11] > 15u) return 1;
         uint32_t len = ed_bk_r32(a + 2);

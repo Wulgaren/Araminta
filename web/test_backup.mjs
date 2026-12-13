@@ -34,11 +34,11 @@ const athrows = async (f) => { try { await f(); return false; } catch { return t
 
 const rnd = (n, seed) => Uint8Array.from({ length: n }, (_, i) => (i * 131 + seed * 17 + (i >> 3)) & 255);
 ok(bkR32(bkU32(0xdeadbeef)) === 0xdeadbeef && bkCrc(new TextEncoder().encode("123456789")) === 0xcbf43926, "backup: numbers and CRC-32");
-ok(BACKUP_MODULE_VERSION === 3.9 && firmwareMismatch({ firmware: "ARAMINTA v3.6" }, "ARAMINTA v3.6") === null &&
+ok(BACKUP_MODULE_VERSION === 4.0 && firmwareMismatch({ firmware: "ARAMINTA v3.6" }, "ARAMINTA v3.6") === null &&
    firmwareMismatch({ firmware: "ARAMINTA v3.5" }, "ARAMINTA v3.6")?.from === "ARAMINTA v3.5" &&
    firmwareMismatch({}, "ARAMINTA v3.6") === null,
    "backup: module version and firmware mismatch check");
-ok(html.includes('import("./fm1backup.js?v=3.9")') && html.includes("m.BACKUP_MODULE_VERSION !== BACKUP_MODULE_VERSION") &&
+ok(html.includes('import("./fm1backup.js?v=4.0")') && html.includes("m.BACKUP_MODULE_VERSION !== BACKUP_MODULE_VERSION") &&
    html.includes("if (backupReloadOnce()) { location.reload();"),
    "backup: the editor checks the module version and reloads a stale page once");
 const b = rnd(1000, 1);
@@ -62,7 +62,7 @@ function device(objs, opt = {}) {
     }
     if (cmd === BACKUP_CMD.PUT) {
       const [op, id] = a;
-      if (op === 0 && id > (opt.maxId ?? 64)) { d.log.push(`refused ${id}`); return [op, id, 1]; }   // (an older firmware)
+      if (op === 0 && id > (opt.maxId ?? 69)) { d.log.push(`refused ${id}`); return [op, id, 1]; }   // (an older firmware)
       if (op === 0) { d.staged = { id, size: bkR32(a, 2), crc: bkR32(a, 7), bytes: [] }; return [op, id, 0]; }
       if (op === 1) {
         if (opt.failChunk === id) return [op, id, 2];
@@ -132,10 +132,12 @@ ok([0, 1, 2, 6].every((id) => target.objs.get(id).every((v, i) => v === objs.fin
     "backup: .. an accepted mismatch restores");
 }
 {   /* the FM6 patch bank (id 8) and the archives of firmware before it (8 objects, no id 8) */
-  ok(BACKUP_IDS.length === 39 && file.objects.some((o) => o.id === 8) && file.objects.some((o) => o.id === 9) &&
+  ok(BACKUP_IDS.length === 44 && file.objects.some((o) => o.id === 8) && file.objects.some((o) => o.id === 9) &&
      file.objects.some((o) => o.id === 10) && file.objects.some((o) => o.id === 13) &&
-     file.objects.some((o) => o.id === 40) && file.objects.some((o) => o.id === 64),
-    "backup: 39 objects: id 8 (retired FM6 bank), id 9 (FM6 patches), 10..13 (banks 2..5), 40..64 (sequence banks)");
+     file.objects.some((o) => o.id === 40) && file.objects.some((o) => o.id === 64) && file.objects.some((o) => o.id === 69),
+    "backup: 44 objects: id 8 (retired FM6 bank), 9 (FM6 patches), 10..13 (banks 2..5), 40..64 (sequence banks), 65..69 (songs)");
+  const v6 = JSON.parse(JSON.stringify(file)); v6.objects = v6.objects.filter((o) => o.id < 65);
+  ok(readBackup(v6).objects.length === 39, "backup: an archive before the songs (39 objects) still reads");
   const v4 = JSON.parse(JSON.stringify(file)); v4.objects = v4.objects.filter((o) => o.id < 10);
   ok(readBackup(v4).objects.length === 10, "backup: an archive before banks 2..5 (10 objects) still reads");
   const v2 = JSON.parse(JSON.stringify(file)); v2.objects = v2.objects.filter((o) => o.id !== 9 && o.id < 10);
@@ -266,8 +268,8 @@ ok(file.objects.filter((o) => o.id >= 40 && o.id <= 64).length === 25,
   ok(target.objs.get(4).every((v, i) => v === a[i]) && target.objs.get(2).every((v, i) => v === fun10(42, "OLD A")[i])
     && target.objs.get(3).every((v, i) => v === b[i]) && !target.log.includes(0) && !target.log.includes(1),
     "project: import writes one slot only; A, B, live music and settings stay");
-  ok(target.log.filter((x) => typeof x === "number").join() === "4,50,51,52,53,54",
-    "project: the record (id 4) and its destination slot's five bank objects were committed");
+  ok(target.log.filter((x) => typeof x === "number").join() === "4,50,51,52,53,54,67",
+    "project: the record (id 4), its destination slot's five bank objects and its song (67) were committed");
   for (const magicByte of [0x42, 0x43, 0x44, 0x45, 0x46]) {
     const bytes = fun10(50, "FX LOCKS"); bytes[0] = magicByte;
     const fixture = { ...exported, data: Buffer.from(bytes).toString("base64"), crc: bkCrc(bytes) };
@@ -335,22 +337,27 @@ ok(file.objects.filter((o) => o.id >= 40 && o.id <= 64).length === 25,
   await restoreProject(digDst.request, digFile, 1, () => {}, digitalFm4);
   ok(digDst.objs.get(3).every((v, i) => v === b64(FIX.digital.expected)[i]),
     "project: DIGITAL import writes the converted FUN19");
-  {   /* a project file carries its slot's five sequence banks and restores them after the record */
-    const bank = [rnd(100, 70), rnd(80, 71), rnd(60, 72), rnd(40, 73), rnd(20, 74)];
+  {   /* a project file carries its slot's five sequence banks and its song, and restores them after the record */
+    const bank = [rnd(100, 70), rnd(80, 71), rnd(60, 72), rnd(40, 73), rnd(20, 74), rnd(76, 77)];
+    const ids = [40, 41, 42, 43, 44, 65], ids1 = [45, 46, 47, 48, 49, 66];
     const srcBank = device([[0, rnd(3388, 75)], [1, rnd(1200, 76)], [2, a], [3, b], [4, c],
-      ...bank.map((v, i) => [40 + i, v])]);
+      ...bank.map((v, i) => [ids[i], v])]);
     const exp = await captureProject(srcBank.request, 0, "TEST");
-    ok(exp.bank?.length === 5 && exp.bank.every((o, i) => o.id === 40 + i) &&
+    ok(exp.bank?.length === 6 && exp.bank.every((o, i) => o.id === ids[i]) &&
        exp.bank.every((o, i) => o.size === bank[i].length),
-      "project: export carries the slot's five sequence-bank objects");
+      "project: export carries the slot's five sequence-bank objects and its song");
     const dst = device([]);
     await restoreProject(dst.request, exp, 0);
-    ok([0, 1, 2, 3, 4].every((i) => dst.objs.get(40 + i).every((v, j) => v === bank[i][j])),
-      "project: import restores the five bank objects after the record");
+    ok(ids.every((id, i) => dst.objs.get(id).every((v, j) => v === bank[i][j])),
+      "project: import restores the five bank objects and the song after the record");
     const dst2 = device([]);
     await restoreProject(dst2.request, exp, 1);
-    ok([0, 1, 2, 3, 4].every((i) => dst2.objs.get(45 + i).every((v, j) => v === bank[i][j])),
-      "project: the bank objects follow the destination slot");
+    ok(ids1.every((id, i) => dst2.objs.get(id).every((v, j) => v === bank[i][j])),
+      "project: the bank objects and the song follow the destination slot");
+    const five = { ...exp, bank: exp.bank.slice(0, 5) };                      // a file of before the songs
+    const dst3 = device([]);
+    await restoreProject(dst3.request, five, 0);
+    ok(!dst3.objs.has(65) && dst3.objs.has(44), "project: a file without a song imports its five bank objects");
     const oldDev = device([[2, a]], { ids: ids14 });
     const oldFile = await captureProject(oldDev.request, 0, "TEST");
     ok(!("bank" in oldFile), "project: a 14-id device's file carries no bank");

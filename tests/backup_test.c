@@ -206,8 +206,8 @@ int main(void)
 
     reset();
     trk[0].step[0] = (step_t){{60}, 1, ST_NOTE, 0, 96, 0, 0};
-    bad += check("LIST captures the runtime: 39 objects (id 8 empty, id 9 FM6 patches, 10..13 banks 2..5, 40..64 sequence banks), runtime 4864 B (FUN21)",
-                 list(0, &len, &crc) == 0 && rep[2] == 39u && len == sizeof(project_store_t) && len == 4864u &&
+    bad += check("LIST captures the runtime: 44 objects (id 8 empty, 9 FM6 patches, 10..13 banks 2..5, 40..64 sequence banks, 65..69 songs), 4864 B",
+                 list(0, &len, &crc) == 0 && rep[2] == 44u && len == sizeof(project_store_t) && len == 4864u &&
                  crc == st_crc32(ED_BK_RAW, len));
     bad += check("an empty project slot lists as length 0", list(2, &len, &crc) == 0 && len == 0);
     {   /* a slot of earlier firmware holds a shorter record (a FUN20, a 3840 B field image): it lists at its own
@@ -536,7 +536,7 @@ int main(void)
         trk[2].step[6] = (step_t){{69}, 1, ST_NOTE, 0, 100, 0, 0};
         for (k = 0; k < ED_BK_N; k++)
             ok &= fetch(ED_BK_IDS[k], arc[k], &alen[k], &acrc[k]) == 0;
-        bad += check("the full archive lists and GETs every id (39, the sequence banks too)", ok);
+        bad += check("the full archive lists and GETs every id (44, the sequence banks and songs too)", ok);
         /* the flash lost, the archive kept */
         memset(nor, 0xFF, sizeof nor);
         erases = 0;
@@ -591,6 +591,43 @@ int main(void)
         ok = fetch(44, arc[18], &alen[18], &acrc[18]) == 0 && alen[18] == 0 && put_all(44, 0, 0, st_crc32(0, 0)) == 0;
         bad += check("a dropped bank's meta lists 0 B, and restoring that is taken", ok);
     }
+    /* the songs (ids 65..69: 65 + s): the archive carries each store's, an older archive (no songs) leaves the default */
+    {
+        static uint8_t arc[ED_BK_N][PROJ_STORE_SIZE];
+        static uint32_t alen[ED_BK_N], acrc[ED_BK_N];
+        uint32_t k, ok = 1;
+        reset();
+        pb_ready = 0; pb_dirty = 0; pb_gen = 0; pb_clear_all();
+        arr.nsec = 2; arr.sec[1][0].n = 1; arr.sec[1][0].e[0] = 0x09;         /* slot B: two sections, a pause of 2 */
+        ok &= project_save(1) == 0;
+        arr.nsec = 3; arr.sec[2][3].n = 2; arr.sec[2][3].e[0] = 0x45;         /* the live music: three sections */
+        pb_dirty = PB_ALLOBJ;                                                  /* (the live store whole, as new music) */
+        for (k = 0; k < ED_BK_N; k++)
+            ok &= fetch(ED_BK_IDS[k], arc[k], &alen[k], &acrc[k]) == 0;
+        ok &= ED_BK_IDS[ED_BK_N - 1u] == 69u && alen[ED_BK_N - 1u] == 4u + 3u * NTRK * 9u &&     /* (the live song) */
+              alen[ED_BK_N - 4u] == 4u + 2u * NTRK * 9u;                                       /* (slot B's) */
+        memset(nor, 0xFF, sizeof nor);
+        pb_ready = 0; pb_dirty = 0; pb_gen = 0; pb_clear_all();
+        for (k = 0; k < ED_BK_N; k++)
+            ok &= put_all(ED_BK_IDS[k], alen[k] ? arc[k] : 0, alen[k], alen[k] ? acrc[k] : st_crc32(0, 0)) == 0;
+        ok &= arr.nsec == 3 && arr.sec[2][3].n == 2 && arr.sec[2][3].e[0] == 0x45;           /* (id 69 into RAM) */
+        project_load(1);
+        ok &= arr.nsec == 2 && arr.sec[1][0].e[0] == 0x09;
+        bad += check("songs: the archive carries each store's song (ids 65..69), the live one back in RAM", ok);
+        ok = 1;
+        for (k = 0; k < ED_BK_N && ED_BK_IDS[k] < 65u; k++)                                    /* an archive older than the songs */
+            ok &= put_all(ED_BK_IDS[k], alen[k] ? arc[k] : 0, alen[k], alen[k] ? acrc[k] : st_crc32(0, 0)) == 0;
+        ok &= arr.nsec == 1 && arr.sec[0][0].n == 1 && arr.sec[1][0].n == 0;
+        project_load(1);
+        ok &= arr.nsec == 1 && arr.sec[1][0].n == 0;
+        bad += check("songs: an archive without them restores the default song, live and in the slots", ok);
+        memcpy(arc[0], arc[ED_BK_N - 1u], alen[ED_BK_N - 1u]);
+        arc[0][3] = 4;                                                                         /* (four sections, the bytes of three) */
+        before = erases;
+        ok = put_all(69, arc[0], alen[ED_BK_N - 1u], st_crc32(arc[0], alen[ED_BK_N - 1u])) == 2u && erases == before;
+        bad += check("songs: a damaged song is refused, nothing written", ok);
+    }
+
     printf("backup test %s\n", bad ? "FAILED" : "passed");
     return bad != 0;
 }

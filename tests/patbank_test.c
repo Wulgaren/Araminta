@@ -464,6 +464,59 @@ int main(void)
         bad += check("sparse sequence banks: a track whose lists do not fit its object is refused, nothing written", ok);
     }
 
+    {   /* the song: its own object per store, at 0xD2000 + 8 KB a store; sections, lists and pauses come back */
+        static const uint8_t two[4] = {0x92, 0x0F, 0, 0};                  /* sequence 3, a pause of 2, a pause of 32 */
+        uint32_t s2, len;
+        const uint8_t *v;
+        reset();
+        ok = 1;
+        for (s2 = 0; s2 < PB_NSTORE; s2++)
+            ok &= st_sector(OBJ_SONG0 + s2, 0) == 0xD2000u + s2 * 0x2000u && st_sector(OBJ_SONG0 + s2, 1) == 0xD3000u + s2 * 0x2000u;
+        pb_need();
+        memset(&arr, 0, sizeof arr);
+        arr.nsec = 3;
+        arr.sec[0][0].n = 3; memcpy(arr.sec[0][0].e, two, 4);
+        arr.sec[2][3].n = 16; memset(arr.sec[2][3].e, 0x77, 8);              /* (16 times sequence 8) */
+        ok &= pb_store_save(2, PB_ALLOBJ) == 0;
+        v = view(OBJ_SONG0 + 2u, &len);
+        ok &= v && len == 4u + 3u * NTRK * 9u && v[0] == 'S' && v[1] == 'G' && v[2] == 1u && v[3] == 3u;
+        memset(&arr, 0, sizeof arr);
+        ok &= pb_store_load(2) == 1 && arr.nsec == 3 && arr.sec[0][0].n == 3 && !memcmp(arr.sec[0][0].e, two, 4) &&
+              arr.sec[2][3].n == 16 && arr.sec[2][3].e[7] == 0x77 && arr.sec[1][0].n == 0 && arr.sec[3][0].n == 0;
+        bad += check("song: a store's sections, lists and pauses come back from 0xD2000 + 8 KB a store", ok);
+    }
+    {   /* no song object (a store of an older build) or a damaged one: the default song, each track its sequence */
+        static const struct { uint32_t at; uint8_t v; } dmg[] = {
+            {0, 'X'}, {2, 2}, {3, 0}, {3, 17}, {3, 2}, {4 + 9, 17}, {4 + 9 + 2, 0x10}};   /* magic, version, 0 / 17 / a wrong count of sections, a list of 17, a nibble past the list */
+        uint32_t i2, t2, len;
+        uint8_t w[4 + NTRK * 9];
+        ok = 1;
+        for (i2 = 0; i2 <= sizeof dmg / sizeof dmg[0]; i2++) {
+            reset();
+            pb_need();
+            pb_cur[1] = 3; pb_cur[2] = 6;
+            arr.nsec = 1;
+            arr.sec[0][1].n = 1; arr.sec[0][1].e[0] = 0x0A;
+            ok &= pb_store_save(1, PB_ALLOBJ) == 0;
+            if (i2 == sizeof dmg / sizeof dmg[0])
+                ok &= st_save(OBJ_SONG0 + 1u, w, 0) == 0;                     /* (an older store: none) */
+            else {
+                ok &= view(OBJ_SONG0 + 1u, &len) && len == sizeof w;
+                memcpy(w, view_buf, sizeof w);
+                w[dmg[i2].at] = dmg[i2].v;
+                ok &= st_save(OBJ_SONG0 + 1u, w, sizeof w) == 0;
+            }
+            memset(&arr, 0x5A, sizeof arr);
+            ok &= pb_store_load(1) == 1 && arr.nsec == 1;
+            for (t2 = 0; t2 < NTRK; t2++)
+                ok &= arr.sec[0][t2].n == 1 && arr.sec[0][t2].e[0] == (t2 == 1 ? 3u : t2 == 2 ? 6u : 0u) && arr.sec[1][t2].n == 0;
+        }
+        reset();
+        pb_reset_to_live();
+        ok &= arr.nsec == 1 && arr.sec[0][3].n == 1 && arr.sec[0][3].e[0] == 0 && (pb_dirty >> PB_SONG_O & 1u);
+        bad += check("song: none or damaged in a store, and new music: one section, each track its sequence", ok);
+    }
+
     printf(bad ? "patbank test FAILED\n" : "patbank test passed\n");
     return bad != 0;
 }

@@ -7,16 +7,17 @@
  * Switching (pb_select): the playing sequence is packed into the mirror, the chosen one is put into the track, at once,
  * in the middle of a pass (the playhead keeps its step). Main loop only.
  * Persistence (patbank_store.c): the project record keeps the sequence that plays; the others are in flash, five stores
- * (project A..D, the live music), each with five objects' room (the addresses are storage.c's): object t < 4 holds the
+ * (project A..D, the live music), each with six objects' room (the addresses are storage.c's): object t < 4 holds the
  * eight sequences of track t as lists (a bitmap of the steps that have anything in them, then those steps), object 4 the
- * rest (the sequence each track plays, the 32 LENs, the automation of the sequences not playing). */
+ * rest (the sequence each track plays, the 32 LENs, the automation of the sequences not playing), object 5 the song. */
 #define PB_N 8u                          /* sequences per track */
 #define PB_NSEQ (NTRK * PB_N)
 #define PB_STEP_B 9u                     /* a step packed: project.c proj_pack's nine bytes */
 #define PB_PAT_B (NSTEP * PB_STEP_B)
 #define PB_MO_MAX 56u                    /* automation records of a sequence that is not playing (RAM: 32 of them fixed; the meta object holds ~1250 in all) */
-#define PB_NOBJ 5u                       /* the objects a store has room for (OBJ_PB0 + 5 s + o) */
-#define PB_ALLOBJ 0x1Fu                  /* (pb_dirty, the mask of a whole store) */
+#define PB_NOBJ 5u                       /* a store's bank objects (OBJ_PB0 + 5 s + o) */
+#define PB_SONG_O 5u                     /* and its song (arrange.c), object OBJ_SONG0 + s */
+#define PB_ALLOBJ 0x3Fu                  /* (pb_dirty, the mask of a whole store) */
 #define PB_NSTORE 5u
 #define PB_LIVE 4u                       /* the live music's store */
 #define PB_HDR 8u
@@ -34,7 +35,7 @@ static uint8_t pb_cur[NTRK];             /* the sequence each track plays, 0..7 
 static uint8_t pb_len[PB_NSEQ];          /* LEN of each (the playing one's is the track's P_SLEN) */
 static pb_mo_t pb_mo[PB_NSEQ];           /* (the playing sequence's: motion) */
 static uint8_t pb_ready;
-static uint8_t pb_dirty;                 /* bit o: the live store's object o (track o's sequences, 4 the meta) is older than the mirror */
+static uint8_t pb_dirty;                 /* bit o: the live store's object o (track o's sequences, 4 the meta, 5 the song) is older than the mirror */
 static uint32_t pb_gen;                  /* + 1 per change (autosave_sig) */
 
 /* ---- steps <-> bytes: the bytes of project.c proj_pack / proj_unpack ---- */
@@ -339,6 +340,7 @@ static void pb_clear_all(void)
     memset(pb_cur, 0, sizeof pb_cur);
     for (q = 0; q < PB_NSEQ; q++)
         pb_len[q] = (uint8_t)TP[P_SLEN].def;
+    arr_default(pb_cur);
     pb_ready = 1;
 }
 static void pb_need(void) { if (!pb_ready) pb_clear_all(); }

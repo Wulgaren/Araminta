@@ -12,6 +12,8 @@
  *                  count and ON (2 bytes), then the records of the sequences with some (3 bytes each, in order; the
  *                  playing sequence's too: at most PB_MO_MAX a sequence not playing, and what fits the object, more is
  *                  refused: pb_meta_ok).
+ *   object 5       the song (arrange.c arr_put), at OBJ_SONG0 + s. A store without one (written before the song
+ *                  existed) or with a damaged one loads the default song.
  * A store holds each sequence whole, the playing ones too, and wins over the project record on a load: the store is
  * written before the record, so a power cut between the two leaves a record older than the store, never the other way. */
 #if FELUCCA_FLASH
@@ -21,8 +23,12 @@
  * it, and a backup noticing proj_wire_gen knows it was reused. It is not kept a buffer of its own: the pool is full */
 #define pb_wire (proj_wire_u.raw)
 _Static_assert(sizeof proj_wire_u.raw >= PB_OBJ_MAX, "the sequence bank objects fit the project staging RAM");
+_Static_assert(ARR_WIRE_MAX <= PB_OBJ_MAX, "the song fits its object");
 _Static_assert(PB_BM <= 16u, "a bitmap is at most 16 bytes");
 #define PB_WIRE_USE() (proj_wire_gen++)
+
+/* store s's object o -> its storage.c object */
+static uint32_t pb_obj(uint32_t s, uint32_t o) { return o == PB_SONG_O ? OBJ_SONG0 + s : OBJ_PB0 + s * PB_NOBJ + o; }
 
 static int pb_playing(uint32_t q) { return q % PB_N == pb_cur[q / PB_N]; }
 /* sequence q's automation records: the playing one's are the track's (motion), the others' the mirror's */
@@ -77,11 +83,13 @@ static int pb_meta_valid(uint32_t n)
     return PB_META_FIX + tot * PB_REC_B <= n;
 }
 
-/* object o -> pb_wire; its length, 0 when the meta object no longer fits (automation recorded since pb_meta_ok) */
+/* object o -> pb_wire (the song: arr_put); its length, 0 when the meta object no longer fits (automation recorded since pb_meta_ok) */
 static uint32_t pb_build(uint32_t o)
 {
     PB_WIRE_USE();
     uint32_t pos = PB_HDR, q, k, f;
+    if (o == PB_SONG_O)
+        return arr_put(pb_wire);
     pb_head(o);
     if (o < NTRK) {
         for (k = 0; k < PB_N; k++)
@@ -122,7 +130,7 @@ static uint32_t pb_build(uint32_t o)
 /* store s's meta object -> pb_wire: its length, or -1 (none, damaged, or of another format) */
 static int pb_new_meta(uint32_t s)
 {
-    int n = st_load(OBJ_PB0 + s * PB_NOBJ + PB_META_O, pb_wire, sizeof pb_wire);
+    int n = st_load(pb_obj(s, PB_META_O), pb_wire, sizeof pb_wire);
     if (n < 0 || !pb_meta_valid((uint32_t)n))
         return -1;
     return n;
@@ -140,12 +148,12 @@ static int pb_store_save(uint32_t s, uint32_t mask)
     for (t = 0; t < NTRK; t++)
         if (((mask >> t) & 1u) && pb_track_size(t) > PB_OBJ_MAX)
             return 4;
-    for (o = 0; o < PB_NOBJ; o++)
+    for (o = 0; o <= PB_SONG_O; o++)
         if ((mask >> o) & 1u) {
             uint32_t n = pb_build(o);
             if (!n)
                 return 3;
-            if (st_save(OBJ_PB0 + s * PB_NOBJ + o, pb_wire, n))
+            if (st_save(pb_obj(s, o), pb_wire, n))
                 return 2;
         }
     return 0;
@@ -164,10 +172,12 @@ static int pb_track_ok(uint32_t n)
     return 1;
 }
 
-/* pb_wire holds object o of `n` bytes and it parses: the header, a track's eight lists or the meta object. A load
- * (pb_store_load) and the editor backup (a restore) both check it here. */
+/* pb_wire holds object o of `n` bytes and it parses: the header, a track's eight lists, the meta object or the song. A
+ * load (pb_store_load) and the editor backup (a restore) both check it here. */
 static int pb_object_ok(uint32_t o, uint32_t n)
 {
+    if (o == PB_SONG_O)
+        return arr_wire_ok(pb_wire, n);
     if (n < PB_HDR || !pb_hdr_ok(o))
         return 0;
     if (o < NTRK)
@@ -176,13 +186,13 @@ static int pb_object_ok(uint32_t o, uint32_t n)
 }
 
 /* store s's meta object -> empty (0 bytes, as a store never saved lists in a backup): the slot's bank is gone (a
- * restored project record has no bank of its own). A later save writes all five objects again */
+ * restored project record has no bank of its own). A later save writes all six objects again */
 static void pb_store_drop(uint32_t s)
 {
-    (void)st_save(OBJ_PB0 + s * PB_NOBJ + PB_META_O, pb_wire, 0);
+    (void)st_save(pb_obj(s, PB_META_O), pb_wire, 0);
 }
 
-/* store s -> the mirror and the playing sequences (steps, LEN, automation: the store's win over the loaded music's), after
+/* store s -> the mirror, the playing sequences (steps, LEN, automation: the store's win over the loaded music's) and the song, after
  * the music was loaded; 0: no such store (the mirror holds just the loaded music, pb_reset_to_live) */
 static int pb_store_load(uint32_t s)
 {
@@ -230,7 +240,7 @@ static int pb_store_load(uint32_t s)
         pb_len[q] = len[q] >= (uint32_t)TP[P_SLEN].min && len[q] <= (uint32_t)TP[P_SLEN].max ? len[q] : (uint8_t)TP[P_SLEN].def;
     memset(pb_asz, 0, sizeof pb_asz);                   /* (the arena: every sequence empty, the objects fill it) */
     for (t = 0; t < NTRK; t++) {                        /* the tracks' sequences; one that does not parse stays empty */
-        n = (uint32_t)st_load(OBJ_PB0 + s * PB_NOBJ + t, pb_wire, sizeof pb_wire);
+        n = (uint32_t)st_load(pb_obj(s, t), pb_wire, sizeof pb_wire);
         if ((int)n >= (int)PB_HDR && pb_object_ok(t, n)) {
             pos = PB_HDR;
             for (k = 0; k < PB_N; k++) {
@@ -254,6 +264,9 @@ static int pb_store_load(uint32_t s)
         pb_rehash(t);
         pb_sync(t);
     }
+    nn = st_load(pb_obj(s, PB_SONG_O), pb_wire, sizeof pb_wire);
+    if (nn < 0 || !arr_get(pb_wire, (uint32_t)nn))
+        arr_default(pb_cur);                            /* (a store older than the song, or a damaged one) */
     pb_dirty = PB_ALLOBJ;
     pb_gen++;
     return 1;

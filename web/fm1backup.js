@@ -4,14 +4,15 @@
 import { convertProject, needsConversion } from "./projconv.js";
 // editor.html's cache-busted import checks this: a module still in the browser's module map from before a
 // deploy must not bypass the converters below. Bump it with any change to what this module accepts.
-export const BACKUP_MODULE_VERSION = 3.9;
+export const BACKUP_MODULE_VERSION = 4.0;
 // 8: the FM6 patch bank of 1.0..1.0.2 (listed empty since 1.0.3: a restore of an older archive's bank moves its patches
 // into the user presets restored before it); 9: the user presets' FM6 patches (1.0.3);
 // 10..13: user-preset banks 2..5 (F5000..F7000 + gap). 32..34 were the retired wavetable slots.
 // 40..64: the sequence banks (40 + s*5 + o): s 0..3 the project slots A..D, 4 the live music, o 0..3 the eight
-// sequences of track o, 4 the meta object.
+// sequences of track o, 4 the meta object. 65..69: the songs (65 + s), restored after their store's meta.
 export const BACKUP_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
-  ...Array.from({ length: 25 }, (_, i) => 40 + i)];
+  ...Array.from({ length: 30 }, (_, i) => 40 + i)];
+const BACKUP_IDS_V6 = BACKUP_IDS.filter((id) => id < 65); // the 39 ids of firmware before the songs
 const BACKUP_IDS_V5 = BACKUP_IDS.filter((id) => id < 40); // the 14 ids of firmware before the sequence banks
 const BACKUP_IDS_V4 = BACKUP_IDS_V5.filter((id) => id < 10);  // before banks 2..5 (no 10..13)
 const BACKUP_IDS_V3 = BACKUP_IDS_V4;                                   // alias: 10 objects
@@ -19,7 +20,7 @@ const BACKUP_IDS_V2 = BACKUP_IDS_V4.filter((id) => id !== 9);           // 1.0..
 const BACKUP_IDS_V1 = BACKUP_IDS_V2.filter((id) => id !== 8);           // firmware before FM6, and its archives
 /* 4.9 and older still LIST the retired wavetable slots; capture drops them, their archives carry only 0..13 */
 const BACKUP_IDS_LEGACY = [...BACKUP_IDS_V5, 32, 33, 34];
-const idsOf = (n) => [BACKUP_IDS_LEGACY, BACKUP_IDS, BACKUP_IDS_V5, BACKUP_IDS_V4, BACKUP_IDS_V2, BACKUP_IDS_V1]
+const idsOf = (n) => [BACKUP_IDS_LEGACY, BACKUP_IDS, BACKUP_IDS_V6, BACKUP_IDS_V5, BACKUP_IDS_V4, BACKUP_IDS_V2, BACKUP_IDS_V1]
   .find((ids) => ids.length === n) || null;
 export const BACKUP_CMD = { LIST: 65, GET: 66, PUT: 67 };
 const BACKUP_CHUNK = 256;
@@ -80,7 +81,7 @@ export function bkManifest(a) {
 }
 const bkBase64 = (bytes) => { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
 const isProjectId = (id) => id >= 2 && id <= 5;
-const isBankId = (id) => id >= 40 && id <= 64;
+const isBankId = (id) => id >= 40 && id <= 69;
 /* one listed object's bytes, in BACKUP_CHUNK pieces; onChunk(size) after each */
 async function fetchObject(request, o, onChunk = () => {}) {
   const bytes = new Uint8Array(o.size);
@@ -237,14 +238,16 @@ function checkProjectBytes(bytes) {
   if (!want || !want.includes(projMagic(record))) throw new Error("Not a Felucca project");
   return record;
 }
-/* A project file's own sequence banks: five objects, 40 + slot*5 .. +4 (editor_backup.c). A file of the older
-   kind (record only) has none. The payloads are opaque to the editor: the device validates them on commit. */
+/* A project file's own sequence banks: five objects, 40 + slot*5 .. +4, then its song, 65 + slot (editor_backup.c).
+   A file of the older kinds has none (record only) or no song (five). The payloads are opaque to the editor: the
+   device validates them on commit. */
 const BANK_OBJ_MAX = 3840;                              /* storage.c ST_PAYLOAD_SECTOR */
+const bankIds = (slot) => [0, 1, 2, 3, 4].map((k) => 40 + slot * 5 + k).concat(65 + slot);
 function readBank(bank, slot) {
   if (bank == null || (Array.isArray(bank) && !bank.length)) return [];
-  if (!Array.isArray(bank) || bank.length !== 5) throw new Error("Not a Felucca project bank");
+  if (!Array.isArray(bank) || (bank.length !== 5 && bank.length !== 6)) throw new Error("Not a Felucca project bank");
   return bank.map((o, i) => {
-    if (!o || o.id !== 40 + slot * 5 + i || !Number.isInteger(o.size) || o.size < 0 || o.size > BANK_OBJ_MAX ||
+    if (!o || o.id !== bankIds(slot)[i] || !Number.isInteger(o.size) || o.size < 0 || o.size > BANK_OBJ_MAX ||
         !Number.isInteger(o.crc) || o.crc < 0 || o.crc > 0xffffffff || typeof o.data !== "string" ||
         o.data.length !== 4 * Math.ceil(o.size / 3) || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(o.data))
       throw new Error("Invalid project bank object");
@@ -285,13 +288,13 @@ export async function captureProject(request, slot, firmware, onProgress = () =>
   let done = 0;
   const bytes = await fetchObject(request, o, (n) => { done += n; onProgress(done, o.size); });
   checkProjectBytes(bytes);
-  const bank = [], bank0 = 40 + slot * 5;
-  /* The slot's five sequence banks travel with it when the device lists them (a device of the previous firmware
-     does not; the file is then the record only, as before). */
-  if ([0, 1, 2, 3, 4].every((k) => manifest.some((x) => x.id === bank0 + k))) {
-    for (let k = 0; k < 5; k++) {
-      const b = manifest.find((x) => x.id === bank0 + k);
-      bank.push({ id: b.id, size: b.size, crc: b.crc, data: bkBase64(await fetchObject(request, b)) });
+  const bank = [], ids = bankIds(slot);
+  /* The slot's five sequence banks and its song travel with it when the device lists them (older firmware lists
+     the banks only, or neither: the file then has what it lists, as before). */
+  if (ids.slice(0, 5).every((id) => manifest.some((x) => x.id === id))) {
+    for (const id of ids) {
+      const b = manifest.find((x) => x.id === id);
+      if (b) bank.push({ id: b.id, size: b.size, crc: b.crc, data: bkBase64(await fetchObject(request, b)) });
     }
   }
   const file = {
@@ -315,15 +318,15 @@ export async function restoreProject(request, file, slot, onProgress = () => {},
     }
     await put([2, id]);
   } catch (e) { await put([3, id]).catch(() => {}); throw e; }
-  /* The slot's five sequence banks after its record; a file of the older kind has none, and the device itself
-     drops the slot's old bank when the record commits. */
+  /* The slot's five sequence banks and its song after its record; a file of the older kinds has none or no song, and
+     the device itself drops the slot's old bank when the record commits (and its old song when the meta does). */
   const bank = project.bank || [];
   let listed = null;
   if (bank.length) {
     try { listed = new Set(bkManifest(await ask([BACKUP_CMD.LIST, []], { timeout: 3000 })).map((o) => o.id)); } catch {}
   }
   for (let i = 0; i < bank.length; i++) {
-    const b = bank[i], bid = 40 + slot * 5 + i;
+    const b = bank[i], bid = bankIds(slot)[i];
     if (listed && !listed.has(bid)) continue;
     const a = await ask([BACKUP_CMD.PUT, [0, bid, ...bkU32(b.size), ...bkU32(b.crc)]]);
     if (a[2] === 1) continue;                 /* (an older device: no bank ids) */

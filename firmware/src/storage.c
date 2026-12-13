@@ -23,7 +23,7 @@
  * remaining 0x95000..0x96FFF hold user-preset bank 5 (OBJ_UPRESET5, A/B). Settings 0xFC000; projects 0x97000..0x9EFFF
  * (3.10: single-copy, two sectors a slot; same eight sectors as the old A/B pairs); the sequence banks (patbank.c,
  * objects OBJ_PB0 .. OBJ_PB0 + OBJ_PB_N): 0xA0000..0xD1FFF, five stores (the four projects and the live music) of five
- * objects; 0xD2000..0xDBFFF is free; user preset banks 0 and 1 at 0xDC000..0xDFFFF (upreset.c); the user
+ * objects; each store's song (OBJ_SONG0 + s) 0xD2000..0xDBFFF; user preset banks 0 and 1 at 0xDC000..0xDFFFF (upreset.c); the user
  * presets' FM6 patches (up_fm6.c, since 1.0.3): copy A 0x9F000, copy B 0xFE000; the autosave (project.c, 3.10 option
  * 2): A 0xE5000..0xE6FFF (two sectors, grew in place), B in the gap, so a 4096 B FUN20 wire fits with A/B kept; OTA
  * staging 0xE0000..0xE4FFF. The FM6 voice bank (1.4.1, fm6_vbank.c): 0xE7000 (untouched); a new bank is first staged
@@ -41,9 +41,12 @@ enum { OBJ_SETTINGS, OBJ_PROJECT0, OBJ_UPRESET0 = OBJ_PROJECT0 + 4, OBJ_FM6BANK 
                                                 * count of the objects below it (st_obj_ok) */
 #define OBJ_PB_N 25u
 #define OBJ_PB_BASE 0xA0000u                   /* their first sector: copy A of OBJ_PB0 */
+#define OBJ_SONG0 (OBJ_PB0 + OBJ_PB_N)         /* the song of store s (patbank.c PB_SONG_O): OBJ_SONG0 + s, the sectors
+                                                * right after the banks' (0xD2000 + 8 KB s) */
+#define OBJ_SONG_N 5u
 static int st_obj_ok(uint32_t obj)
 {
-    return obj < OBJ_COUNT || (obj >= OBJ_PB0 && obj < OBJ_PB0 + OBJ_PB_N);
+    return obj < OBJ_COUNT || (obj >= OBJ_PB0 && obj < OBJ_SONG0 + OBJ_SONG_N);
 }
 #define ST_AUTO_A 0xE5000u                     /* autosave A base (two sectors through 0xE6FFF) */
 #define ST_AUTO_B 0x93000u                     /* autosave B base in the gap (two sectors through 0x94FFF) */
