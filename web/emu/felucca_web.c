@@ -367,6 +367,26 @@ static void web_ms(void)
 static float out_l[1024], out_r[1024];
 EXPORT float *web_out_l(void) { return out_l; }
 EXPORT float *web_out_r(void) { return out_r; }
+/* the card one of the page's four knobs is drawn in, "LABEL VALUE" (ui_draw.c draw_column's ui.col cache): the
+ * page's slider shows it. Empty before the first draw. */
+EXPORT const char *web_card(uint32_t k)
+{
+    static char buf[4][32];
+    char *o = buf[k & 3u];
+    const char *s = ui.col[k & 3u];
+    uint32_t bars = 0;
+    while (*s && o - buf[k & 3u] < 30) {
+        if (*s == '|') {
+            if (++bars == 2u)
+                break;
+            *o++ = ' ';
+        } else
+            *o++ = *s;
+        s++;
+    }
+    *o = 0;
+    return buf[k & 3u];
+}
 /* n frames (<= 1024) into out_l / out_r: the device runs until they exist */
 EXPORT void web_render(uint32_t n)
 {

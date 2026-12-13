@@ -27,6 +27,21 @@ a { color: inherit; }
 .device canvas { position: absolute; image-rendering: crisp-edges; image-rendering: pixelated; background: #000; }
 .hit { position: absolute; touch-action: none; cursor: pointer; -webkit-tap-highlight-color: transparent; border-radius: 10px; }
 .hit.knob { cursor: ew-resize; border-radius: 50%; }
+/* the knob's slider: under the knob, or centred in a phone's screen; a press elsewhere closes it */
+#knobslider { position: fixed; z-index: 30; display: none; box-sizing: border-box; width: min(340px, 88vw);
+              padding: 9px 14px 12px; border-radius: 14px; background: rgba(20, 20, 22, .97);
+              border: 1px solid var(--edge); box-shadow: 0 12px 36px rgba(0, 0, 0, .55);
+              touch-action: none; user-select: none; -webkit-user-select: none; }
+#knobslider.open { display: block; }
+#knobslider .sbub { min-height: 19px; margin-bottom: 6px; text-align: center; font-weight: 600;
+                    color: var(--lit); font-variant-numeric: tabular-nums;
+                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#knobslider .srow { display: flex; align-items: center; gap: 10px; }
+#knobslider .send { font-size: 11px; color: var(--label); opacity: .65; font-variant-numeric: tabular-nums; }
+#knobslider .strack { position: relative; flex: 1; height: 30px; border-radius: 15px; background: var(--tray);
+                      border: 1px solid var(--edge); cursor: pointer; }
+#knobslider .sthumb { position: absolute; top: 4px; width: 12px; height: 22px; margin-left: -6px; border-radius: 6px;
+                      background: var(--lit); box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); }
 .hit:focus-visible { outline: 2px solid var(--lit); outline-offset: 2px; }
 .face { transition: fill .05s; }
 .dim .face.btn { fill: #3a3934; }
@@ -211,7 +226,7 @@ let ac = null, recHead = null;                               // the audio contex
 const angle = Object.fromEntries(KNOBS.map((n) => [n, 0]));
 angle.MASTER = -135 + 270 * masterValue / 1023;
 const knobs = [], buttons = [], keys = [];
-const btnBy = new Map(), keyBy = new Map();                   // pointer / key code -> label bit or key
+const btnBy = new Map(), keyBy = new Map(), keyHit = new Map(), keyDrag = new Set();   // pointer / key code -> label bit or key; key hit -> key; a pointer that went down on a key
 const send = (m) => { if (node) node.port.postMessage(m); };
 
 function build(name) {
@@ -222,6 +237,7 @@ function build(name) {
   device.style.aspectRatio = `${L.w} / ${L.h}`;
   for (const d of device.querySelectorAll(".hit")) d.remove();
   knobs.length = buttons.length = keys.length = 0;
+  keyHit.clear();
   el("rect", { x: 4, y: 4, width: L.w - 8, height: L.h - 8, rx: 40, fill: "var(--body)" });
   for (const [x, y, w, h] of L.trays) el("rect", { x, y, width: w, height: h, rx: 14, fill: "var(--tray)" });
   const [sx, sy, ss] = L.screen;
@@ -233,7 +249,7 @@ function build(name) {
     const [x, y, r] = L.knobs[i], g = el("g", {});
     el("circle", { cx: x, cy: y, r: r + 5, fill: "var(--tray)" }, g);
     el("circle", { cx: x, cy: y, r, fill: "var(--part)", stroke: "var(--edge)", "stroke-width": 2 }, g);
-    const ind = n === "MASTER" ? el("line", { x1: x, y1: y - r + 5, x2: x, y2: y - r + 14, stroke: "var(--label)", "stroke-width": 3, "stroke-linecap": "round" }, g) : null;
+    const ind = el("line", { x1: x, y1: y - r + 5, x2: x, y2: y - r + 14, stroke: "var(--label)", "stroke-width": 3, "stroke-linecap": "round" }, g);
     label(g, x, y - r - 12, n, 16, DOT);
     el("circle", { cx: x, cy: y, r: r + 12, fill: "transparent" }, g);
     knobs.push({ g, ind, x, y, name: n, role: n === "MASTER" ? "master" : EN[n] });
@@ -283,7 +299,7 @@ function build(name) {
   };
   knobs.forEach((k) => { hit(k, "knob", "slider"); bindKnob(k); drawKnob(k); });
   buttons.forEach((b) => { hit(b, "", "button"); bindButton(b); });
-  keys.forEach((k, i) => { hit(k, "", "button"); bindKey(k, i); });
+  keys.forEach((k, i) => { hit(k, "", "button"); keyHit.set(k.hit, i); bindKey(k, i); });
   syncButtons(true);
   syncKeys(true);
   drawLights(lastLeds);
@@ -328,17 +344,37 @@ function bindKey(k, i) {
     e.preventDefault();
     k.hit.setPointerCapture(e.pointerId);
     keyBy.set("p" + e.pointerId, i);
+    keyDrag.add("p" + e.pointerId);
     syncKeys();
   });
 }
 function release(e) {
   const id = "p" + e.pointerId;
+  keyDrag.delete(id);
   if (btnBy.delete(id)) syncButtons();
   if (keyBy.delete(id)) syncKeys();
 }
 for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) device.addEventListener(t, release);
+// gliding keys: the first key keeps the pointer captured, so follow the key under the pointer instead
+device.addEventListener("pointermove", (e) => {
+  const id = "p" + e.pointerId;
+  if (!keyDrag.has(id)) return;
+  const h = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".hit");
+  const next = h ? keyHit.get(h) : undefined;
+  if (next === undefined) { if (keyBy.delete(id)) syncKeys(); }   // off the keys: silent, the drag still tracks
+  else if (keyBy.get(id) !== next) { keyBy.set(id, next); syncKeys(); }
+});
 
-function drawKnob(k) { if (k.ind) k.ind.setAttribute("transform", `rotate(${angle[k.name]} ${k.x} ${k.y})`); }
+function drawKnob(k) { k.ind.setAttribute("transform", `rotate(${angle[k.name]} ${k.x} ${k.y})`); }
+/* right/up raises, left/down lowers; 1/fine a step at first, then 2/fine and 4/fine, so a short drag is fine
+ * and one long drag crosses a wide range without letting go */
+function stepDrag(k, d, st, fine) {
+  st.travel += Math.abs(d);
+  const rate = st.travel < 40 ? 1 / fine : st.travel < 120 ? 2 / fine : 4 / fine;
+  st.acc += d * rate;
+  const n = Math.trunc(st.acc);
+  if (n) { st.acc -= n; turn(k, n); }
+}
 function turn(k, n) {
   if (!n) return;
   if (k.role === "master") {
@@ -356,14 +392,16 @@ function bindKnob(k) {
   k.hit.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     k.hit.setPointerCapture(e.pointerId);
-    drag = { x: e.clientX, acc: 0 };
+    drag = { x: e.clientX, y: e.clientY, acc: 0, travel: 0 };
+    openSlider(k);
   });
   k.hit.addEventListener("pointermove", (e) => {
     if (!drag) return;
-    drag.acc += e.clientX - drag.x;
+    const d = (e.clientX - drag.x) - (e.clientY - drag.y);
     drag.x = e.clientX;
-    const step = k.role === "master" ? 3 : 8, n = Math.trunc(drag.acc / step);
-    if (n) { drag.acc -= n * step; turn(k, n); }
+    drag.y = e.clientY;
+    stepDrag(k, d, drag, k.role === "master" ? 12 : 6);
+    if (slide && slide.k === k) setThumb(slide.thumb + d / (strack.clientWidth || 1));
   });
   const end = () => { drag = null; };
   k.hit.addEventListener("pointerup", end);
@@ -381,9 +419,81 @@ function bindKnob(k) {
     if (d) { turn(k, d); e.preventDefault(); e.stopPropagation(); }
   });
 }
+// ------------------------------------------------------------------ the knob's slider
+// A plain slider with the knob's value: under the knob on a desktop, centred on a phone. It opens on a knob
+// press and closes on a press anywhere else. Its width is the range, so reaching an end stops the steps.
+const knobSlider = document.createElement("div");
+knobSlider.id = "knobslider";
+knobSlider.innerHTML = '<div class="sbub"></div><div class="srow"><span class="send"></span>' +
+                       '<div class="strack"><div class="sthumb"></div></div><span class="send"></span></div>';
+document.body.appendChild(knobSlider);
+const sbub = knobSlider.querySelector(".sbub"), sendL = knobSlider.querySelectorAll(".send")[0],
+      sendR = knobSlider.querySelectorAll(".send")[1], strack = knobSlider.querySelector(".strack"),
+      sthumb = knobSlider.querySelector(".sthumb");
+let slide = null, cards = ["", "", "", ""];
+
+function cardText(k) {
+  if (k.role === "master") return "MASTER " + masterValue;
+  const i = k.role - EN["KNOB 1"];
+  return i >= 0 && i < 4 && cards[i] ? cards[i] : k.name;
+}
+function setThumb(t) {
+  if (!slide) return;
+  slide.thumb = Math.max(0, Math.min(1, t));
+  sthumb.style.left = (slide.thumb * 100) + "%";
+}
+function sliderValue() {
+  if (!slide) return;
+  const t = cardText(slide.k);
+  if (sbub.textContent !== t) sbub.textContent = t;
+}
+function placeSlider(k) {
+  const r = k.hit.getBoundingClientRect();
+  if (layout === "tall") {                                  // a phone: the middle of the screen
+    Object.assign(knobSlider.style, { left: "50%", top: "50%", transform: "translate(-50%, -50%)" });
+  } else {
+    const w = knobSlider.offsetWidth || 340;
+    const x = Math.max(w / 2 + 8, Math.min(innerWidth - w / 2 - 8, r.left + r.width / 2));
+    Object.assign(knobSlider.style, { left: x + "px", top: Math.min(innerHeight - 80, r.bottom + 10) + "px",
+                                      transform: "translateX(-50%)" });
+  }
+}
+function openSlider(k) {
+  slide = { k, thumb: 0.5, drag: null };
+  sendL.textContent = k.role === "master" ? "0" : "MIN";
+  sendR.textContent = k.role === "master" ? "1023" : "MAX";
+  knobSlider.classList.add("open");
+  placeSlider(k);
+  setThumb(0.5);
+  sliderValue();
+}
+function closeSlider() { slide = null; knobSlider.classList.remove("open"); }
+
+strack.addEventListener("pointerdown", (e) => {
+  if (!slide) return;
+  e.preventDefault();
+  strack.setPointerCapture(e.pointerId);
+  slide.drag = { x: e.clientX, acc: 0, travel: 0 };
+});
+strack.addEventListener("pointermove", (e) => {
+  if (!slide || !slide.drag) return;
+  const w = strack.clientWidth || 1;
+  const t = Math.max(0, Math.min(1, slide.thumb + (e.clientX - slide.drag.x) / w));
+  const d = (t - slide.thumb) * w;                         // the thumb's move: an end stops the steps
+  slide.drag.x = e.clientX;
+  setThumb(t);
+  stepDrag(slide.k, d, slide.drag, slide.k.role === "master" ? 6 : 3);
+});
+for (const t of ["pointerup", "pointercancel", "lostpointercapture"])
+  strack.addEventListener(t, () => { if (slide) slide.drag = null; });
+addEventListener("pointerdown", (e) => {                    // a press outside the knob or the slider closes it
+  if (slide && !knobSlider.contains(e.target) && !e.target.closest?.(".hit.knob")) closeSlider();
+}, true);
+addEventListener("resize", closeSlider);
+
 const tall = matchMedia("(orientation: portrait) and (max-width: 700px)");
 build(tall.matches ? "tall" : "wide");
-tall.addEventListener("change", () => build(tall.matches ? "tall" : "wide"));
+tall.addEventListener("change", () => { closeSlider(); build(tall.matches ? "tall" : "wide"); });
 document.fonts?.load("16px DotGothic16").then(() => build(layout), () => {});   // the labels' width: the hit areas
 
 // the computer keyboard, every key one control: F3..A#4 on the Z (white) and A (black) rows, B4..G5 on Q..O
@@ -682,6 +792,8 @@ async function switchOn() {
         else if (m.type === "frame") {
           if (m.fb) drawScreen(m.fb);
           if (m.leds) drawLights(lastLeds = m.leds, m.anim);
+          if (m.cards) cards = m.cards;
+          if (slide) sliderValue();
           if (m.load !== undefined) {                          // the share of real time running the device
             cpu.hidden = false;
             cpu.textContent = ` device: ${Math.round(m.load * 100)}% CPU`;
