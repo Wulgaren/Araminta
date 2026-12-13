@@ -401,7 +401,7 @@ function bindKnob(k) {
     const d = (e.clientX - drag.x) - (e.clientY - drag.y);
     drag.x = e.clientX;
     drag.y = e.clientY;
-    stepDrag(k, d, drag, k.role === "master" ? 12 : 6);
+    stepDrag(k, d, drag, k.role === "master" ? 24 : 12);
     if (slide && slide.k === k && !slide.abs) setThumb(slide.thumb + d / (strack.clientWidth || 1));
   });
   const end = () => { drag = null; };

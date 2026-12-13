@@ -1153,7 +1153,8 @@ static void generation_knob(uint32_t slot, int32_t steps)
     ui.force = 1;
 }
 
-/* the SONG page's knobs: SECTION, TRACK, ENTRY (ADD past the last), PLAYS (the entry's value, a new one at ADD) */
+/* the SONG page's knobs: SECTION, TRACK, ENTRY (ADD past the last), PLAYS (the entry's value, a new one at ADD).
+ * Turning stops at the ends; only SECTION's right past the last still makes a copy. */
 static void song_knob(uint32_t k, int32_t s)
 {
     uint32_t n;
@@ -1161,7 +1162,7 @@ static void song_knob(uint32_t k, int32_t s)
     if (!arr.nsec)                                        /* (before pb_clear_all: nothing to edit) */
         return;
     switch (k) {
-    case 0:                                               /* SECTION: the last, a copy after it, else wrap */
+    case 0:                                               /* SECTION: the last, a copy after it */
         for (i = 0; i < d; i++) {
             if (s > 0) {
                 if (arr_ui_sec + 1u < arr.nsec)
@@ -1169,23 +1170,28 @@ static void song_knob(uint32_t k, int32_t s)
                 else if (arr.nsec < ARR_SEC) {
                     arr_sec_add(arr_ui_sec);
                     arr_ui_sec = (uint8_t)(arr.nsec - 1u);
-                } else
-                    arr_ui_sec = 0;
-            } else
-                arr_ui_sec = arr_ui_sec ? (uint8_t)(arr_ui_sec - 1u) : (uint8_t)(arr.nsec - 1u);
+                }
+            } else if (arr_ui_sec)
+                arr_ui_sec--;
         }
         break;
     case 1:                                               /* TRACK */
-        for (i = 0; i < d; i++)
-            arr_ui_trk = (uint8_t)((arr_ui_trk + (s > 0 ? 1u : NTRK - 1u)) % NTRK);
+        for (i = 0; i < d; i++) {
+            if (s > 0) {
+                if (arr_ui_trk + 1u < NTRK)
+                    arr_ui_trk++;
+            } else if (arr_ui_trk)
+                arr_ui_trk--;
+        }
         break;
     case 2:                                               /* ENTRY, and ADD after the last */
         n = arr_list_n(arr_ui_sec, arr_ui_trk);
         for (i = 0; i < d; i++) {
-            if (s > 0)
-                arr_ui_ent = (uint8_t)(arr_ui_ent >= n ? 0u : arr_ui_ent + 1u);
-            else
-                arr_ui_ent = (uint8_t)(arr_ui_ent == 0u ? n : arr_ui_ent - 1u);
+            if (s > 0) {
+                if (arr_ui_ent < n)
+                    arr_ui_ent++;
+            } else if (arr_ui_ent)
+                arr_ui_ent--;
         }
         break;
     default: {                                            /* PLAYS */
@@ -1203,9 +1209,8 @@ static void song_knob(uint32_t k, int32_t s)
         n = arr_list_n(arr_ui_sec, arr_ui_trk);
         if (d > 0 && arr_ui_ent < n) {
             e = (int32_t)arr_entry(&arr.sec[arr_ui_sec][arr_ui_trk], arr_ui_ent);
-            e = (e + (s > 0 ? d : -d)) % 16;
-            if (e < 0)
-                e += 16;
+            e += s > 0 ? d : -d;
+            e = e < 0 ? 0 : e > 15 ? 15 : e;
             arr_ent_set(arr_ui_sec, arr_ui_trk, arr_ui_ent, (uint32_t)e);
         }
         break;
