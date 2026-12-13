@@ -1508,7 +1508,7 @@ static void graph_song(void)
     str_cpy(b + str_len(b), " STEPS", sizeof b - str_len(b));
     cv_text_r(228, 3, &AF_S, b, T_DIM, T_SURF);
     for (t = 0; t < (int32_t)NTRK; t++) {
-        int32_t ly = 17 + t * (lane_h + 3), x = x0, n = (int32_t)arr_list_n(sec, (uint32_t)t);
+        int32_t ly = 17 + t * (lane_h + 3), x = x0, ax, n = (int32_t)arr_list_n(sec, (uint32_t)t);
         int32_t cur = (uint32_t)t == curtrk ? (int32_t)arr_ui_ent : -1;   /* (the cursor draws on its track only) */
         uint64_t unit = (uint64_t)div_samples((uint32_t)trk[(uint32_t)t].p[P_SDIV]), cyc;
         b[0] = 'T';
@@ -1556,13 +1556,10 @@ static void graph_song(void)
             }
             x += w;
         }
-        if (cur == n && n < (int32_t)ARR_ENT)
-            cv_rect(x, ly, 1, lane_h, T_ACCENT);
+        ax = x;                                    /* the append point (cursor at ADD) */
         for (i = 0, cyc = 0; i < n; i++)
             cyc += (uint64_t)arr_ent_len(sec, (uint32_t)t, (uint32_t)i) * unit;
-        if (cyc >= total_time)
-            continue;                              /* its own entries fill the section: no loop */
-        for (i = 0; x < x1; i = (i + 1) % n) {     /* the list repeats on its own (arrange.c): DIM, hatched */
+        for (i = 0; cyc < total_time && x < x1; i = (i + 1) % n) {   /* the list repeats on its own (arrange.c) */
             uint32_t e = arr_entry(&arr.sec[sec][(uint32_t)t], (uint32_t)i);
             uint64_t et = (uint64_t)arr_ent_len(sec, (uint32_t)t, (uint32_t)i) * unit;
             int32_t w = (int32_t)(et * (uint64_t)(x1 - x0) / total_time), bw, tw, gx;
@@ -1590,6 +1587,8 @@ static void graph_song(void)
             }
             x += w;
         }
+        if (cur == n && n < (int32_t)ARR_ENT)      /* the append point: over the repeats, so it stays seen */
+            cv_rect(ax, ly, 1, lane_h, T_ACCENT);
     }
 }
 /* project slots: the name (none: USED) / EMPTY, the selected one filled */
