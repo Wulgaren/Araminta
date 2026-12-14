@@ -371,6 +371,31 @@ int main(void)
     for (i = 0; i < P_COUNT; i++)
         ok &= v[i] == (int16_t)i;
     bad += check("np == P_COUNT: as stored", ok);
+    {   /* Loading a stored sound and receiving one from the editor keep the same OTT DEPTH. */
+        up_rec_t o;
+        uint8_t fr[640];
+        uint32_t m, at;
+        memset(&o, 0, sizeof o);
+        o.used = UP_USED; o.ver = UP_VER; o.engine = ENGI_ANALOG; o.np = P_COUNT;
+        memcpy(o.name, "OTT", 3);
+        memset(def, 0, sizeof def);
+        up_set_value(&o, P_IDMODE, IDM_OTT);
+        up_set_value(&o, P_DIST, 127);
+        up_params(&o, v, def);
+        ok = v[P_DIST] == 127;
+        up_set_value(&o, P_DIST, 64);
+        up_params(&o, v, def);
+        bad += check("stored OTT presets retain DEPTH 127 and 64", ok && v[P_DIST] == 64);
+        m = put_frame(fr, 3, ENGI_ANALOG, "EDGE", 0);
+        at = 2u + 5u;
+        fr[at + 2u * P_IDMODE] = (uint8_t)((IDM_OTT + 8192) & 127u);
+        fr[at + 2u * P_IDMODE + 1u] = (uint8_t)(((IDM_OTT + 8192) >> 7) & 127u);
+        fr[at + 2u * P_DIST] = (uint8_t)((127 + 8192) & 127u);
+        fr[at + 2u * P_DIST + 1u] = (uint8_t)(((127 + 8192) >> 7) & 127u);
+        ok = up_parse(fr, m, &got, &slot) == 0;
+        up_params(&got, v, def);
+        bad += check("UP_PUT retains OTT DEPTH", ok && v[P_IDMODE] == IDM_OTT && v[P_DIST] == 127);
+    }
     {   /* Felucca 1.5 user preset (np 111, ver 4): INSERT at 96..100 as one biased byte each.
          * Must not decode index 96 as today's 2-byte P_IORD (that lives only at np > 111). */
         up_rec_t o;

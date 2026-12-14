@@ -108,7 +108,7 @@ static void tech_dist(const track_t *t)
     }
 }
 
-/* OTT (DIST MODE): the mid band's static curve, upward below the threshold and downward above it */
+/* OTT (DIST MODE): the mid band's static curve, rising toward its target and limited above it */
 static void tech_ott(int32_t d)
 {
     int32_t i, py = 0, x0 = 22, y0 = TK_Y0, s = 100;
@@ -116,10 +116,10 @@ static void tech_ott(int32_t d)
     for (i = 0; i <= s; i++)
         cv_rect(x0 + i, y0 + s - i, 1, 1, T_DIM);          /* 1:1 reference */
     for (i = 0; i <= s; i++) {
-        int32_t e = i * 65535 / s, g, out, y;
-        /* Detector stores power in Q7 (ott_pow); ott_curve shifts >>7. Match that scale or the knee sits ~21 dB high. */
-        g = ott_curve(OTT_MID_Q8, (int32_t)((((uint32_t)e * (uint32_t)e) >> 9) << 7), d);
-        out = (int32_t)(((uint32_t)e * (uint32_t)g) >> 12);
+        int32_t e = i * 65535 / s, out, y;
+        /* the detector's power scale: Q25 of (band sample / 8192)^2 */
+        int32_t g = ott_gain(OTT_E_MID_Q8, (int32_t)(((uint32_t)e * (uint32_t)e) >> 1), d);
+        out = ott_apply(e, g);
         out = out > 65535 ? 65535 : out;
         y = y0 + s - out * (s - 1) / 65535;
         if (i)

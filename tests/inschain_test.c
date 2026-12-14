@@ -590,8 +590,9 @@ static double ott_corr(const int32_t *a, const int32_t *b, uint32_t from)
     }
     return va > 0 && vb > 0 ? sab / sqrt(va * vb) : 0.0;
 }
-/* RMS of the output's second half for a sine of the given period, fully wet through DIST in OTT */
-static double ott_tone(double amp, uint32_t period, int32_t depth, int32_t time)
+/* RMS of the output's second half for a sine of the given period, fully wet through DIST in OTT; gmid
+ * (0 to ignore) returns the mid band's settled gain, Q16 */
+static double ott_tone_g(double amp, uint32_t period, int32_t depth, int32_t time, int32_t *gmid)
 {
     track_t tt;
     ins_st_t st;
@@ -606,7 +607,13 @@ static double ott_tone(double amp, uint32_t period, int32_t depth, int32_t time)
     for (i = 0; i < OTT_N; i++)
         ott_buf[i] = ott_dry[i] = (int32_t)(amp * sin(2.0 * M_PI * (double)(i % period) / (double)period));
     ins_run_dist(&st, &ott, &tt, ott_buf, OTT_N, 32768);
+    if (gmid)
+        *gmid = ott.g[1];
     return ott_rms(ott_buf, OTT_N / 2u);
+}
+static double ott_tone(double amp, uint32_t period, int32_t depth, int32_t time)
+{
+    return ott_tone_g(amp, period, depth, time, 0);
 }
 /* the fundamental's amplitude against the rest: what the rectifier-as-envelope got wrong on bass */
 static double ott_thd(uint32_t period)
@@ -624,46 +631,126 @@ static double ott_thd(uint32_t period)
 }
 static void test_ott(void)
 {
-    double q_dry, q_wet, l_dry, l_wet, q_corr, t_dry, t_wet, hot_dry, hot_wet, gain_db;
+    double l_dry, l_wet, hot_dry, hot_wet;
     double thd40;
+    int32_t gm;
     int bound_ok = 1;
     uint32_t i;
     track_t tt;
     ins_st_t st;
 
-    /* upward and downward, at the preset's ratios: a 10 dB drop in level costs only 2.5 dB up
-     * there and about 0.3 dB down here, where the curve is a limiter */
-    q_dry = 1000.0 / sqrt(2.0);             /* 5 dB under the preset's threshold: the upward half */
-    q_wet = ott_tone(1000, 128, 127, 0);
-    q_corr = ott_corr(ott_buf, ott_dry, OTT_N / 2u);
-    t_dry = 500.0 / sqrt(2.0);
-    t_wet = ott_tone(500, 128, 127, 0);
+    /* DEPTH 127 is the edge law: every band normalizes to its target (the mid band's is 0.092 v_rms),
+     * so below it its gain is target / level. The reference render (float probe) gives 130 x at -60
+     * dBFS, 13.0 x at -40 and 1.30 x at -20: a 10 dB input step moves the gain 10 dB and the band's
+     * output stays at the target. */
+    {
+        double lv[3] = {-60.0, -40.0, -20.0}, g[3], want[3] = {130.1, 13.01, 1.298};
+        uint32_t k;
+        for (k = 0; k < 3u; k++) {
+            ott_tone_g(32768.0 * pow(10.0, lv[k] / 20.0), 44, 127, 0, &gm);
+            g[k] = gm / 65536.0;
+        }
+        printf("inschain:   OTT mid gain at -60/-40/-20 dBFS: %.2f / %.2f / %.2f (edge %.2f / %.2f / %.2f)\n",
+               g[0], g[1], g[2], want[0], want[1], want[2]);
+        ck("OTT DEPTH 127 is the edge law (mid gain 130 / 13.0 / 1.30 at -60 / -40 / -20 dBFS)",
+           fabs(g[0] / want[0] - 1.0) < 0.06 && fabs(g[1] / want[1] - 1.0) < 0.06 &&
+           fabs(g[2] / want[2] - 1.0) < 0.06);
+        /* DEPTH fades that lift toward unity: 64 at -40 dBFS is the lift the old DEPTH 127 had there */
+        ott_tone_g(32768.0 * pow(10.0, -40.0 / 20.0), 44, 64, 0, &gm);
+        printf("inschain:   OTT DEPTH 64 gain at -40 dBFS %.2f (old DEPTH 127 was 7.04)\n", gm / 65536.0);
+        ck("OTT DEPTH scales the edge law (64 at -40 dBFS is the old full DEPTH)",
+           fabs(gm / 65536.0 / 7.04 - 1.0) < 0.06);
+    }
+    /* a 10 dB step above the target is held to under a dB out (the .985 exponent) */
+    {
+        double hot_db = 20.0 * log10(ott_tone(103621, 44, 127, 0) / ott_tone(32768, 44, 127, 0));
+        printf("inschain:   OTT 10 dB hot step -> %.2f dB\n", hot_db);
+        ck("OTT downward ratio holds 10 dB in to under 1 dB out", hot_db < 1.0);
+    }
+
     l_dry = 100000.0 / sqrt(2.0);
     l_wet = ott_tone(100000, 128, 127, 0);
     hot_dry = 32768.0 / sqrt(2.0);
     hot_wet = ott_tone(32768, 128, 127, 0);
-    printf("inschain:   OTT RMS quiet %.0f -> %.0f, detail %.0f -> %.0f, loud %.0f -> %.0f, "
-           "0 dBFS %.0f -> %.0f (corr %.5f)\n", q_dry, q_wet, t_dry, t_wet, l_dry, l_wet, hot_dry, hot_wet, q_corr);
-    ck("OTT lifts a quiet band (upward, 4:1)", q_wet > q_dry * 1.5);
-    ck("OTT lifts very quiet detail, not just the body", t_wet > t_dry * 2.0);
-    ck("OTT leaves a steady quiet tone clean (no ripple in the gain)", fabs(q_corr) > 0.90);
+    printf("inschain:   OTT loud %.0f -> %.0f, 0 dBFS %.0f -> %.0f\n", l_dry, l_wet, hot_dry, hot_wet);
     ck("OTT does not let a 0 dBFS tone out hotter than it came in", hot_wet < hot_dry);
     ck("OTT tames a loud band (downward)", l_wet < l_dry * 0.2);
-    /* a 1 kHz tone sits in the mid band alone: 10 dB in -> 2.5 dB out below the threshold (4:1),
-     * and under a dB above it, where the preset's ratio is 66.7:1 */
-    gain_db = 20.0 * log10(ott_tone(1581, 44, 127, 0) / ott_tone(500, 44, 127, 0));
+
+    /* The detector used to read one sample in four: at 5512.5 Hz (period 8) the level moved up to
+     * 23 dB with the input's phase. It now reads every sample. */
     {
-        double hot_db = 20.0 * log10(ott_tone(103621, 44, 127, 0) / ott_tone(32768, 44, 127, 0));
-        printf("inschain:   OTT 10 dB quiet step -> %.2f dB, 10 dB hot step -> %.2f dB\n", gain_db, hot_db);
-        ck("OTT upward ratio is 4:1 (10 dB in, 2.5 dB out)", fabs(gain_db - 2.5) < 0.8);
-        ck("OTT downward ratio holds 10 dB in to under 1 dB out", hot_db < 1.0);
+        double lo = 1e9, hi = 0.0;
+        uint32_t ph, j;
+        for (ph = 0; ph < 16u; ph++) {
+            track_t tt2;
+            ins_st_t st2;
+            ott_st_t ott2;
+            double r;
+            memset(&tt2, 0, sizeof tt2);
+            memset(&st2, 0, sizeof st2);
+            memset(&ott2, 0, sizeof ott2);
+            tt2.p[P_IDMODE] = IDM_OTT;
+            tt2.p[P_DIST] = 127;
+            for (j = 0; j < OTT_N; j++)
+                ott_buf[j] = (int32_t)(3000.0 * sin(2.0 * M_PI * ((double)(j % 8u) + (double)ph / 16.0) / 8.0));
+            ins_run_dist(&st2, &ott2, &tt2, ott_buf, OTT_N, 32768);
+            r = ott_rms(ott_buf, OTT_N / 2u);
+            if (r < lo) lo = r;
+            if (r > hi) hi = r;
+        }
+        printf("inschain:   OTT 5512.5 Hz phase spread %.2f dB\n", 20.0 * log10(hi / lo));
+        ck("OTT level does not depend on the input's phase (under 1 dB at 5512.5 Hz)",
+           20.0 * log10(hi / lo) < 1.0);
     }
 
-    /* the rectangular envelope the stage used to have put a whole cycle of ripple on the gain */
+    /* Q16 gain keeps the fractional updates: a quiet tone after a loud burst settles to the level it
+     * has on its own (the old Q12 step left it 5 dB low, its update truncating to zero). */
+    {
+        double alone, after;
+        uint32_t j;
+        track_t tt2;
+        ins_st_t st2;
+        ott_st_t ott2;
+        ott_tone(32.8, 44, 127, 0);                     /* -60 dBFS, alone */
+        alone = ott_rms(ott_buf, OTT_N - 16384u);
+        memset(&tt2, 0, sizeof tt2);
+        memset(&st2, 0, sizeof st2);
+        memset(&ott2, 0, sizeof ott2);
+        tt2.p[P_IDMODE] = IDM_OTT;
+        tt2.p[P_DIST] = 127;
+        for (j = 0; j < OTT_N; j++) {
+            double a = j < 8192u ? 16000.0 : 32.8;
+            ott_buf[j] = (int32_t)(a * sin(2.0 * M_PI * (double)(j % 44u) / 44.0));
+        }
+        ins_run_dist(&st2, &ott2, &tt2, ott_buf, OTT_N, 32768);
+        after = ott_rms(ott_buf, OTT_N - 16384u);
+        printf("inschain:   OTT quiet tail after a loud burst %.2f dB vs alone\n", 20.0 * log10(after / alone));
+        ck("OTT's gain settles back after a loud note (within 1 dB)",
+           fabs(20.0 * log10(after / alone)) < 1.0);
+    }
+
+    /* the edge law exposes the crossover's own artifacts at high lift: the reference render is
+     * THD 9.6 % here, so this only guards against a broken (wrapping) detector */
     ott_tone(8000, 1024, 127, 0);                       /* 1024 samples = 43.07 Hz */
     thd40 = ott_thd(1024);
     printf("inschain:   OTT 43 Hz at 8000: THD %.2f%%\n", thd40);
-    ck("OTT's detector leaves bass clean (THD under 2 % at 43 Hz)", thd40 < 2.0);
+    ck("OTT's bass render stays bounded (THD under 12 % at 43 Hz, the edge's own)", thd40 < 12.0);
+
+    /* With no input, gain rises from unity toward each cap. The reference releases at
+     * 0.001 / 0.002 / 0.003 per sample, reaching these gains after 10 ms at centre TIME. */
+    {
+        ott_st_t ott = {0};
+        memset(&st, 0, sizeof st);
+        memset(&tt, 0, sizeof tt);
+        tt.p[P_IDMODE] = IDM_OTT;
+        tt.p[P_DIST] = 127;
+        memset(ott_buf, 0, sizeof ott_buf);
+        ins_run_dist(&st, &ott, &tt, ott_buf, FS / 100u, 32768);
+        ck("OTT releases low, mid and high at the reference rates",
+           fabs(ott.g[0] / 65536.0 - 29.2) < 1.0 &&
+           fabs(ott.g[1] / 65536.0 - 106.0) < 2.0 &&
+           fabs(ott.g[2] / 65536.0 - 184.6) < 3.0);
+    }
 
     /* TIME: the attack and release of every band's gain. A step's whole envelope moves with it, so
      * the three settings must not render the same thing (a hash, not a level: the signal's own step
@@ -746,12 +833,13 @@ static void test_ott(void)
             bound_ok = 0;
     ck("OTT stays bounded on a hot input", bound_ok);
 
-    /* Graph power scale: ott_curve reads pw>>7; detector env is Q7. Raw (e^2>>9) alone sits ~21 dB high. */
+    /* The graph reads the detector's power scale (Q25 of v^2; full scale is 2^24), not another one. */
     {
-        int32_t e = 8000, raw = (int32_t)(((uint32_t)e * (uint32_t)e) >> 9);
-        int32_t g_raw = ott_curve(OTT_MID_Q8, raw, 127);
-        int32_t g_q7 = ott_curve(OTT_MID_Q8, raw << 7, 127);
-        ck("OTT graph power must use Q7 (raw power alone displaces the knee ~21 dB)", g_raw != g_q7);
+        int32_t g_full = ott_gain(OTT_E_MID_Q8, (int32_t)(((uint32_t)8192 * 8192u) >> 1), 127);
+        int32_t g_tiny = ott_gain(OTT_E_MID_Q8, 4, 127);
+        printf("inschain:   OTT mid gain at full scale %.2f, at silence %.1f\n", g_full / 65536.0, g_tiny / 65536.0);
+        ck("OTT graph reads the detector's Q25 power (full scale below unity, silence at the cap)",
+           g_full < 12000 && g_tiny > 160 * 65536);
     }
 
     /* MASTER OTT: mono path only; right fade must stay synced so leaving OTT is not a right-only wet jump */

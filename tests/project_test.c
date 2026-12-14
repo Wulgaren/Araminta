@@ -136,6 +136,32 @@ static int fx_motion_wire(void)
     }
     return bad;
 }
+/* OTT DEPTH is a knob value, including in projects saved before the new gain curve. */
+static int ott_depth_wire(void)
+{
+    project_t a, c; project_store_t st;
+    uint32_t i;
+    int bad = 0, ok;
+    memset(&a, 0, sizeof a);
+    a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
+    memcpy(a.dx, DX_KIT_DEF, sizeof a.dx);
+    for (i = 0; i < G_COUNT; i++)
+        a.g[i] = GP[i].def;
+    a.t[0].p[P_IDMODE] = IDM_OTT; a.t[0].p[P_DIST] = 127;
+    a.t[1].p[P_IDMODE] = IDM_OTT; a.t[1].p[P_DIST] = 64;
+    a.t[2].p[P_IDMODE] = IDM_SOFT; a.t[2].p[P_DIST] = 127;
+    if (!proj_pack(&st, &a))
+        return check("pack OTT project", 0);
+    ok = proj_import(&c, &st, sizeof st) &&
+         c.t[0].p[P_DIST] == 127 && c.t[1].p[P_DIST] == 64;
+    bad += check("FUN21: OTT DEPTH loads as stored", ok);
+    st.raw[67] &= (uint8_t)~0x40u;                     /* what firmware before 6.1 wrote */
+    store_hash(&st);
+    ok = proj_import(&c, &st, sizeof st) && c.t[0].p[P_DIST] == 127 && c.t[1].p[P_DIST] == 64 &&
+         c.t[2].p[P_DIST] == 127;
+    bad += check("older FUN21 projects retain OTT DEPTH and SOFT DRIVE", ok);
+    return bad;
+}
 /* the delay's GRAIN globals (fx.c): FUN21's spare tail at PROJ_DGRAIN_OFF, marked by header bit 5 */
 static int delay_grain_wire(void)
 {
@@ -991,7 +1017,8 @@ int main(void)
 {
     static project_t q, q2, buf;
     uint32_t i, t;
-    int bad = fx_motion_wire() + tape_wire() + osc2_migration() + sample_grain_sets() + delay_grain_wire(), ok;
+    int bad = fx_motion_wire() + tape_wire() + osc2_migration() + sample_grain_sets() + delay_grain_wire() +
+              ott_depth_wire(), ok;
 
     bad += check("layout: SLICER after DETUNE, then the matrix just before P_E0",
                  P_SLCR == P_DETUNE + 1 && P_SLDEPTH + 1 == P_M1SRC && P_M4AMT + 1 == P_FM1_ATK && P_FM4_LEVEL + 1 == P_CHRD && P_VOIC + 1 == P_LN0 &&

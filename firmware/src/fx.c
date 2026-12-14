@@ -2008,11 +2008,12 @@ typedef struct {
     int32_t hp, lp1, lp2, dc, hold, fb, ic1, ic2;
 } ins_st_t;
 /* DIST MODE OTT beside the insert slots (not in every stage): track DIST, SEND snapshot, MASTER mono.
- * Three shared coefs (88 Hz, 88 Hz@FS/4, 2.5 kHz) + six integrator pairs; bands as env/g/k[3]. */
+ * Three shared coefs (88 Hz, 88 Hz@FS/4, 2.5 kHz) + six integrator pairs; bands as env/g[3]. */
 typedef struct {
     ott_coef_t c88, c88_4, c25;                       /* xa/xc, xb, ya/yb/yc */
     ott_i_t xa, xb, xc, ya, yb, yc;
-    int32_t env[3], g[3], k[3], dc, lo_hold;          /* lo_hold: xb's last FS/4 output */
+    int32_t env[3], g[3], dc, lo_hold;                /* env Q25 of v^2, g Q16; lo_hold: xb's last FS/4 output */
+    uint16_t ef[3];                                   /* env's Q16 fraction: see ott_env_step */
     uint8_t lo_ph, on;                                /* lo_ph 0..3: xb runs at 0 */
 } ott_st_t;
 /* FILTER's COMB line and PHASR's all-pass pair: one stage runs each, so one copy per render context
@@ -2227,22 +2228,24 @@ static inline uint32_t ins_bits_sh(int32_t a) { return 15u - (uint32_t)(clamp(a,
 static const uint8_t INS_GSH[IDM_N] = {4, 0, 1, 3};       /* g = 4096 + (a * a * 3) >> GSH: 1.7 .. 12.8 x */
 static const uint8_t INS_DK[IDM_N] = {2, 4, 5, 4};        /* cutoff index 96 - (a >> DK) + TONE: SOFT darkest */
 
-/* OTT (DIST MODE 4): Ableton Multiband Dynamics preset — three bands, down above threshold and up
- * below, then summed. DRIVE = DEPTH (0 = flat crossover sum), TONE = TIME (attack/release, 1/50 ms
- * at centre). LR4 at 88.3 Hz and 2.5 kHz (allpass halves → DEPTH 0 is transparent). xb (88 Hz second
- * LP) runs at FS/4; a multi-rate complementary split does not match the LR4 high-pass. RMS over
- * 2.9 ms → OTT_LOW/MID_Q8 and OTT_ATK_K / OTT_REL_K (tools/gen_tables.py). */
+/* OTT (DIST MODE 4): three bands, each driven toward its own target level and capped at 80 / 180 / 251 x
+ * (+38 / +45 / +48 dB). Below the target the upward ratio is 1:1, so a band normalizes (quiet detail,
+ * noise and tails come out at the target); above it 0.985, a limiter. DEPTH (DRIVE) fades every band's
+ * lift toward unity, so 127 is the edge; TONE = TIME scales attack (1 ms at centre) and release (22 / 11 /
+ * 8 ms per band at centre). LR4 at 88.3 Hz and 2.5 kHz (allpass halves → DEPTH 0 is transparent); xb (88 Hz
+ * second LP) runs at FS/4. Per-sample RMS (2.9 ms) → OTT_E_*_Q8 and OTT_ATK_K / OTT_REL_K (gen_tables.py). */
 #define OTT_G88 26                                  /* tan(pi * 88.3 / FS), Q12 */
 #define OTT_G88_R4 103                              /* tan(pi * 88.3 / (FS/4)), Q12 */
-#define OTT_DEC 4                                   /* detector + xb: every 4th sample */
+#define OTT_DEC 4                                   /* xb runs at FS/4 */
 #define OTT_G25 737                                 /* tan(pi * 2500 / FS), Q12 */
+#define OTT_BINS 496                                /* 1/16-octave bins of power, p = 0 .. 2^31 */
 static const uint8_t OTT_LOG2[64] = {                  /* 16 * log2(1 + k / 64) */
     0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5,
     5, 5, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9,
     9, 10, 10, 10, 10, 11, 11, 11, 11, 11, 12, 12, 12, 12, 13, 13,
     13, 13, 13, 14, 14, 14, 14, 14, 15, 15, 15, 15, 15, 15, 16, 16
 };
-/* floor(log2 p)*16 + mantissa 1/16-octave; clz; power up to 8.4e6 (65535^2 >> 9) */
+/* floor(log2 p)*16 + mantissa 1/16-octave; clz; p up to 2^31 */
 static inline int32_t ott_pow_ix(int32_t p)
 {
     uint32_t u = (uint32_t)p, m;
@@ -2254,37 +2257,56 @@ static inline int32_t ott_pow_ix(int32_t p)
     k = OTT_LOG2[(m >> 25) & 63];
     return e * 16 + (k < 15 ? k : 15);
 }
-/* curve gain Q12 at DEPTH: table is Q8, DEPTH mixes toward unity */
-static inline int32_t ott_curve(const int16_t *tab, int32_t pw, int32_t depth)
+/* the edge gain, Q16, at power p (Q25 of v^2); DEPTH mixes it toward unity. The product stays under
+ * 2^31: (a uint16 table entry << 8 - 65536) * 127 < 2.13e9. */
+static inline int32_t ott_gain(const uint16_t *tab, int32_t p, int32_t depth)
 {
-    int32_t k = (int32_t)tab[clamp(ott_pow_ix(pw >> 7), 0, 351)] << 4;
-    return 4096 + (((k - 4096) * depth) >> 7);
+    int32_t k = (int32_t)tab[clamp(ott_pow_ix(p), 0, OTT_BINS - 1)] << 8;
+    return 65536 + (int32_t)(((k - 65536) * depth) / 127);
 }
-/* one-pole gain toward curve target (attack when falling); per sample, curve on 4-sample grid */
+/* one-pole power toward p, keeping a Q16 fraction: mulq16 alone truncates the step to zero once the
+ * difference drops under an LSB, which at the edge's -60 dBFS level left the env at zero and the gain at
+ * its cap (180) where the reference law reads 130. */
+static inline void ott_env_step(int32_t *env, uint16_t *fr, int32_t p, uint32_t c)
+{
+    int32_t d = p - *env;
+    uint32_t u = (uint32_t)*fr + (((uint32_t)(d & 0xFFFF) * c) & 0xFFFF);
+    *env += mulq16(d, c) + (int32_t)(u >> 16);
+    *fr = (uint16_t)u;
+}
+/* one-pole gain toward k (attack when falling), per sample */
 static inline int32_t ott_smooth(int32_t *g, int32_t k, int32_t atk, int32_t rel)
 {
     *g += mulq16(k - *g, (uint32_t)(k < *g ? atk : rel));
     return *g;
 }
-/* x * g / 4096 (|x|<=65535, g Q12 up to 32x): split g so no product overflows */
+/* gain limited to 1.25x the instantaneous target: a transient cannot overshoot the release */
+static inline int32_t ott_guard(int32_t g, int32_t k)
+{
+    int32_t c = k + (k >> 2);
+    return g < c ? g : c;
+}
+/* x * g / 65536 (|x|<=65535, g Q16 up to 255x): split g so no product overflows */
 static inline int32_t ott_apply(int32_t x, int32_t g)
 {
-    return ((x * (g >> 8)) >> 4) + ((x * (g & 255)) >> 12);
+    return x * (g >> 16) + mulq16(x, (uint32_t)(g & 0xFFFF));
 }
-/* power (x^2 >> 9) smoothed 2.9 ms in Q7 + round; grid step is 1/4 of that tau */
-#define OTT_POW_SH (7 - 2)
-static inline int32_t ott_pow(int32_t p, int32_t x)
-{
-    return p + (((x << 7) - p + (1 << (OTT_POW_SH - 1))) >> OTT_POW_SH);
-}
+/* release per band: OTT_REL_K's 50 ms centre scaled to the edge's 22 / 11 / 8 ms (Q8) */
+static const uint16_t OTT_RMUL[3] = {563, 1132, 1685};
+/* power (Q25 of v^2) smoothing per sample: 0.005 low, 0.012 mid and high */
+#define OTT_POW_LO 328u
+#define OTT_POW_MID 786u
 static AUDIO_RAM __attribute__((noinline)) void ins_run_ott(ott_st_t *o, ins_st_t *s, const track_t *t, int32_t *b,
                                                     uint32_t n, int32_t tw)
 {
     uint32_t i, tv = (uint32_t)(clamp(t->p[P_ED_FX], -64, 63) + 64);
     int32_t depth = clamp(t->p[P_DIST], 0, 127);
-    int32_t atk = OTT_ATK_K[tv], rel = OTT_REL_K[tv];
+    int32_t atk = OTT_ATK_K[tv], rel[3];
+    rel[0] = clamp((int32_t)(OTT_REL_K[tv] * OTT_RMUL[0]) >> 8, 1, 65535);
+    rel[1] = clamp((int32_t)(OTT_REL_K[tv] * OTT_RMUL[1]) >> 8, 1, 65535);
+    rel[2] = clamp((int32_t)(OTT_REL_K[tv] * OTT_RMUL[2]) >> 8, 1, 65535);
     for (i = 0; i < n; i++) {
-        int32_t x = b[i], xs, lo, h88, mid, hi, y, x1, x2, y1, y2;
+        int32_t x = b[i], xs, lo, h88, mid, hi, y, x1, x2, y1, y2, k[3];
         s->w += clamp(tw - s->w, -SL_SLOPE, SL_SLOPE);
         if (!s->w && !tw) { b[i] = x; continue; }
         xs = clamp(x, -262143, 262143) >> 2;
@@ -2297,17 +2319,20 @@ static AUDIO_RAM __attribute__((noinline)) void ins_run_ott(ott_st_t *o, ins_st_
         ott_svf_run(&o->c25, &o->ya, h88, &y1, &y2);
         mid = ott_svf_lp(&o->c25, &o->yb, y1);
         hi = ott_svf_hp(&o->c25, &o->yc, clamp(y2, -65535, 65535));
-        if (!(i & (OTT_DEC - 1))) {
-            o->env[0] = ott_pow(o->env[0], (int32_t)(((uint32_t)lo * (uint32_t)lo) >> 9));
-            o->env[1] = ott_pow(o->env[1], (int32_t)(((uint32_t)mid * (uint32_t)mid) >> 9));
-            o->env[2] = ott_pow(o->env[2], (int32_t)(((uint32_t)hi * (uint32_t)hi) >> 9));
-            o->k[0] = ott_curve(OTT_LOW_Q8, o->env[0], depth);
-            o->k[1] = ott_curve(OTT_MID_Q8, o->env[1], depth);
-            o->k[2] = ott_curve(OTT_LOW_Q8, o->env[2], depth);
+        {   /* every sample: sampling one in four made the level depend on the input's phase */
+            int32_t pl = (int32_t)(((uint32_t)lo * (uint32_t)lo) >> 1);
+            int32_t pm = (int32_t)(((uint32_t)mid * (uint32_t)mid) >> 1);
+            int32_t ph = (int32_t)(((uint32_t)hi * (uint32_t)hi) >> 1);
+            ott_env_step(&o->env[0], &o->ef[0], pl, OTT_POW_LO);
+            ott_env_step(&o->env[1], &o->ef[1], pm, OTT_POW_MID);
+            ott_env_step(&o->env[2], &o->ef[2], ph, OTT_POW_MID);
         }
-        y = ott_apply(lo, ott_smooth(&o->g[0], o->k[0], atk, rel))
-          + ott_apply(mid, ott_smooth(&o->g[1], o->k[1], atk, rel))
-          + ott_apply(hi, ott_smooth(&o->g[2], o->k[2], atk, rel));
+        k[0] = ott_gain(OTT_E_LO_Q8, o->env[0], depth);
+        k[1] = ott_gain(OTT_E_MID_Q8, o->env[1], depth);
+        k[2] = ott_gain(OTT_E_HI_Q8, o->env[2], depth);
+        y = ott_apply(lo, ott_guard(ott_smooth(&o->g[0], k[0], atk, rel[0]), k[0]))
+          + ott_apply(mid, ott_guard(ott_smooth(&o->g[1], k[1], atk, rel[1]), k[1]))
+          + ott_apply(hi, ott_guard(ott_smooth(&o->g[2], k[2], atk, rel[2]), k[2]));
         y = clamp(y, -65535, 65535);
         y = clamp(shl(y, 2), -262143, 262143);
         o->dc += (shl(y, 8) - o->dc) >> 9;
@@ -2335,7 +2360,8 @@ static AUDIO_RAM __attribute__((noinline)) void ins_run_dist(ins_st_t *s, ott_st
             ott_svf_coef(&o->c25, OTT_G25, 5793);
             memset(&o->xa, 0, 6u * sizeof(ott_i_t));    /* xa..yc */
             o->env[0] = o->env[1] = o->env[2] = o->dc = o->lo_hold = 0;
-            o->g[0] = o->g[1] = o->g[2] = o->k[0] = o->k[1] = o->k[2] = 4096;
+            o->ef[0] = o->ef[1] = o->ef[2] = 0;
+            o->g[0] = o->g[1] = o->g[2] = 65536;        /* Q16: unity */
             o->lo_ph = 0;
             o->on = 1;
         }
