@@ -1489,6 +1489,16 @@ static void song_hatch(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
         cv_line(ax, ay, bx, by, c);
     }
 }
+/* graph_song's widths: et's share of span pixels of total (et <= total, total > 0). JieLi's toolchain links no 64-bit
+ * divide (__udivdi3), so both drop to 24 bits first. */
+static int32_t song_px(uint64_t et, uint64_t total, int32_t span)
+{
+    while (total >> 24) {
+        total >>= 1;
+        et >>= 1;
+    }
+    return (int32_t)((uint32_t)et * (uint32_t)span / (uint32_t)total);
+}
 /* SONG (GLO 2/2): the selected section as a proportional timeline. A header ("N STEPS" right, and a short
  * "CAN'T EDIT" left while the section the song plays is locked), then a lane per track: its name, and its list as
  * blocks as wide as each entry lasts (a sequence RAISE with its number, a pause SURF outlined MID and named "-n"),
@@ -1529,7 +1539,7 @@ static void graph_song(void)
         for (i = 0; i < n; i++) {
             uint32_t e = arr_entry(&arr.sec[sec][(uint32_t)t], (uint32_t)i);
             uint64_t et = (uint64_t)arr_ent_len(sec, (uint32_t)t, (uint32_t)i) * unit;
-            int32_t w = (int32_t)(et * (uint64_t)(x1 - x0) / total_time), bw, tw;
+            int32_t w = song_px(et, total_time, x1 - x0), bw, tw;
             uint16_t fill = i == cur ? T_THEME : e >= PB_N ? T_SURF : T_RAISE;
             uint16_t lc = i == cur ? T_INK : e >= PB_N ? T_DIM : T_TEXT;
             if (w < 1)
@@ -1562,7 +1572,7 @@ static void graph_song(void)
         for (i = 0; cyc < total_time && x < x1; i = (i + 1) % n) {   /* the list repeats on its own (arrange.c) */
             uint32_t e = arr_entry(&arr.sec[sec][(uint32_t)t], (uint32_t)i);
             uint64_t et = (uint64_t)arr_ent_len(sec, (uint32_t)t, (uint32_t)i) * unit;
-            int32_t w = (int32_t)(et * (uint64_t)(x1 - x0) / total_time), bw, tw, gx;
+            int32_t w = song_px(et, total_time, x1 - x0), bw, tw, gx;
             if (w < 1)
                 w = 1;
             if (x + w > x1)

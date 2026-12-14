@@ -423,7 +423,8 @@ static void px_add_block(px_add_blk_t *B, px_add_t *A, uint32_t voice, uint32_t 
     /* the attack burst (tenor.py's .016 exp(-t / 43 ms), relative to the voice's full scale) */
     B->exc = 0;
     if (exc > 0) {
-        int32_t sc = (int32_t)(((int64_t)16 * (1 << 20) * 65536) / (1000 * (int64_t)V->full_scale_q16));
+        /* .016 * 2^20 * 2^16 / full_scale = floor(2^40 / 1000) / full_scale, exactly: JieLi links no 64-bit divide */
+        int32_t sc = (int32_t)(1099511627u / V->full_scale_q16);
         B->exc = px_m(sc, (int32_t)px_exp2(-(int32_t)(A->ntime / 30u)), 16);
     }
 
