@@ -350,8 +350,8 @@ static void mono_play(track_t *t, uint32_t note, uint32_t vel, int retrig, int g
             v->pitch16 = (int32_t)note * 16 + t->pfx_rpit;
             v->mvel = t->m_vel;
             v->mrnd = t->m_rnd;
-            if (vel > v->vel && nv == 1u)
-                v->vel = (uint8_t)vel;
+            if (nv == 1u)
+                v->vel = (uint8_t)vel;                      /* the note's own velocity, down as well as up */
             glide_set(t, v, glide);
         }
     }
@@ -782,8 +782,8 @@ static __attribute__((noinline)) AUDIO_RAM uint32_t track_render_audio(track_t *
         if (m.fine)                                      /* residual below 1/16 semitone */
             m.inc += (uint32_t)((int32_t)(m.inc >> 12) * m.fine);
         m.cutoff = ((lfo * p[P_LD_FLT]) >> 7) + ((m.envq15 * p[P_ED_FLT]) >> 7) + dcut;
-        if (v->vel > 110)                               /* accent opens the filter with the env */
-            m.cutoff += (m.envq15 * 24) >> 7;
+        m.accent = v->vel > 110 ? (m.envq15 * 24) >> 7 : 0;   /* accent opens the filter with the env */
+        m.cutoff += m.accent;
         m.shape = (64 << 8) + ((lfo * p[P_LD_SHP]) >> 7) + ((m.envq15 * p[P_ED_SHP]) >> 7);
         if (MOD(t).on)                                  /* the modulation matrix (mod.c) */
             mod_voice(t, v, &m, m.fine);                /* AUDIO_RAM, flattened in (mod.c) */

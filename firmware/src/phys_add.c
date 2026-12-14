@@ -8,8 +8,9 @@
  *               playback ratio (the reference's floor(256 ratio) / 256 for piano, flute and guitar), the table
  *               age and its wraparound, each partial's amplitude (the log level through px_exp2), phase
  *               offset and phase increment, and the noise bands' SVF coefficients and levels
- *   per sample  px_add_run: one table sine per partial (SINE, Q15: a moment of the accumulator's index)
- *               and one band-passed white noise sample per band. Bands below 9 kHz at the playback
+ *   per sample  px_add_run: one table sine per partial (SINE, Q15: a moment of the accumulator's index,
+ *               a quarter turn on: the reference oscillators are cosines) and one band-passed white
+ *               noise sample per band. Bands below 9 kHz at the playback
  *               ratio run their SVF every other sample (coefficients for FS / 2), the odd sample
  *               linearly interpolated, as the reference drums do; higher bands stay full rate.
  *
@@ -216,11 +217,11 @@ static void px_add_block(px_add_blk_t *B, px_add_t *A, uint32_t voice, uint32_t 
         A->note = (uint8_t)note;
         A->ntime = 0;
         A->vph = A->wph2 = A->sph = 0;
+        A->legato = 1;                                   /* tenor.py joined: the slower pressure attack */
         if (scoop > 0) {                                 /* tenor.py start_pitch: glide from the last note */
             int32_t lg = (prev - (int32_t)note) * 100 * 65536;   /* Q16 cents */
             A->legato0 = px_m(lg, scoop * 65536 / 127, 16);
             A->age = 250u << 16;
-            A->legato = 1;
         }
     }
     A->trig = 0;
@@ -268,7 +269,7 @@ static void px_add_block(px_add_blk_t *B, px_add_t *A, uint32_t voice, uint32_t 
     tilt = tone_eff <= 64 ? (tone_eff - 64) * 1024 : (tone_eff - 64) * 520;
     if (acc > 0) {
         int32_t velq = (int32_t)((uint32_t)vel * 65536u / 100u);
-        int32_t pres = (int32_t)(A->ntime / 4u);
+        int32_t pres = (int32_t)(A->ntime / (A->legato ? 14u : 4u));   /* tenor.py: joined .014, else .004 */
         int32_t base;
         if (velq > 83230)
             velq = 83230;                                /* 1.27 */
@@ -367,14 +368,15 @@ static void px_add_block(px_add_blk_t *B, px_add_t *A, uint32_t voice, uint32_t 
         {
             int32_t m = (int32_t)(((int64_t)A->hzratio[p] * pmul) >> 16);
             int32_t incp = (int32_t)(((int64_t)(uint64_t)inc * m) >> 16);
-            if (amp < 52) {                              /* below -38 dB of full scale: masked by the */
-                A->ph[p] += (uint32_t)incp * n;          /* fit's own -40..-58 dB noise bands; keep the phase */
+            if (amp < 16) {                               /* below -48 dB of full scale: in the fit's noise */
+                A->ph[p] += (uint32_t)incp * n;           /* floor; tenor.py sums every partial: keep the phase */
                 A->amp_prev[p] = 0;
                 continue;
             }
             active = (uint32_t)B->npart++;
             B->idx[active] = (uint8_t)p;
-            B->poff[active] = ((uint32_t)phv << 20) + A->wph[p];
+            /* the reference oscillators are cosines (keys.py, tenor.py): sine a quarter turn on */
+            B->poff[active] = ((uint32_t)phv << 20) + A->wph[p] + 0x40000000u;
             B->inc[active] = incp;
             {
                 int32_t prev = A->amp_prev[p], diff = amp - prev;

@@ -33,9 +33,10 @@ GUITAR_MS = [0, 4, 10, 19, 35, 60, 100, 150, 230, 340, 505, 770, 1150, 1720, 230
 NOISE_BANDS = [0, 500, 1300, 3000, 6000, 10000]
 SAX_MS = [0, 12, 26, 41, 60, 85, 115, 150, 210, 300, 420, 550, 690, 780, 880, 940]
 SAX_PARTIALS = 32
-# tenor.py's breath colour, np.interp over these knots, and the fitted band-pass summary below
+# tenor.py's breath colour, np.interp over these knots; three band-passes cover its ranges
 SAX_COLOR_HZ = [0, 320, 900, 1700, 3500, 6500, 10500, 14500]
 SAX_COLOR = [0.0, 0.2, 0.6, 1.4, 1.0, 0.6, 0.18, 0.0]
+SAX_NOISE_BANDS = [0, 3000, 6000, 14500]
 MAX_BYTES = 40 * 1024  # original 16 KiB plus 24 KiB for the three guitar fits
 
 ROOTS = {"Piano": [36, 48, 60, 72, 84], "Flute": [72, 84, 96], "Sax": [46, 58, 70],
@@ -105,10 +106,6 @@ def interp(xs, ys, x):
     return ys[-1]
 
 
-def crossing(x0, v0, x1, v1, level):
-    return x0 + (level - v0) / (v1 - v0) * (x1 - x0)
-
-
 def band_gain(hz, q):
     """std out of a unit-std white-noise input through the band-pass, and the gain to the target"""
     n = 8192
@@ -125,33 +122,33 @@ def brick_rms(lo, hi):
     return math.sqrt(2 * (hi - lo) / FS)
 
 
-def sax_band():
-    """one 2-pole band-pass for tenor.py's colour: centre = the curve's maximum, Q = centre over
-    the -3 dB (half-power) width, gain = colour rms / filter rms so unit white noise comes out
-    with the same std as the FFT-coloured noise"""
-    peak = max(SAX_COLOR)
-    hz = SAX_COLOR_HZ[SAX_COLOR.index(peak)]
-    half = peak / math.sqrt(2)
-    lo = hi = None
-    for i in range(1, len(SAX_COLOR_HZ)):
-        x0, x1 = SAX_COLOR_HZ[i - 1], SAX_COLOR_HZ[i]
-        v0, v1 = SAX_COLOR[i - 1], SAX_COLOR[i]
-        if x1 <= hz and (v0 - half) * (v1 - half) <= 0 and v0 != v1:
-            lo = crossing(x0, v0, x1, v1, half)
-        elif x0 >= hz and (v0 - half) * (v1 - half) <= 0 and v0 != v1:
-            hi = crossing(x0, v0, x1, v1, half)
-    if lo is None or hi is None:
-        fail("sax colour: no -3 dB crossings")
-    q = hz / (hi - lo)
+def sax_bands():
+    """one 2-pole band-pass per range of tenor.py's colour: gain = that range's share of the
+    colour rms / the filter's rms, so unit white noise comes out with the FFT-coloured noise's
+    spectrum up to 9 kHz and its total power"""
     n = 8192
+    targets = []
+    for lo, hi in zip(SAX_NOISE_BANDS, SAX_NOISE_BANDS[1:]):
+        power = 0.0
+        for i in range(n):
+            f = (i + 0.5) * (FS / 2) / n
+            if lo <= f < hi:
+                c = interp(SAX_COLOR_HZ, SAX_COLOR, f)
+                power += c * c
+        targets.append(math.sqrt(power / n))
     power = 0.0
     for i in range(n):
-        f = (i + 0.5) * (FS / 2) / n
-        c = interp(SAX_COLOR_HZ, SAX_COLOR, f)
+        c = interp(SAX_COLOR_HZ, SAX_COLOR, (i + 0.5) * (FS / 2) / n)
         power += c * c
-    target = math.sqrt(power / n)
-    gain = target / band_gain(hz, q)
-    return hz, q, gain
+    scale = math.sqrt(power / n) / math.sqrt(sum(t * t for t in targets))   # the 9 kHz top leaves out a little
+    bands = []
+    for (lo, hi), target in zip(zip(SAX_NOISE_BANDS, SAX_NOISE_BANDS[1:]), targets):
+        hz = (lo + hi) / 2
+        q = hz / (hi - lo)
+        gain = scale * target / band_gain(hz, q)
+        bands.append({"hz": u16(hz, "Sax band"), "q8": u16(q * 256, "Sax band Q"),
+                      "gain_q12": u16(gain * 4096, "Sax band gain")})
+    return bands
 
 
 # --- CR-78 (drums.py, parameters.json) -----------------------------------------------------------
@@ -424,10 +421,11 @@ def raw_sax(data, roots):
             amp.append(row)
             ph.append([phase[h] * math.pi / 127 / (2 * math.pi)] * nknot)
             top = max(top, max(row))
-        nz = [[v / 2400 for v in air]]
+        nband = len(SAX_NOISE_BANDS) - 1
+        nz = [[v / 2400 for v in air] for _ in range(nband)]   # every band carries the air level
         top = max(top, max(nz[0]))
         zones.append({"root": root, "hz": hz, "amp": amp, "ph": ph, "noise": nz,
-                      "cents": list(cents), "nknot": nknot, "nband": 1})
+                      "cents": list(cents), "nknot": nknot, "nband": nband})
     return zones, top
 
 
@@ -484,11 +482,9 @@ def build():
                     "bands": bands, "nband": len(bands)})
 
     raw, full = raw_sax(tenor, ROOTS["Sax"])
-    hz, q, gain = sax_band()
-    bands = [{"hz": u16(hz, "Sax band"), "q8": u16(q * 256, "Sax band Q"),
-              "gain_q12": u16(gain * 4096, "Sax band gain")}]
+    bands = sax_bands()
     out.append({"name": "Sax", "raw": raw, "zones": quantise("Sax", raw, full), "full": full,
-                "knots": SAX_MS, "loop_a": 420, "loop_b": 940, "bands": bands, "nband": 1})
+                "knots": SAX_MS, "loop_a": 420, "loop_b": 940, "bands": bands, "nband": len(bands)})
 
     for v in out:
         v["full_q16"] = q16(v["full"], f"{v['name']} full scale")

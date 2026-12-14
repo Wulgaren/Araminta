@@ -14,8 +14,10 @@
  *    0.1 s and the model switching under the notes.
  * 2. cost: the heaviest settings of each model (8 notes asked, the engine's 3 voices, as regress.c's CPU
  *    check: instructions per sample of the whole mix less the idle mix) against PHASE WIRE, the heaviest
- *    factory preset (tests/cpu_baseline.txt): at most that; the models added in 1.0 (MEMB, SYMP) at
- *    most MODAL struck (the cost measured on the device, ~13 % per voice).
+ *    factory preset (tests/cpu_baseline.txt): at most that; the models added in 1.0 (MEMB, SYMP, BOWED) at
+ *    most MODAL struck (the cost measured on the device, ~13 % per voice). The fitted additive voices
+ *    (PIANO..GUITAR) take PHASE WIRE: they sum every partial of the reference fits and the sax's breath
+ *    needs three noise bands, which costs more than MODAL struck (the factory sax is mono: one voice).
  * 3. demos: each factory preset playing a phrase, each model over C1 .. C7, into DEMODIR. (The drums, PHYS's
  *    MODEL DRUM before 1.0, are the DRUM engine: tests/drum_test.c.) */
 #define main hostsim_main
@@ -514,8 +516,8 @@ static void cost(void)
         double c = cpu(9, 0, W[i].e, 8) - idle, lim = wire;
         if (!i)
             modal = c;
-        if (W[i].md >= PM_MEMB)                         /* the new models: at most MODAL struck */
-            lim = modal;
+        if (W[i].md >= PM_MEMB && W[i].md < PM_PIANO)   /* the new models: at most MODAL struck */
+            lim = modal;                                /* (PIANO..GUITAR keep PHASE WIRE: see the header) */
         if (c > worst)
             worst = c;
         printf("phys_test:   %-34s %6.0f  %4.0f %% of MODAL struck  %s\n", W[i].name, c, modal > 0 ? 100 * c / modal : 0,

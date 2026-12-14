@@ -278,8 +278,9 @@ static void phys_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     case PM_SAX:
     case PM_GUITAR: {
         px_add_blk_t B;
+        /* the fits' ACC is their velocity brightness; the shared accent would add to it (tenor.py has none) */
         px_add_block(&B, &S->u.a, md - PM_PIANO, (uint32_t)v->note, f0, p[P_E1], p[P_E2], p[P_E3],
-                     p[P_E4], p[P_E5], p[P_E6], p[P_E7], m->cutoff, (uint32_t)v->vel, n);
+                     p[P_E4], p[P_E5], p[P_E6], p[P_E7], m->cutoff - m->accent, (uint32_t)v->vel, n);
         px_add_run(&B, &S->u.a, y, ax, n);
         break;
     }
@@ -333,8 +334,9 @@ static const preset_t PHYS_PRESETS[] = {
      * take these and their indices (PHYS_P_*). */
     [PHYS_P_PIANO] = {"PIANO", PHYS_E_PIANO, {0, 100, 127, 70}, 0, 0, FX(0, 20, 30, 60)},
     [PHYS_P_FLUTE] = {"FLUTE", PHYS_E_FLUTE, {0, 100, 127, 60}, 0, 0, FX(0, 20, 30, 60)},
-    /* tenor.py solo: 15 cent delayed vibrato, pressure brightness, onset scoop, breath burst; legato mono */
-    [PHYS_P_SAX] = {"SAX", PHYS_E_SAX, {0, 100, 127, 60}, 0, 1, FX(0, 10, 20, 50)},
+    /* tenor.py solo: 15 cent delayed vibrato, pressure brightness, onset scoop, breath burst; legato mono,
+     * dry: the reference has no chorus, delay or reverb */
+    [PHYS_P_SAX] = {"SAX", PHYS_E_SAX, {0, 100, 127, 60}, 0, 1, FX(0, 0, 0, 0)},
     {"SINGLE COIL", {PM_GUITAR, 50, 64, 64, 0, 0, 64, 0}, {0, 100, 127, 69}, 0, 0, FX(0, 20, 0, 13)},
     {"ELEC BASS", {PM_GUITAR, 14, 68, 64, 0, 0, 127, 0}, {0, 100, 127, 63}, 0, 0, FX(0, 20, 0, 0)},
 };
