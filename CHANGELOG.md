@@ -1,5 +1,107 @@
 # Changelog
 
+## 6.0
+
+Each track holds eight sequences, and a new SONG arranges them. PIANO, FLUTE, SAX and the CR-78 kit are
+synthesized instead of sampled, so the SAMPLE and GRAIN engines retire and the delay gains a GRAIN mode. PHYS
+gains a GUITAR model, and DRUM-X gains four kits.
+
+Splash and ABOUT show `v6.0`.
+
+### Sequences
+
+- **Eight sequences per track.** Each has its own steps, LEN and automation; DIV, SWING, GATE, QUANTIZE and the
+  sound stay the track's. They are saved with the project (slots A..D and the live one), and travel in project
+  files and in a full backup. The step pages show the sequence that is playing.
+- **The song switches them.** There is no live switch. The song decides what plays. A project from 5.0
+  loads with each track's pattern as its current sequence and a song of one section that plays it, so it
+  sounds as it did.
+
+### Song
+
+- **GLO > SONG is new.** A song holds up to 16 sections, played top to bottom, then again from section 1. A
+  section gives each track a list of up to 16 entries: a sequence 1..8, played once, or a pause of 1, 2, 3, 4,
+  5, 8, 16 or 32 steps. The section lasts as long as its longest list. A shorter list loops and is cut at the
+  section's end, and every track starts each section on step 1. A song of one section never restarts, so tracks
+  of different lengths drift as before.
+- **Editing.** KNOB 1 picks the SECTION (past the last copies it), KNOB 2 the TRACK, KNOB 3 the ENTRY (past the
+  end adds one) and KNOB 4 what it PLAYS. The knobs stop at their ends. The white keys write sequences 1..8, the
+  black keys the pauses, and the cursor moves on. OCT- deletes the entry, OCT+ the section after a confirm.
+  SAVE > CLEAR > SONG goes back to the default song. Stopped, each track holds its first entry in section 1, and
+  the step pages edit that sequence.
+- **PLAY.** On the SONG page PLAY starts at the selected section; elsewhere it starts at section 1.
+- **Edit while it plays.** Only the section that is playing is locked and reads CAN'T EDIT. An edit to the next
+  section applies when it starts.
+- **The timeline.** The page draws each track's entries to scale. A list that loops draws its repeats hatched, each
+  with an infinity mark.
+- **A song that cannot load a sequence stops.** If a sequence does not fit the live bank, playback stops with
+  SEQUENCES FULL or AUTOMATION FULL instead of playing the wrong one.
+- **The old song is gone.** 5.0's chain of project slots A..D is not carried over. A 5.0 project loads with the
+  default song.
+- **Web editor.** A SONG panel on the Projects page edits the sections over USB, plays from any section and
+  stops. Editor command 104; see `web/EDITOR_PROTOCOL.md`.
+
+### Saving
+
+- **A failed save keeps the last good project.** Each store's objects carry the generation of the save they
+  belong to, and the last object written commits it. A save that fails, even twice, leaves the previous project
+  loading whole instead of a mix of the two.
+
+### Factory voices without samples
+
+- **PIANO, FLUTE and SAX are PHYS models.** Additive voices fitted to the CC0 recordings they used to play
+  (`tools/synth/`). The CR-78 kit is a DRUM-X kit, CR78, with its own lane model.
+- **SAMPLE and GRAIN retire.** The sample data goes, about 115 KB of flash. A project or user preset that chose
+  SAMPLE loads the matching PHYS voice, or DRUM-X CR78 for the CR-78 kit. A GRAIN track loads its instrument
+  and turns the project's delay to GRAIN, fully wet, with the track's SIZE, DENS and SPRD.
+- **No user sample slots.** The editor's sample upload and recording go, and the device refuses a sample upload.
+
+### PHYS
+
+- **GUITAR is a new MODEL**, after SAX. TYPE on EDIT 2 switches between acoustic (0..42), single coil (43..85)
+  and electric bass (86..127). ACOUSTIC GTR now plays it, without the filter body; SINGLE COIL and ELEC BASS are
+  new presets.
+- **VIOLA sounds more like a solo viola.** A broader body with a bridge hill near 1 kHz, a bow that reaches speed
+  in about 0.4 s, a 5.4 Hz vibrato that fades with the bow's pressure, and a dip with extra rosin on a legato
+  pitch change.
+
+### Delay
+
+- **GRAIN mode.** DELAY K4 has three positions: GRAIN, RATE (the default) and TIME. In GRAIN, K1..K3 are SIZE,
+  DENS and SPRD. Grains read 300 ms behind the delay's input, SPRD scatters them up to 300 ms either way, and
+  there is no feedback. CLEAR ALL FX turns it off, and projects from before 6.0 load with it off.
+- **Motion follows the mode.** In GRAIN the MOD destinations DTIME, DFBK and DCOL, and the locks and automation
+  on them, move SIZE, DENS and SPRD; the MOD and AUTOMATION lists name them so. Back in RATE they move TIME,
+  FDBK and COLOR again. The project format does not change.
+
+### Wavetables
+
+- **The user wavetable slots are gone.** The three tables they held are now factory tables: ANALOG, DIGITAL
+  and PRISM at WAVE 2..4, the same positions the slots used, so a saved sound keeps its table. Editor commands
+  11..15 and backup objects 32..34 are retired: older projects, presets and backups still load, with the retired
+  parts skipped. Their flash now holds the sequence bank.
+- **ANALOG, DIGITAL and PRISM take half the flash.** Each harmonic's phase is set to 0 or 180 degrees, so every
+  cycle is symmetric and stores as half a cycle: 47 KB instead of 91 KB. The harmonics and their levels are
+  unchanged, so a held note sounds the same. The waveforms change shape, so FDBK and B>A respond a little
+  differently. The levels move by -1.0 dB (DIGITAL) to +1.1 dB (PRISM).
+- **BASIC and SPECTRAL store compactly.** A mip level that is the one above it decimated is not stored, and a
+  symmetric cycle keeps half or a quarter. They play bit for bit as before.
+
+### Presets
+
+- **DRUM-X: MARTIAL, RIVET, SPLICE and BACKLINE**, after CR78: 23 kits.
+- **DRUM-X HOUSE is a deep house kit.** A round 50 Hz kick, a shell snare, a three-strike clap, airy hats and a
+  short rim.
+- **ANALOG 303.** An acid bass: a saw into a resonant filter with a short filter envelope, legato, a little delay.
+- **FM6 DUBSTEP RISE**, a rising wobble bass, is F16. OWN moves to 16 and B1..B128 to 17..144. Saved sounds find
+  their patch as before.
+
+### Browser emulator
+
+- **Knob slider.** Press a knob for a slider with its value and range; place the thumb to set the value. The
+  SONG knobs stop at the song's ends. Held keys glide across the keybed.
+- **The song plays on.** The browser build now moves to a list's next entry and the next section.
+
 ## 5.0
 
 PHYS gains a fifth model, BOWED, and three presets: VIOLA on BOWED, CRUNCH GTR and ACOUSTIC GTR on PLUCK. The
@@ -39,18 +141,6 @@ Splash and ABOUT show `v5.0`.
 
 - **FM6's exponent table is half as long.** 513 points instead of 1,025, still within 0.0004 cents of 2^x. The
   2 KB it frees holds BOWED.
-
-### Wavetables
-
-- **The user wavetable slots are gone.** The three tables they held are now factory tables: ANALOG, DIGITAL
-  and PRISM at WAVE 2..4, the same positions the slots used, so a saved sound keeps its table. The 3 x 80 KiB
-  of flash the slots held (0xA0000..0xDBFFF) is free for the coming sequence bank. Editor commands 11..15 and
-  backup objects 32..34 are retired: older projects, presets and backups still load, with the retired parts
-  skipped.
-- **ANALOG, DIGITAL and PRISM take half the flash.** Each harmonic's phase is set to 0 or 180 degrees, so every
-  cycle is symmetric and stores as half a cycle: 47 KB instead of 91 KB. The harmonics and their levels are
-  unchanged, so a held note sounds the same. The waveforms change shape, so FDBK and B>A respond a little
-  differently. The levels move by -1.0 dB (DIGITAL) to +1.1 dB (PRISM).
 
 ## 4.9
 

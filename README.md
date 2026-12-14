@@ -28,15 +28,18 @@ stock.
   [Coming from Felucca 1.5](#coming-from-felucca-15).
 - **From an older Araminta:** install over it. Your data stays.
 
-## New in 5.0
+## New in 6.0
 
-- **PHYS bows.** MODEL BOWED is a bowed string in a viola's body, and the VIOLA preset plays it legato with a
-  vibrato that fades in.
-- **PHYS guitars.** Choose MODEL GUITAR and turn TYPE on EDIT 2 to switch between acoustic, single-coil
-  and electric bass. The ACOUSTIC GTR, SINGLE COIL and ELEC BASS presets set the tone and release for each.
-  CRUNCH GTR still runs PLUCK through the track's distortion and a cabinet filter.
-- **PHYS's names say what they do.** The models read BELL, PLUCK, MEMB, RESO and BOWED, and the knobs STRUC,
-  TONE and RING.
+- **Eight sequences per track.** Each with its own steps, LEN and automation, saved with the project.
+- **A new SONG.** GLO > SONG arranges up to 16 sections. In each, every track plays a list of sequences and
+  pauses; a shorter list loops. Edit a section while another plays, or from the web editor's SONG panel.
+- **Synthesized PIANO, FLUTE, SAX and CR-78.** They are PHYS and DRUM-X voices now, so the SAMPLE and GRAIN
+  engines retire. Old projects load the matching voice.
+- **The delay grains.** DELAY K4's new GRAIN position turns K1..K3 into SIZE, DENS and SPRD.
+- **PHYS GUITAR.** TYPE on EDIT 2 picks acoustic, single coil or electric bass, with ACOUSTIC GTR, SINGLE COIL
+  and ELEC BASS presets.
+- **New presets.** DRUM-X kits MARTIAL, RIVET, SPLICE and BACKLINE, a deep house HOUSE, ANALOG 303, FM6
+  DUBSTEP RISE.
 
 Full notes: [CHANGELOG.md](CHANGELOG.md).
 
@@ -46,7 +49,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
   recording. No pattern needed. Held notes become slides, strums record as chords, and the ARP's notes record too.
 - **JIANT punch-ins.** Tap FX twice for PUNCH-IN: repeats, filters, stutters, reverse, tape stop, freeze, pitch,
   flanger, phaser, reverb and echo throws, glitch.
-- **DRUM-X.** An 8-lane morphable drum kit with 18 presets. The first eight white keys play its lanes, and on a sound's
+- **DRUM-X.** An 8-lane morphable drum kit with 23 presets. The first eight white keys play its lanes, and on a sound's
   EDIT page F# G# A# audition A, the kit's morph or B for that sound alone.
 - **Beat generation.** On any drum kit, SEQ > GENERATION writes editable kick, snare and hat steps from Mutable
   Instruments Grids.
@@ -61,7 +64,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
-- **13 engines**, each with factory presets sorted by category (BASS, LEAD, PAD, PLUCK, KEYS, DRUM, FX, OTHER).
+- **11 engines**, each with factory presets sorted by category (BASS, LEAD, PAD, PLUCK, KEYS, DRUM, FX, OTHER).
 - **4 tracks**, each with its own engine and sound. 8 voices shared between them. ALGORITHM picks the track.
 - **Sequencer.** 64 steps per track with chords, ties, accent, slide, chance, velocity, nudge and ratchets. Piano
   roll for synths, drum grid for kits (white keys are steps, black keys are lanes). Live recording with overdub,
@@ -71,11 +74,12 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
   project.
 - **SEQ TOOLS.** Hold SEQ for CLEAR, REVERSE, SHIFT, RANDOM, COOK, octave shifts, HALF, \*2, HUMAN and DUP. Each tool
   is one undo.
-- **Songs.** GLO > SONG chains up to 16 sections of project slots A..D, per track.
+- **8 sequences per track** and a **song**: GLO > SONG plays up to 16 sections, each a list of sequences and pauses
+  per track.
 - **Arpeggiator** with 14 modes, **15 scales**, chord keys with voicings and beat-synced STRUM.
 - **2 LFOs** (free or tempo-synced), an **8-slot mod matrix** per track, envelope times as note values.
-- **Effects.** DIST (with OTT), FILTER, CRUSH, PHASER, FLANGER, CHORUS, delay, reverb (HALL, ROOM, SPRING, SHIMR,
-  CLOUD), SLICER, TAPE, and a master clipper, kick punch and sidechain duck.
+- **Effects.** DIST (with OTT), FILTER, CRUSH, PHASER, FLANGER, CHORUS, delay (with a GRAIN mode), reverb (HALL,
+  ROOM, SPRING, SHIMR, CLOUD), SLICER, TAPE, and a master clipper, kick punch and sidechain duck.
 - **Presets.** Factory sounds, 96 user slots, 4 projects. Autosave restores your music at power-on.
 - **Undo.** Hold SAVE.
 - **USB.** Class-compliant MIDI in and out, and a stereo audio input to the computer at 44.1 or 48 kHz. No driver.
@@ -98,7 +102,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
 | WHEEL | Tonewheel organ with drawbars, percussion, click and rotary |
 | PHYS | Physical models: modal, strings, membranes, sympathetic strings, piano, flute, tenor sax, guitar and bass |
 | NOISE | Noise colours, crackle, shift-register and metallic tones |
-| DRUM-X | 8-lane drum kit (JIANT port), 19 kits, a MODEL per sound |
+| DRUM-X | 8-lane drum kit (JIANT port), 23 kits, a MODEL per sound |
 
 Retired engines (DIGITAL, SAMPLE, GRAIN, SLICE, DRUMS) load safely: DIGITAL tracks stay silent, SAMPLE and GRAIN load as PHYS (PIANO / FLUTE / SAX) or DRUM-X (the CR-78 kit), and SLICE and DRUMS load as DRUM-X.
 
