@@ -118,7 +118,7 @@ static void tech_ott(int32_t d)
     for (i = 0; i <= s; i++) {
         int32_t e = i * 65535 / s, out, y;
         /* the detector's power scale: Q25 of (band sample / 8192)^2 */
-        int32_t g = ott_gain(OTT_E_MID_Q8, (int32_t)(((uint32_t)e * (uint32_t)e) >> 1), d);
+        int32_t g = ott_gain(OTT_E_MID_Q8, (int32_t)(((uint32_t)e * (uint32_t)e) >> 1), ott_dq(d));
         out = ott_apply(e, g);
         out = out > 65535 ? 65535 : out;
         y = y0 + s - out * (s - 1) / 65535;

@@ -835,8 +835,8 @@ static void test_ott(void)
 
     /* The graph reads the detector's power scale (Q25 of v^2; full scale is 2^24), not another one. */
     {
-        int32_t g_full = ott_gain(OTT_E_MID_Q8, (int32_t)(((uint32_t)8192 * 8192u) >> 1), 127);
-        int32_t g_tiny = ott_gain(OTT_E_MID_Q8, 4, 127);
+        int32_t g_full = ott_gain(OTT_E_MID_Q8, (int32_t)(((uint32_t)8192 * 8192u) >> 1), ott_dq(127));
+        int32_t g_tiny = ott_gain(OTT_E_MID_Q8, 4, ott_dq(127));
         printf("inschain:   OTT mid gain at full scale %.2f, at silence %.1f\n", g_full / 65536.0, g_tiny / 65536.0);
         ck("OTT graph reads the detector's Q25 power (full scale below unity, silence at the cap)",
            g_full < 12000 && g_tiny > 160 * 65536);

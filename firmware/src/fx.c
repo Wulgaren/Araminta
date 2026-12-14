@@ -2257,12 +2257,14 @@ static inline int32_t ott_pow_ix(int32_t p)
     k = OTT_LOG2[(m >> 25) & 63];
     return e * 16 + (k < 15 ? k : 15);
 }
-/* the edge gain, Q16, at power p (Q25 of v^2); DEPTH mixes it toward unity. The product stays under
- * 2^31: (a uint16 table entry << 8 - 65536) * 127 < 2.13e9. */
-static inline int32_t ott_gain(const uint16_t *tab, int32_t p, int32_t depth)
+/* DEPTH 0..127 as the Q15 mix ott_gain takes: one divide per block, none per sample */
+static inline int32_t ott_dq(int32_t depth) { return (clamp(depth, 0, 127) * 32768 + 63) / 127; }
+/* the edge gain, Q16, at power p (Q25 of v^2); dq (ott_dq) mixes it toward unity. The product stays
+ * under 2^31: (65535 - 256) * 32768 < 2.14e9. */
+static inline int32_t ott_gain(const uint16_t *tab, int32_t p, int32_t dq)
 {
-    int32_t k = (int32_t)tab[clamp(ott_pow_ix(p), 0, OTT_BINS - 1)] << 8;
-    return 65536 + (int32_t)(((k - 65536) * depth) / 127);
+    int32_t k = (int32_t)tab[clamp(ott_pow_ix(p), 0, OTT_BINS - 1)] - 256;
+    return 65536 + ((k * dq) >> 7);
 }
 /* one-pole power toward p, keeping a Q16 fraction: mulq16 alone truncates the step to zero once the
  * difference drops under an LSB, which at the edge's -60 dBFS level left the env at zero and the gain at
@@ -2300,7 +2302,7 @@ static AUDIO_RAM __attribute__((noinline)) void ins_run_ott(ott_st_t *o, ins_st_
                                                     uint32_t n, int32_t tw)
 {
     uint32_t i, tv = (uint32_t)(clamp(t->p[P_ED_FX], -64, 63) + 64);
-    int32_t depth = clamp(t->p[P_DIST], 0, 127);
+    int32_t dq = ott_dq(t->p[P_DIST]);
     int32_t atk = OTT_ATK_K[tv], rel[3];
     rel[0] = clamp((int32_t)(OTT_REL_K[tv] * OTT_RMUL[0]) >> 8, 1, 65535);
     rel[1] = clamp((int32_t)(OTT_REL_K[tv] * OTT_RMUL[1]) >> 8, 1, 65535);
@@ -2327,9 +2329,9 @@ static AUDIO_RAM __attribute__((noinline)) void ins_run_ott(ott_st_t *o, ins_st_
             ott_env_step(&o->env[1], &o->ef[1], pm, OTT_POW_MID);
             ott_env_step(&o->env[2], &o->ef[2], ph, OTT_POW_MID);
         }
-        k[0] = ott_gain(OTT_E_LO_Q8, o->env[0], depth);
-        k[1] = ott_gain(OTT_E_MID_Q8, o->env[1], depth);
-        k[2] = ott_gain(OTT_E_HI_Q8, o->env[2], depth);
+        k[0] = ott_gain(OTT_E_LO_Q8, o->env[0], dq);
+        k[1] = ott_gain(OTT_E_MID_Q8, o->env[1], dq);
+        k[2] = ott_gain(OTT_E_HI_Q8, o->env[2], dq);
         y = ott_apply(lo, ott_guard(ott_smooth(&o->g[0], k[0], atk, rel[0]), k[0]))
           + ott_apply(mid, ott_guard(ott_smooth(&o->g[1], k[1], atk, rel[1]), k[1]))
           + ott_apply(hi, ott_guard(ott_smooth(&o->g[2], k[2], atk, rel[2]), k[2]));
