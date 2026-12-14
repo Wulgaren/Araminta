@@ -124,7 +124,7 @@ footer small { font-size: 11px; opacity: .8; }
 <p class="writer" id="writer" hidden></p>
 
 <p class="files">
-  <label for="bk-file">Import backup</label>
+  <label for="bk-file">Import backup or project</label>
   <input id="bk-file" type="file" accept=".json,application/json" hidden>
   <button id="proj-export" type="button">Export project</button>
   <button id="rec-save" type="button" hidden>Save recording</button>
@@ -153,7 +153,7 @@ footer small { font-size: 11px; opacity: .8; }
 import {
   takeSnapshot, snapshotList, restoreSnapshot, markWriter, readWriter, clearWriter,
 } from "./saves.js?v=@HASH@";
-import { readBackup, bkCrc } from "./fm1backup.js?v=@HASH@";
+import { readBackup, readProject, bkCrc } from "./fm1backup.js?v=@HASH@";
 // GitHub Pages caches a page for 10 minutes, and a hard reload does not always reach the origin. version.json is
 // fetched uncached: a page whose build differs reloads once under a new query, which is a cache miss for the CDN.
 const HASH = "@HASH@";
@@ -752,10 +752,16 @@ document.getElementById("bk-file").addEventListener("change", async (e) => {
   if (!f) return;
   try {
     setStatus("Reading " + f.name + "…");
-    const archive = readBackup(await f.text());
-    if (archive.objects.some((o) => o.id === 8 && o.size))
-      throw new Error("this is an old backup (FM6 bank); load it on the device once, then back it up again");
-    const objects = archive.objects.map((o) => ({ id: o.id, bytes: o.bytes }));
+    const file = JSON.parse(await f.text());
+    let objects;
+    if (file && file.format === "felucca-project") {   // a project file (Export project's, or the editor's): the live music
+      objects = [{ id: 0, bytes: readProject(file).bytes }];
+    } else {
+      const archive = readBackup(file);
+      if (archive.objects.some((o) => o.id === 8 && o.size))
+        throw new Error("this is an old backup (FM6 bank); load it on the device once, then back it up again");
+      objects = archive.objects.map((o) => ({ id: o.id, bytes: o.bytes }));
+    }
     if (!node) await switchOn();
     if (!node) throw new Error("the emulator did not start");
     node.port.postMessage({ type: "import", objects });
