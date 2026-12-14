@@ -46,9 +46,9 @@ typedef struct {                                         /* per block */
     int32_t vib;                                         /* vibrato depth, Q16 (scale of the delay) */
 } px_bow_blk_t;
 
-#define PX_VIB_INC 525900u                               /* 5.4 Hz at 44.1 kHz, Q32 */
+#define PX_VIB_INC 648000u                               /* 6.65 Hz at 44.1 kHz, Q32 */
 #define PX_VIB_MAX 600                                   /* +-16 cents of delay scale, Q16 */
-#define PX_DIP 2048u                                     /* the bow-change dip, samples (~46 ms) */
+#define PX_DIP 4096u                                     /* the bow change lasts ~93 ms */
 
 /* STK's BowTable: min(1, (|x| + 0.75)^-4) for |x| = 0, 1/16 .. 4, Q15 */
 static const int16_t PX_BOW_TAB[65] = {
@@ -90,16 +90,14 @@ static void px_bow_block(px_bow_blk_t *B, uint32_t f0, int32_t pres, int32_t bri
     B->pole = pole;
     B->loss = 57672 + px_m(damp, 7536, 16);               /* 0.88 .. 0.995 (STK: 0.95) */
     B->slope = 327680 - px_m(pres, 262144, 16);           /* 5 .. 1 */
-    /* the bow reaches speed within ~0.4 s (8 x the envelope), so a slow swell keeps the harmonics; at env 0 the
-     * bow is lifted, as the stability test asks */
-    B->bv = px_m(31457 + px_m(acc, 209715, 16), env << 3 > 32767 ? 32767 : env << 3, 15);
+    /* Reach playing speed in the first 1/64 of the swell (~45 ms on VIOLA). The envelope still sets level. */
+    B->bv = px_m(31457 + px_m(acc, 209715, 16), px_clamp(env * 64, 0, 32767), 15);
     B->hair = hair;
     B->direct = 65536 - (body >> 1);
     B->wb[0] = px_m(body, 43691, 16);                     /* 2 / q */
     B->wb[1] = px_m(px_m(body, brit, 16), px_m(75000, 32768 - px_m(env, 11469, 15), 15), 16);   /* 1.5 / q by TONE,
                                                           * less as the bow presses */
-    B->wb[2] = px_m(body, 32768 - px_m(env, 27853, 15), 15);   /* presence, 1 - 0.85 env: the middle
-                                                          * harmonics thin as the bow presses */
+    B->wb[2] = px_m(body, 98304 - px_m(env, 49152, 15), 15);   /* halve the bridge presence under pressure */
     B->vib = px_m(32768 - env, PX_VIB_MAX, 15);           /* full when the bow is light, 0 pressed */
 }
 
@@ -148,7 +146,7 @@ static __attribute__((noinline)) void px_bow_run(const px_bow_blk_t *B, px_bow_t
         b->lp = br + px_m(b->lp - br, B->pole, 16);
         bref = -px_m(b->lp, B->loss, 16);
         nz = px_m((int32_t)px_rand(&b->rng) >> 11, B->bv, 20);   /* +-bv */
-        hb = B->hair + (int32_t)b->dip * 12;              /* the catch of bow hair: more rosin */
+        hb = B->hair + (int32_t)b->dip * 6;               /* the catch of bow hair: more rosin */
         dv = B->bv - (bref + nut) + px_m(nz, hb, 16);
         u = px_m(dv < 0 ? -dv : dv, B->slope, 16);            /* Q20; the table steps 1/16 = 2^16 */
         if (u >= 64 << 16) {
@@ -170,7 +168,7 @@ static __attribute__((noinline)) void px_bow_run(const px_bow_blk_t *B, px_bow_t
             o += px_m(v, B->wb[k], 16);
         }
         if (b->dip) {                                    /* the dip in level as the bow turns */
-            o = px_m(o, 32768 - (int32_t)b->dip * 9, 15);
+            o = px_m(o, 32768 - (int32_t)b->dip * 6, 15);
             b->dip--;
         }
         b->dc_y = o - b->dc_x + px_m(b->dc_y, 65208, 16);     /* DC block, ~30 Hz */

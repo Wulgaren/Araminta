@@ -440,6 +440,43 @@ static void guitar_test(void)
     fails += bad != 0;
 }
 
+/* VIOLA plays docs/viola-solo's phrase (E4, then F4 legato at 3.12 s) and is held to two numbers of solo.wav,
+ * mid channel RMS: the bow speaks on a slow swell (0.10-0.14 s against 0.9-1.1 s: solo.wav -9 dB, VIOLA before
+ * its bow lift -33) and the legato change catches (3.12-3.17 s against 2.95-3.10 s: solo.wav -5 dB) */
+static double viola_rms(const double *x, double t0, double t1)
+{
+    uint32_t i, a = (uint32_t)(t0 * FS), b = (uint32_t)(t1 * FS);
+    double s = 0;
+    for (i = a; i < b; i++)
+        s += x[i] * x[i];
+    return sqrt(s / (b - a));
+}
+static void viola_test(void)
+{
+    static double mid[FS * 13u / 4u];                /* 3.25 s */
+    uint32_t f, k;
+    double onset, change;
+    host_tracks_init();
+    host_preset(&trk[0], ENGI_PHYS, preset_by_name("VIOLA"));
+    for (f = 0; f + CTL <= NELEM(mid); f += CTL) {
+        int32_t o[2 * CTL];
+        if (f == 0)
+            trk_note_on(&trk[0], 64, 100);
+        if (f == (uint32_t)(3.12 * FS) / CTL * CTL)
+            trk_note_on(&trk[0], 65, 100);
+        if (f == (uint32_t)(3.14 * FS) / CTL * CTL)
+            trk_note_off(&trk[0], 64);
+        mix_block(o, CTL);
+        for (k = 0; k < CTL; k++)
+            mid[f + k] = (o[2 * k] + o[2 * k + 1]) * 0.5;
+    }
+    onset = 20 * log10(viola_rms(mid, 0.10, 0.14) / viola_rms(mid, 0.9, 1.1));
+    change = 20 * log10(viola_rms(mid, 3.12, 3.17) / viola_rms(mid, 2.95, 3.10));
+    printf("phys_test: VIOLA bow speaks at 0.12 s %.1f dB of 1 s (>= -18), legato change %.1f dB (<= -4): %s\n",
+           onset, change, onset >= -18 && change <= -4 ? "ok" : "FAIL");
+    fails += !(onset >= -18 && change <= -4);
+}
+
 /* the whole engine (phys_note_on / phys_render through voice.c): every parameter and the pitch swept, a new
  * note every 0.1 s, the model switching under the notes, 8 notes asked */
 static void torture(void)
@@ -759,6 +796,7 @@ int main(int argc, char **argv)
     harmonic_test();
     table_test();
     guitar_test();
+    viola_test();
     torture();
     if (argc > 1)
         demos(argv[1]);
