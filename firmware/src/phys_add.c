@@ -18,9 +18,10 @@
  *
  * The tables are the specification. Levels decode as amp = full_scale * 2^((v - 255) / 16); the renderer
  * drops full_scale and keeps 1.0 = full scale, so a partial's Q20 amplitude is 2^((v - 255) / 16) * 2^20
- * (a level code 0 is silence, not 2^-16). The first partial of a zone is its fundamental: hz_q8 is divided
- * by hz_q8[0], so the played note is equal-tempered. (The fitted root frequencies themselves sit up to
- * 11 cents flat, root 36 apart; keys.py plays them as fitted, the pitch requirement here is 3 cents.)
+ * (a level code 0 is silence, not 2^-16). hz_q8 is divided by the zone's fundamental f0_q8 (gen_synth.py:
+ * the first partial on the root's harmonic series, over its harmonic number), so the played note is
+ * equal-tempered. (The fitted root frequencies themselves sit up to 17 cents flat; keys.py plays them as
+ * fitted, the pitch requirement here is 3 cents.)
  * Ages: no loop holds at the last knot (piano), else an age at loop_b wraps to loop_a and the flute adds
  * the table's phase change (ph(loop_b) - ph(loop_a)) to the phase accumulator on every wrap (keys.py's
  * per-wrap phase continuation). The sax does not continue phase (tenor.py resets only the offset curve).
@@ -232,7 +233,7 @@ static void px_add_block(px_add_blk_t *B, px_add_t *A, uint32_t voice, uint32_t 
     A->trig = 0;
 
     if (!A->zone_ok || A->voice != (uint8_t)voice || A->zone != (uint8_t)zone) {
-        uint32_t hz0 = Z->hz_q8[0];
+        uint32_t hz0 = Z->f0_q8;
         A->voice = (uint8_t)voice;
         A->zone = (uint8_t)zone;
         A->zone_ok = 1;

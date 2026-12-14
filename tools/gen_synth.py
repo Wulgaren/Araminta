@@ -440,6 +440,15 @@ def quantise(name, zones, full):
         nknot, npart = z["nknot"], len(z["hz"])
         where = f"{name} root {z['root']}"
         hz_q8 = [u32(h * 256, f"{where} partial {p} hz") for p, h in enumerate(z["hz"])]
+        # the zone's fundamental: the first partial within 50 cents of a harmonic of the root's
+        # equal-tempered pitch, over that harmonic number, so a fitted partial off the series (piano root
+        # 36: 74.8 Hz over a 65 Hz series) does not retune the zone
+        et = 440.0 * 2.0 ** ((z["root"] - 69) / 12.0)
+        on = [(h, max(1, round(h / et))) for h in z["hz"]]
+        on = [(h, n) for h, n in on if abs(1200.0 * math.log2(h / (n * et))) <= 50.0]
+        if not on:
+            fail(f"{where}: no partial within 50 cents of a harmonic of {et:.1f} Hz")
+        f0_q8 = u32(on[0][0] / on[0][1] * 256, f"{where} fundamental")
         lvl = []
         for p in range(npart):
             for k in range(nknot):
@@ -460,8 +469,8 @@ def quantise(name, zones, full):
                 if not -32768 <= v <= 32767:
                     fail(f"{where}: cents {c!r} does not fit int16 Q4")
                 cents.append(v)
-        out.append({"root": z["root"], "npart": npart, "hz_q8": hz_q8, "lvl": lvl, "ph": ph,
-                    "noise": noise, "cents": cents, "nknot": nknot, "nband": z["nband"]})
+        out.append({"root": z["root"], "npart": npart, "f0_q8": f0_q8, "hz_q8": hz_q8, "lvl": lvl,
+                    "ph": ph, "noise": noise, "cents": cents, "nknot": nknot, "nband": z["nband"]})
     return out
 
 
@@ -570,6 +579,7 @@ def header(voices, lanes):
          "",
          "typedef struct {",
          "    uint8_t root, npart;",
+         "    uint32_t f0_q8;         /* fundamental Hz * 256 at the root: hz_q8 / f0_q8 is a partial's ratio */",
          "    const uint32_t *hz_q8;  /* [npart] partial Hz * 256 at the root */",
          "    const uint8_t *lvl;     /* [npart * nknot] log level */",
          "    const int16_t *ph;      /* [npart * nknot] turn Q12 */",
@@ -617,7 +627,7 @@ def header(voices, lanes):
         for zi, z in enumerate(v["zones"]):
             pre = f"SYN_{nm}_Z{zi}"
             cents = pre + "_CENTS" if z["cents"] is not None else "0"
-            L.append(f"    {{{z['root']}, {z['npart']}, {pre}_HZ, {pre}_LVL, {pre}_PH, "
+            L.append(f"    {{{z['root']}, {z['npart']}, {z['f0_q8']}, {pre}_HZ, {pre}_LVL, {pre}_PH, "
                      f"{pre}_NOISE, {cents}}},")
         L += ["};", ""]
 

@@ -280,7 +280,7 @@ static void pitch_test(void)
                 for (j = 0; j <= 100u; j++) {
                     double c = -5.0 + 10.0 * (double)j / 100.0, sum = 0.0;
                     for (p = 0; p < np; p++) {
-                        double f = target * (double)Z->hz_q8[p] / (double)Z->hz_q8[0] *
+                        double f = target * (double)Z->hz_q8[p] / (double)Z->f0_q8 *
                                    pow(2.0, c / 1200.0);
                         double m = zmag(zr + p * len, zi2 + p * len, len, f, wsum[p]);
                         sum += m * m;
@@ -305,6 +305,55 @@ static void pitch_test(void)
     free(zi2);
 }
 
+/* the ear's check on the zone tuning, independent of the tables: the loudest spectral peak of a PIANO or
+ * FLUTE note lies on a whole harmonic of the note's equal-tempered pitch. A zone whose fitted first partial
+ * is not its fundamental (piano root 36: 74.8 Hz over a 65 Hz series) plays every note of the zone off. */
+static void harmonic_test(void)
+{
+    uint32_t md, zi, oi, i, bad = 0, cases = 0, frames = (FS * 3u / 5u) / CTL * CTL;
+    uint32_t a = FS * 12u / 100u, len = FS * 2u / 5u;
+    int32_t *buf = malloc(frames * sizeof(int32_t));
+    for (md = PM_PIANO; md <= PM_FLUTE; md++) {
+        const syn_voice_t *V = PX_ADD_VOICES[md - PM_PIANO];
+        int16_t e[8];
+        for (i = 0; i < 8u; i++)
+            e[i] = ENG_PHYS.presets[preset_of(md)].e[i];
+        e[1] = e[4] = e[5] = e[6] = e[7] = 0;           /* NOIS, VIB, ACC, SCOOP, EXC */
+        for (zi = 0; zi < V->nzone; zi++)
+            for (oi = 0; oi < 2u; oi++) {
+                uint32_t note = (uint32_t)V->zone[zi].root + oi * 5u;
+                double target = 440.0 * pow(2.0, ((double)note - 69.0) / 12.0), f, best = -1.0, bestf = 0.0;
+                double n, cents;
+                add_render(md, note, e, 100, frames, buf);
+                for (f = 40.0; f < 6000.0; f *= 1.002) {        /* ~3.5 cent steps */
+                    double re = 0.0, im = 0.0, m;
+                    for (i = 0; i < len; i++) {
+                        double w = 0.5 - 0.5 * cos(2.0 * M_PI * i / len), ph = 2.0 * M_PI * f * i / FS;
+                        re += w * buf[a + i] * cos(ph);
+                        im += w * buf[a + i] * sin(ph);
+                    }
+                    m = re * re + im * im;
+                    if (m > best) {
+                        best = m;
+                        bestf = f;
+                    }
+                }
+                n = floor(bestf / target + 0.5);
+                cents = n < 1.0 ? 1200.0 : 1200.0 * log2(bestf / (n * target));
+                cases++;
+                if (fabs(cents) > 50.0) {
+                    bad++;
+                    printf("phys_test: HARMONIC FAIL %s note %u: loudest peak %.1f Hz is %+.0f cents off "
+                           "harmonic %.0f of %.1f Hz\n", MN[md], note, bestf, cents, n, target);
+                }
+            }
+    }
+    printf("phys_test: harmonic (%u PIANO/FLUTE notes, loudest peak on a harmonic): %s\n", cases,
+           bad ? "FAIL" : "ok");
+    fails += bad != 0;
+    free(buf);
+}
+
 /* PIANO / FLUTE / SAX share a 130 ms knot. Compare their first four partials over 80..180 ms (NOIS 0). */
 static void table_test(void)
 {
@@ -322,7 +371,7 @@ static void table_test(void)
         e[5] = 0;                                       /* ACC (velocity brightness, not the table) */
         for (zi = 0; zi < V->nzone; zi++) {
             const syn_zone_t *Z = &V->zone[zi];
-            uint32_t note = Z->root, k, fr, p, np = Z->npart < 4u ? Z->npart : 4u;
+            uint32_t note = Z->root, k, fr, p, r, np = Z->npart < 4u ? Z->npart : 4u;
             double target = 440.0 * pow(2.0, ((double)note - 69.0) / 12.0);
             double meas[4], ref[4];
             add_render(md, note, e, 100, frames, buf);
@@ -330,17 +379,22 @@ static void table_test(void)
             for (p = 0; p < np; p++) {
                 double wsum;
                 int32_t lv = Z->lvl[p * V->nknot + k];   /* 130 ms is a knot (fr 0) */
-                double hz = target * (double)Z->hz_q8[p] / (double)Z->hz_q8[0];
+                double hz = target * (double)Z->hz_q8[p] / (double)Z->f0_q8;
                 demod(buf, len, V, Z, p, 1.0, a, zr, zi2, &wsum);
                 meas[p] = zmag(zr, zi2, len, hz, wsum);
                 ref[p] = lv;                             /* level code; the ratio follows below */
             }
-            for (p = 1; p < np && ref[0] > 0; p++) {
+            /* relative to the loudest of these partials: a quiet one (piano root 36's first, 45 dB under
+             * its second) reads its neighbours' leakage */
+            for (r = 0, p = 1; p < np; p++)
+                if (ref[p] > ref[r])
+                    r = p;
+            for (p = 0; p < np && ref[r] > 0; p++) {
                 double rel, exp_db;
-                if (ref[p] <= 0 || ref[p] - ref[0] < -64)
+                if (p == r || ref[p] <= 0 || ref[p] - ref[r] < -64)
                     continue;                            /* inaudible / silent: nothing to measure */
-                rel = 20.0 * log10((meas[p] + 1e-9) / (meas[0] + 1e-9));
-                exp_db = (ref[p] - ref[0]) * (20.0 * log10(2.0) / 16.0);
+                rel = 20.0 * log10((meas[p] + 1e-9) / (meas[r] + 1e-9));
+                exp_db = (ref[p] - ref[r]) * (20.0 * log10(2.0) / 16.0);
                 cases++;
                 if (fabs(rel - exp_db) > 1.5) {
                     bad++;
@@ -702,6 +756,7 @@ int main(int argc, char **argv)
         cost();                                         /* first: its children start from a clean state */
     stability();
     pitch_test();
+    harmonic_test();
     table_test();
     guitar_test();
     torture();
