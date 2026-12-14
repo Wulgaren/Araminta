@@ -122,6 +122,11 @@ def brick_rms(lo, hi):
     return math.sqrt(2 * (hi - lo) / FS)
 
 
+def onepole_k(hz):
+    """Q16 coefficient of the one-pole y += k (x - y), its pole at exp(-2 pi hz / FS)"""
+    return int(round((1 - math.exp(-2 * math.pi * hz / FS)) * 65536))
+
+
 def sax_bands():
     """one 2-pole band-pass per range of tenor.py's colour: gain = that range's share of the
     colour rms / the filter's rms, so unit white noise comes out with the FFT-coloured noise's
@@ -479,12 +484,15 @@ def build():
         loop_a, loop_b = (400, 950) if name == "Flute" else (0, 0)
         out.append({"name": name, "raw": raw, "zones": quantise(name, raw, full),
                     "full": full, "knots": knots, "loop_a": loop_a, "loop_b": loop_b,
-                    "bands": bands, "nband": len(bands)})
+                    "bands": bands, "nband": len(bands), "lp_k": 0})
 
     raw, full = raw_sax(tenor, ROOTS["Sax"])
     bands = sax_bands()
+    # tenor.py's colour is zero above 14.5 kHz; a band-pass skirt reaches Nyquist, so the white
+    # noise takes a 14.5 kHz two-pole low-pass first
     out.append({"name": "Sax", "raw": raw, "zones": quantise("Sax", raw, full), "full": full,
-                "knots": SAX_MS, "loop_a": 420, "loop_b": 940, "bands": bands, "nband": len(bands)})
+                "knots": SAX_MS, "loop_a": 420, "loop_b": 940, "bands": bands, "nband": len(bands),
+                "lp_k": onepole_k(14500)})
 
     for v in out:
         v["full_q16"] = q16(v["full"], f"{v['name']} full scale")
@@ -531,9 +539,10 @@ def header(voices, lanes):
          " * unit std for unit white noise before its noise envelope multiplies it.",
          " *",
          " * The piano/flute bands take the arithmetic midpoint of each brick-wall range and",
-         " * Q = centre / (hi - lo). The sax takes one section: centre = the colour curve's maximum",
-         " * (1700 Hz) and Q = centre / its -3 dB width (0.744); a second section would only narrow",
-         " * the broad fitted hump.",
+         " * Q = centre / (hi - lo). The sax takes three sections, one per range of the colour",
+         " * curve. Each section's skirt still reaches Nyquist, where the colour is zero, so the sax",
+         " * voice takes lp_k: two one-pole low-passes at 14.5 kHz on the white noise before the",
+         " * bands. 0 for the piano and the guitar.",
          " *",
          " * loop_b_ms == 0 means no loop and the last knot holds; otherwise an age at loop_b_ms",
          " * wraps to loop_a_ms. Piano holds at 750 ms, flute loops 400..950 ms, sax 420..940 ms.",
@@ -574,6 +583,7 @@ def header(voices, lanes):
          "    uint16_t loop_a_ms, loop_b_ms;  /* loop_b_ms 0: no loop */",
          "    const syn_band_t *band;     /* [nband] */",
          "    uint32_t full_scale_q16;    /* the amplitude level 255 means */",
+         "    uint16_t lp_k;              /* two one-pole low-passes on the noise, Q16 (0 = off) */",
          "} syn_voice_t;",
          "",
          "typedef struct { int32_t a1, a2; } syn_ap_t;    /* Q28: y = x + a1 y1 + a2 y2 */",
@@ -620,7 +630,7 @@ def header(voices, lanes):
         L += [f"static const syn_voice_t SYN_{nm} = {{",
               f"    SYN_{nm}_ZONE, {len(v['zones'])}, {len(v['knots'])}, {v['nband']},",
               f"    SYN_{nm}_KNOT, {v['loop_a']}, {v['loop_b']},",
-              f"    SYN_{nm}_BAND, {v['full_q16']}u",
+              f"    SYN_{nm}_BAND, {v['full_q16']}u, {v['lp_k']}",
               "};", ""]
 
     for li, Ln in enumerate(lanes):

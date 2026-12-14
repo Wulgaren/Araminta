@@ -10,9 +10,11 @@
  *               offset and phase increment, and the noise bands' SVF coefficients and levels
  *   per sample  px_add_run: one table sine per partial (SINE, Q15: a moment of the accumulator's index,
  *               a quarter turn on: the reference oscillators are cosines) and one band-passed white
- *               noise sample per band. Bands below 9 kHz at the playback
- *               ratio run their SVF every other sample (coefficients for FS / 2), the odd sample
- *               linearly interpolated, as the reference drums do; higher bands stay full rate.
+ *               noise sample per band. The sax's noise takes a two-pole low-pass first (tenor.py's
+ *               colour is zero above 14.5 kHz), so every band's skirt stops above it. Bands below
+ *               9 kHz at the playback ratio run their SVF every other sample (coefficients for
+ *               FS / 2), the odd sample linearly interpolated, as the reference drums do; higher
+ *               bands stay full rate.
  *
  * The tables are the specification. Levels decode as amp = full_scale * 2^((v - 255) / 16); the renderer
  * drops full_scale and keeps 1.0 = full scale, so a partial's Q20 amplitude is 2^((v - 255) / 16) * 2^20
@@ -52,6 +54,7 @@ typedef struct {
     int32_t svf[PX_ADD_MAXB][2];                         /* the bands' SVF states, Q20 */
     px_svf_t bc[PX_ADD_MAXB];                            /* their coefficients */
     uint8_t bhalf[PX_ADD_MAXB];                          /* band runs its SVF at FS / 2 */
+    int32_t nlp[2];                                      /* the noise's two low-pass states */
     uint32_t age;                                        /* table age, Q16 ms */
     uint32_t ntime;                                      /* time since the note-on, Q16 ms (capped at 2 s) */
     uint32_t vph, wph2, sph;                             /* vibrato / wobble / sway phase, Q32 */
@@ -71,6 +74,7 @@ typedef struct {                                         /* per block, compact (
     uint32_t poff[PX_ADD_MAXP];                          /* phase offset + loop continuation, Q32 */
     int32_t amp0[PX_ADD_MAXP], ramp[PX_ADD_MAXP];        /* Q12 at sample 0, then per sample */
     int32_t ngain[PX_ADD_MAXB];                          /* noise gain, Q16 (band gain * level) */
+    uint32_t lp_k;                                       /* the noise's low-pass, Q16, 0 = off */
     uint8_t half[PX_ADD_MAXB];                           /* band's SVF runs at FS / 2 */
     int32_t exc;                                         /* attack burst, Q20 (eng_phys.c adds it) */
 } px_add_blk_t;
@@ -91,6 +95,7 @@ static void px_add_init(px_add_t *A, uint32_t seed)
         A->svf[i][0] = A->svf[i][1] = 0;
         A->nbase0[i] = A->nbase1[i] = 0;
         A->bhalf[i] = 0;
+        A->nlp[0] = A->nlp[1] = 0;
     }
     A->age = A->ntime = 0;
     A->vph = A->wph2 = A->sph = 0;
@@ -394,6 +399,7 @@ static void px_add_block(px_add_blk_t *B, px_add_t *A, uint32_t voice, uint32_t 
 
     /* the noise bands: SVF coefficients at the playback ratio, level from the table */
     B->nband = nois > 0 ? V->nband : 0;
+    B->lp_k = V->lp_k;
     if (!A->bvalid || A->voice != (uint8_t)voice || A->zone != (uint8_t)zone ||
         A->band_ratio != (uint32_t)ratio_q16) {
         for (b = 0; b < V->nband; b++) {
@@ -472,9 +478,28 @@ static void px_add_run(const px_add_blk_t *B, px_add_t *A, int32_t *y, int32_t *
                     break;
                 }
         }
+        if (B->lp_k)
+            step = 1u;                                   /* the filter runs on every sample */
         for (i = 0; i < n; i += step)
             x[i] = (int32_t)(px_rand(&A->rng) >> 11) - (1 << 20);   /* Q20, +-1 */
     }
+    if (B->nband && B->lp_k) {                           /* each band's skirt reaches Nyquist */
+        int32_t a0 = A->nlp[0], a1 = A->nlp[1];
+        uint32_t k = B->lp_k;
+        for (i = 0; i < n; i++) {
+            a0 += (int32_t)px_m(k, x[i] - a0, 16);
+            a1 += (int32_t)px_m(k, a0 - a1, 16);
+            x[i] = a1;
+        }
+        A->nlp[0] = a0;
+        A->nlp[1] = a1;
+    }
+    if (B->exc)                                          /* the onsets' white, coloured like the breath */
+        for (i = 0; i < n; i++)
+            ax[i] = (int32_t)(((int64_t)x[i] * B->exc) >> 20);
+    else
+        for (i = 0; i < n; i++)
+            ax[i] = 0;
     for (a = 0; a < B->npart; a++) {
         uint32_t p = B->idx[a], po = B->poff[a], ph = A->ph[p] + po, inc = (uint32_t)B->inc[a];
         int32_t amp = B->amp0[a], st = B->ramp[a];
@@ -526,10 +551,4 @@ static void px_add_run(const px_add_blk_t *B, px_add_t *A, int32_t *y, int32_t *
         A->svf[b][0] = s1;
         A->svf[b][1] = s2;
     }
-    if (B->exc)
-        for (i = 0; i < n; i++)
-            ax[i] = (int32_t)(((int64_t)x[i] * B->exc) >> 20);
-    else
-        for (i = 0; i < n; i++)
-            ax[i] = 0;
 }
