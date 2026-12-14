@@ -394,7 +394,7 @@ static __attribute__((noinline)) void dx_cr78(dx_voice_t *v, uint32_t ln, const 
                     ms++;
                 x0 = (int32_t)T->knot[ms];
                 df = (int32_t)T->knot[ms + 1u] - x0;
-                fr = ((frame - x0) * 4096) / (df ? df : 1);
+                fr = frame < x0 ? 0 : ((frame - x0) * 4096) / (df ? df : 1);   /* (before knot 0: silent) */
                 for (m = 0; m < T->nmodes; m++) {
                     uint32_t b = m * nk2;
                     int32_t c0 = ms ? T->mcos[b + ms - 1u] : 0, c1 = ms + 2u < nk ? T->mcos[b + ms] : 0;
@@ -424,7 +424,7 @@ static __attribute__((noinline)) void dx_cr78(dx_voice_t *v, uint32_t ln, const 
                         ns++;
                     x0 = (int32_t)T->kn[ns];
                     df = (int32_t)T->kn[ns + 1u] - x0;
-                    fr = ((frame - x0) * 4096) / (df ? df : 1);
+                    fr = frame < x0 ? 0 : ((frame - x0) * 4096) / (df ? df : 1);
                     e0 = ns ? T->nlev[ns - 1u] : 0;
                     e1 = ns + 2u < nkn ? T->nlev[ns] : 0;
                     sig += (int32_t)(((int64_t)x * (((e0 + (((e1 - e0) * fr) >> 12)) * T->amp_q12) >> 12)) >> 15);

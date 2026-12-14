@@ -535,6 +535,34 @@ int main(int argc, char **argv)
             pass(b);
     }
 
+    /* MODEL CR78: each lane is silent before its curves' first knot (drums.py interpolates [0, *amps, 0], so a
+     * curve is 0 up to knots[0]); a hit that starts on its first knot's value clicks */
+    {
+        static int32_t y[4u * CTL];
+        uint32_t l, j, worst_l = 0;
+        int32_t worst = 0;
+        char b[96];
+        for (l = 0; l < 8u; l++) {
+            const syn_cr78_t *T = &SYN_CR78[l];
+            uint32_t k0 = 0xFFFFu;
+            if (T->nknot && T->knot[0] < k0)
+                k0 = T->knot[0];
+            if (T->nknotn && T->kn[0] < k0)
+                k0 = T->kn[0];
+            cr_render(l, 0, 4u, y, 0);
+            for (j = 0; j + 1u < k0 && j < 4u * CTL; j++)  /* (one frame early: the half-rate step) */
+                if (abs(y[j]) > worst) {
+                    worst = abs(y[j]);
+                    worst_l = l;
+                }
+        }
+        snprintf(b, sizeof b, "CR78 lanes silent before their first knot (loudest %d, lane %u)", worst, worst_l + 1u);
+        if (worst > 64)
+            fail(b);
+        else
+            pass(b);
+    }
+
     /* CR78: the kick's fundamental (its 58 Hz mode), and the cowbell's strongest spectral peak against its
      * strongest table mode, each within 3 % */
     {
