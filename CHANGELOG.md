@@ -98,8 +98,9 @@ Splash and ABOUT show `v6.0`.
 
 ### Browser emulator
 
-- **Knob slider.** Press a knob for a slider with its value and range; place the thumb to set the value. The
-  SONG knobs stop at the song's ends. Held keys glide across the keybed.
+- **Keys glide.** Hold the pointer down and slide it across the keybed to play the keys it passes.
+- **Import takes a project file.** Import read only full backups and refused the file Export project writes. A
+  project file, from the emulator or the web editor, now replaces the live music; a backup imports as before.
 - **The song plays on.** The browser build now moves to a list's next entry and the next section.
 
 ## 5.0
