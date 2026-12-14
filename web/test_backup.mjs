@@ -34,11 +34,11 @@ const athrows = async (f) => { try { await f(); return false; } catch { return t
 
 const rnd = (n, seed) => Uint8Array.from({ length: n }, (_, i) => (i * 131 + seed * 17 + (i >> 3)) & 255);
 ok(bkR32(bkU32(0xdeadbeef)) === 0xdeadbeef && bkCrc(new TextEncoder().encode("123456789")) === 0xcbf43926, "backup: numbers and CRC-32");
-ok(BACKUP_MODULE_VERSION === 4.0 && firmwareMismatch({ firmware: "ARAMINTA v3.6" }, "ARAMINTA v3.6") === null &&
+ok(BACKUP_MODULE_VERSION === 4.1 && firmwareMismatch({ firmware: "ARAMINTA v3.6" }, "ARAMINTA v3.6") === null &&
    firmwareMismatch({ firmware: "ARAMINTA v3.5" }, "ARAMINTA v3.6")?.from === "ARAMINTA v3.5" &&
    firmwareMismatch({}, "ARAMINTA v3.6") === null,
    "backup: module version and firmware mismatch check");
-ok(html.includes('import("./fm1backup.js?v=4.0")') && html.includes("m.BACKUP_MODULE_VERSION !== BACKUP_MODULE_VERSION") &&
+ok(html.includes('import("./fm1backup.js?v=4.1")') && html.includes("m.BACKUP_MODULE_VERSION !== BACKUP_MODULE_VERSION") &&
    html.includes("if (backupReloadOnce()) { location.reload();"),
    "backup: the editor checks the module version and reloads a stale page once");
 const b = rnd(1000, 1);
@@ -84,7 +84,8 @@ ok(readBackup(JSON.stringify(file)).objects[2].bytes.every((v, i) => v === objs[
 const ids14 = BACKUP_IDS.filter((id) => id < 40);   // the previous firmware, before the sequence banks
 const ids17 = [...ids14, 32, 33, 34];               // 4.9 and older also list the retired wavetable slots
 {   /* a device on 4.9 still lists the retired wavetable slots 32..34: capture takes only the 14 current objects */
-  const legacy = device([...objs, [32, rnd(10, 90)], [33, rnd(10, 91)], [34, rnd(10, 92)]], { ids: ids17 });
+  /* (a slot holding an uploaded wavetable lists at its full size, 80 KiB, past any current object's) */
+  const legacy = device([...objs, [32, rnd(81920, 90)], [33, rnd(10, 91)], [34, rnd(10, 92)]], { ids: ids17 });
   const got = [];
   const lf = await captureBackup(async ([cmd, a]) => { if (cmd === BACKUP_CMD.GET) got.push(a[0]); return legacy.request([cmd, a]); }, "4.9");
   ok(lf.objects.length === ids14.length && !got.some((id) => id >= 32) &&

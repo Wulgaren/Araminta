@@ -4,7 +4,7 @@
 import { convertProject, needsConversion } from "./projconv.js";
 // editor.html's cache-busted import checks this: a module still in the browser's module map from before a
 // deploy must not bypass the converters below. Bump it with any change to what this module accepts.
-export const BACKUP_MODULE_VERSION = 4.0;
+export const BACKUP_MODULE_VERSION = 4.1;
 // 8: the FM6 patch bank of 1.0..1.0.2 (listed empty since 1.0.3: a restore of an older archive's bank moves its patches
 // into the user presets restored before it); 9: the user presets' FM6 patches (1.0.3);
 // 10..13: user-preset banks 2..5 (F5000..F7000 + gap). 32..34 were the retired wavetable slots.
@@ -18,7 +18,7 @@ const BACKUP_IDS_V4 = BACKUP_IDS_V5.filter((id) => id < 10);  // before banks 2.
 const BACKUP_IDS_V3 = BACKUP_IDS_V4;                                   // alias: 10 objects
 const BACKUP_IDS_V2 = BACKUP_IDS_V4.filter((id) => id !== 9);           // 1.0..1.0.2, and their archives
 const BACKUP_IDS_V1 = BACKUP_IDS_V2.filter((id) => id !== 8);           // firmware before FM6, and its archives
-/* 4.9 and older still LIST the retired wavetable slots; capture drops them, their archives carry only 0..13 */
+/* 5.0 and older still LIST the retired wavetable slots; bkManifest drops them, their archives carry only 0..13 */
 const BACKUP_IDS_LEGACY = [...BACKUP_IDS_V5, 32, 33, 34];
 const idsOf = (n) => [BACKUP_IDS_LEGACY, BACKUP_IDS, BACKUP_IDS_V6, BACKUP_IDS_V5, BACKUP_IDS_V4, BACKUP_IDS_V2, BACKUP_IDS_V1]
   .find((ids) => ids.length === n) || null;
@@ -66,17 +66,20 @@ export function bkCrc(bytes) {
 function bkCheck(rc) {
   if (rc) throw new Error(({ 1: "Invalid archive object", 2: "Archive data failed validation", 3: "Stop playback first", 4: "Flash write failed", 5: "Start a fresh backup" })[rc] || `Archive error ${rc}`);
 }
+/* The device's LIST reply as {id, size, crc}. A device on 5.0 or older also lists the retired wavetable slots
+   (32..34), up to 80 KiB each: they are left out here, before the size check, and never fetched. */
 export function bkManifest(a) {
   if (a[0] !== 1) throw new Error("Unsupported archive protocol");
   bkCheck(a[1]);
   const ids = idsOf(a[2]);
   if (!ids || a.length !== 3 + a[2] * 11) throw new Error("Incomplete archive manifest");
-  return ids.map((id, i) => {
+  return ids.flatMap((id, i) => {
     const p = 3 + i * 11;
     if (a[p] !== id) throw new Error("Unexpected archive object");
+    if (id >= 32 && id <= 34) return [];
     const size = bkR32(a, p + 1), crc = bkR32(a, p + 6);
     if (size > BK_OBJ_MAX || (!size && crc)) throw new Error("Archive object too large");
-    return { id, size, crc };
+    return [{ id, size, crc }];
   });
 }
 const bkBase64 = (bytes) => { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); };
@@ -153,9 +156,7 @@ export function firmwareMismatch(archive, firmware) {
   return from && to && from !== to ? { from, to } : null;
 }
 export async function captureBackup(request, firmware, onProgress = () => {}) {
-  /* A device on 4.9 or older also lists the retired wavetable slots (32..34): skip them, never GET them. */
-  const manifest = bkManifest(await request([BACKUP_CMD.LIST, []], { timeout: 3000, retries: 0 }))
-    .filter((o) => !(o.id >= 32 && o.id <= 34));
+  const manifest = bkManifest(await request([BACKUP_CMD.LIST, []], { timeout: 3000, retries: 0 }));
   const objects = [], total = manifest.reduce((n, o) => n + o.size, 0); let done = 0;
   for (const o of manifest) {
     const bytes = await fetchObject(request, o, (n) => { done += n; onProgress(done, total); });
