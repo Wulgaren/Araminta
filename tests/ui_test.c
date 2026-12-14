@@ -186,7 +186,6 @@ static void ui_power_on(void)
     memset(&favorites, 0, sizeof favorites);
     memset(&undo, 0, sizeof undo);
     fop_op = fop_stg = 0;                         /* (FM6's operator pages: OP 1, stage 1, as at power-on) */
-    memset(step_from, 0, sizeof step_from);                /* (the header's slot letter: none) */
     memset(proj_slot, 0, sizeof proj_slot);
     proj_slot_used = 0;                                  /* no slot holds a project yet */
     memset(up_bank, 0, sizeof up_bank);
@@ -7604,56 +7603,6 @@ static int test_head_metronome(void)
     return bad;
 }
 
-/* the header's slot letter (ui_draw.c head_slot): the PROJECT slot of the selected track's pattern; "A*" edited since;
- * none at power-on; a message hides it */
-static uint32_t head_ink_cols(int32_t x0, int32_t x1)  /* header columns x0..x1 with anything not BG */
-{
-    uint32_t n = 0;
-    for (int32_t x = x0; x <= x1; x++)
-        for (int32_t y = 2; y < 22; y++)
-            if (swap16(host_screen[(uint32_t)y * 240u + (uint32_t)x]) != T_BG) { n++; break; }
-    return n;
-}
-static int head_is(const char *s)
-{
-    char b[3];
-    int on = head_slot(b);
-    return s ? on && b[0] == s[0] && b[1] == s[1] : !on;
-}
-static int test_head_slot(void)
-{
-    int bad = 0, ok;
-    ui_power_on();
-    frames(50);
-    ok = head_is(0) && !head_ink_cols(23, 32);
-    project_save(1); ui.msg_t = 0; frames(50);
-    ok &= head_is("B") && head_ink_cols(23, 32) > 4;
-    bad += check("header: no letter at power-on; \"1 B\" after PROJECT SAVE to B", ok);
-    step_set_note(&trk[0].step[0], 0, 70); trk[0].step[0].n = 1; frames(50);
-    ok = head_is("B*");
-    song.sel = 1; ok &= head_is("B");
-    song.sel = 0;
-    bad += check("header: an edit since marks it (\"B*\"), on that track only", ok);
-    project_load(1);
-    ok = head_is("B");
-    project_save(0);
-    ok &= head_is("A");
-    {
-        int16_t len = trk[0].p[P_SLEN];
-        trk[0].p[P_SLEN] = (int16_t)(len == 7 ? 8 : 7); ok &= head_is("A*");
-        trk[0].p[P_SLEN] = len; ok &= head_is("A");
-    }
-    motion_set_enabled(&trk[0], 1); motion_set_event(&trk[0], 3, P_REV, 90); ok &= head_is("A*");
-    motion_clear(&trk[0]); motion_set_enabled(&trk[0], 0);
-    bad += check("header: a load of B \"B\", a save to A \"A\"; LEN and automation edits mark it, undone clear it",
-                 ok && head_is("A"));
-    ui_message("SAVED"); frames(20);
-    ok = !head_ink_cols(23, 32);
-    ui.msg_t = 0; frames(50);
-    bad += check("header: a message hides the slot", ok && head_is("A"));
-    return bad;
-}
-
 /* FM6's operator pages (EDIT > OPERATOR, OP ENV: ui_fm6op.c, Discussion #76): in an FM6 track's EDIT cycle only;
  * KNOB 1 the operator (shared by the two pages), KNOB 2..4 the track's patch: FREQ (MODE+COARSE: ratio then fixed Hz),
  * FINE, LEVEL, ENV rates/levels; SLOT OWN; the sound follows (a modulator's LEVEL brightens, a carrier's lowers it,
@@ -9740,7 +9689,6 @@ int main(void)
     bad += test_menu_tabs();
     bad += test_menu_project_rows();
     bad += test_information();
-    bad += test_head_slot();
     bad += test_product_ux();
     bad += test_page_cycles();
     bad += test_mono_screens();
