@@ -34,7 +34,6 @@ export async function replay(wasmBytes, rec, onQuantum) {
       if (e.type === "buttons") ex.web_buttons(e.mask >>> 0);
       else if (e.type === "keys") ex.web_keys(e.mask >>> 0);
       else if (e.type === "enc") ex.web_enc(e.role, e.n | 0);
-      else if (e.type === "encabs") ex.web_knob_abs(e.k | 0, e.pos | 0);
       else if (e.type === "master") ex.web_master(e.value | 0);
       else if (e.type === "midi") ex.web_midi(e.data[0] | 0, e.data[1] | 0, e.data[2] | 0);
     }
@@ -89,7 +88,6 @@ function readQuanta(b64) {
 function eventLabel(e) {
   if (e.type === "buttons" || e.type === "keys") return `${e.type} mask=${e.mask}`;
   if (e.type === "enc") return `enc role=${e.role} n=${e.n}`;
-  if (e.type === "encabs") return `encabs k=${e.k} pos=${e.pos}`;
   if (e.type === "master") return `master ${e.value}`;
   if (e.type === "midi") return `midi [${e.data.join(",")}]`;
   if (e.type === "mark") return `mark ${JSON.stringify(e.note)}`;

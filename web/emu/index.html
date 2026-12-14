@@ -27,21 +27,6 @@ a { color: inherit; }
 .device canvas { position: absolute; image-rendering: crisp-edges; image-rendering: pixelated; background: #000; }
 .hit { position: absolute; touch-action: none; cursor: pointer; -webkit-tap-highlight-color: transparent; border-radius: 10px; }
 .hit.knob { cursor: ew-resize; border-radius: 50%; }
-/* the knob's slider: under the knob, or centred in a phone's screen; a press elsewhere closes it */
-#knobslider { position: fixed; z-index: 30; display: none; box-sizing: border-box; width: min(340px, 88vw);
-              padding: 9px 14px 12px; border-radius: 14px; background: rgba(20, 20, 22, .97);
-              border: 1px solid var(--edge); box-shadow: 0 12px 36px rgba(0, 0, 0, .55);
-              touch-action: none; user-select: none; -webkit-user-select: none; }
-#knobslider.open { display: block; }
-#knobslider .sbub { min-height: 19px; margin-bottom: 6px; text-align: center; font-weight: 600;
-                    color: var(--lit); font-variant-numeric: tabular-nums;
-                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#knobslider .srow { display: flex; align-items: center; gap: 10px; }
-#knobslider .send { font-size: 11px; color: var(--label); opacity: .65; font-variant-numeric: tabular-nums; }
-#knobslider .strack { position: relative; flex: 1; height: 30px; border-radius: 15px; background: var(--tray);
-                      border: 1px solid var(--edge); cursor: pointer; }
-#knobslider .sthumb { position: absolute; top: 4px; width: 12px; height: 22px; margin-left: -6px; border-radius: 6px;
-                      background: var(--lit); box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); }
 .hit:focus-visible { outline: 2px solid var(--lit); outline-offset: 2px; }
 .face { transition: fill .05s; }
 .dim .face.btn { fill: #3a3934; }
@@ -386,7 +371,6 @@ function turn(k, n) {
     send({ type: "enc", role: k.role, n });
   }
   drawKnob(k);
-  if (slide && slide.k === k) sliderValue();
 }
 function bindKnob(k) {
   let drag = null, wheel = 0;
@@ -394,7 +378,6 @@ function bindKnob(k) {
     e.preventDefault();
     k.hit.setPointerCapture(e.pointerId);
     drag = { x: e.clientX, y: e.clientY, acc: 0, travel: 0 };
-    openSlider(k);
   });
   k.hit.addEventListener("pointermove", (e) => {
     if (!drag) return;
@@ -402,7 +385,6 @@ function bindKnob(k) {
     drag.x = e.clientX;
     drag.y = e.clientY;
     stepDrag(k, d, drag, k.role === "master" ? 24 : 12);
-    if (slide && slide.k === k && !slide.abs) setThumb(slide.thumb + d / (strack.clientWidth || 1));
   });
   const end = () => { drag = null; };
   k.hit.addEventListener("pointerup", end);
@@ -420,106 +402,10 @@ function bindKnob(k) {
     if (d) { turn(k, d); e.preventDefault(); e.stopPropagation(); }
   });
 }
-// ------------------------------------------------------------------ the knob's slider
-// A plain slider with the knob's value: under the knob on a desktop, centred on a phone. It opens on a knob
-// press and closes on a press anywhere else. Its width is the range, so reaching an end stops the steps.
-const knobSlider = document.createElement("div");
-knobSlider.id = "knobslider";
-knobSlider.innerHTML = '<div class="sbub"></div><div class="srow"><span class="send"></span>' +
-                       '<div class="strack"><div class="sthumb"></div></div><span class="send"></span></div>';
-document.body.appendChild(knobSlider);
-const sbub = knobSlider.querySelector(".sbub"), sendL = knobSlider.querySelectorAll(".send")[0],
-      sendR = knobSlider.querySelectorAll(".send")[1], strack = knobSlider.querySelector(".strack"),
-      sthumb = knobSlider.querySelector(".sthumb");
-let slide = null, cards = null;                            // cards: the page's four knob values, from the wasm
-
-function cardIndex(k) { return k.role - EN["KNOB 1"]; }
-function cardOf(k) {
-  if (k.role === "master")
-    return { text: "MASTER " + masterValue, min: "0", max: "1023", num: true, pos: masterValue * 1000 / 1023 };
-  const i = cardIndex(k);
-  return i >= 0 && i < 4 && cards ? cards[i] : null;
-}
-function setThumb(t) {
-  if (!slide) return;
-  slide.thumb = Math.max(0, Math.min(1, t));
-  sthumb.style.left = (slide.thumb * 100) + "%";
-}
-// the knob's text and, when the page gives it a numeric parameter, that parameter's ends and the thumb's place
-function sliderValue() {
-  if (!slide) return;
-  const c = cardOf(slide.k);
-  slide.abs = !!c && c.num;
-  if (slide.abs) {
-    setThumb(c.pos / 1000);
-    sendL.textContent = c.min;
-    sendR.textContent = c.max;
-  } else {
-    sendL.textContent = "";
-    sendR.textContent = "";
-  }
-  const t = c && c.text ? c.text : slide.k.name;
-  if (sbub.textContent !== t) sbub.textContent = t;
-}
-function placeSlider(k) {
-  const r = k.hit.getBoundingClientRect();
-  if (layout === "tall") {                                  // a phone: the middle of the screen
-    Object.assign(knobSlider.style, { left: "50%", top: "50%", transform: "translate(-50%, -50%)" });
-  } else {
-    const w = knobSlider.offsetWidth || 340;
-    const x = Math.max(w / 2 + 8, Math.min(innerWidth - w / 2 - 8, r.left + r.width / 2));
-    Object.assign(knobSlider.style, { left: x + "px", top: Math.min(innerHeight - 80, r.bottom + 10) + "px",
-                                      transform: "translateX(-50%)" });
-  }
-}
-function openSlider(k) {
-  slide = { k, thumb: 0.5, drag: null, abs: false };
-  knobSlider.classList.add("open");
-  placeSlider(k);
-  setThumb(0.5);
-  sliderValue();
-}
-function closeSlider() { slide = null; knobSlider.classList.remove("open"); }
-
-// a thumb's place is the value it names: the page knob jumps there (no knob acceleration), and an end stays put
-function seek(x) {
-  if (!slide) return;
-  const r = strack.getBoundingClientRect();
-  const w = r.width || 1;
-  const t = Math.max(0, Math.min(1, (x - r.left) / w));
-  if (slide.abs) {
-    const pos = Math.round(t * 1000);
-    setThumb(t);
-    if (slide.k.role === "master") {
-      masterValue = Math.round(pos * 1023 / 1000);
-      angle.MASTER = -135 + 270 * masterValue / 1023;
-      drawKnob(slide.k);
-      send({ type: "master", value: masterValue });
-    } else send({ type: "encabs", k: cardIndex(slide.k), pos });
-  } else {                                                   // no numeric parameter: the old relative drag
-    const d = (t - slide.thumb) * w;
-    setThumb(t);
-    stepDrag(slide.k, d, slide.drag, 3);
-  }
-}
-strack.addEventListener("pointerdown", (e) => {
-  if (!slide) return;
-  e.preventDefault();
-  strack.setPointerCapture(e.pointerId);
-  slide.drag = { x: 0, acc: 0, travel: 0 };
-  seek(e.clientX);
-});
-strack.addEventListener("pointermove", (e) => { if (slide && slide.drag) seek(e.clientX); });
-for (const t of ["pointerup", "pointercancel", "lostpointercapture"])
-  strack.addEventListener(t, () => { if (slide) slide.drag = null; });
-addEventListener("pointerdown", (e) => {                    // a press outside the knob or the slider closes it
-  if (slide && !knobSlider.contains(e.target) && !e.target.closest?.(".hit.knob")) closeSlider();
-}, true);
-addEventListener("resize", closeSlider);
 
 const tall = matchMedia("(orientation: portrait) and (max-width: 700px)");
 build(tall.matches ? "tall" : "wide");
-tall.addEventListener("change", () => { closeSlider(); build(tall.matches ? "tall" : "wide"); });
+tall.addEventListener("change", () => { build(tall.matches ? "tall" : "wide"); });
 document.fonts?.load("16px DotGothic16").then(() => build(layout), () => {});   // the labels' width: the hit areas
 
 // the computer keyboard, every key one control: F3..A#4 on the Z (white) and A (black) rows, B4..G5 on Q..O
@@ -824,8 +710,6 @@ async function switchOn() {
         else if (m.type === "frame") {
           if (m.fb) drawScreen(m.fb);
           if (m.leds) drawLights(lastLeds = m.leds, m.anim);
-          if (m.cards) cards = m.cards;
-          if (slide) sliderValue();
           if (m.load !== undefined) {                          // the share of real time running the device
             cpu.hidden = false;
             cpu.textContent = ` device: ${Math.round(m.load * 100)}% CPU`;
