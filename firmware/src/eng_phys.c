@@ -61,7 +61,7 @@ enum { PM_MODAL, PM_STRING, PM_MEMB, PM_SYMP, PM_BOW, PM_PIANO, PM_FLUTE, PM_SAX
 #define PHYS_POLY 3
 /* output: model 1.0 -> this (VOICE_FS scale), then a soft knee; per model (a strike of all the modes in
  * phase peaks high but is short). C4 at velocity 100 through the track, peak / rms over 0.1..0.9 s: VIOLA
- * 14056 / 1960, PIANO 17046 / 1886, FLUTE 16214 / 3519, SAX 16315 / 4848 (FLUTE / SAX scaled from the
+ * 10381 / 2689, PIANO 17046 / 1886, FLUTE 16214 / 3519, SAX 16315 / 4848 (FLUTE / SAX scaled from the
  * measured 22912 / 4972 and 23032 / 6844 of their earlier gains) */
 static const int32_t PHYS_GAIN[PM_COUNT] = {28000, 12000, 90000, 12000, 28000, 12000, 13800, 8500, 12000};
 
@@ -271,6 +271,8 @@ static void phys_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         px_bow_blk_t B;
         px_bow_block(&B, f0, strc, brit, damp, pos * 516, acc, p[P_E6] * 516, p[P_E7] * 516, m->envq15);
         px_bow_run(&B, &S->u.b, y, ax, n);
+        /* Lift the quiet part of a bow stroke before the knee. At full pressure the gain is unchanged. */
+        g += (32768 - m->envq15) * 4096 / (m->envq15 + 512);
         break;
     }
     case PM_PIANO:
@@ -323,7 +325,7 @@ static const preset_t PHYS_PRESETS[] = {
     {"HARP", {PM_SYMP, 8, 62, 74, 60, 90, 0, 0}, {0, 100, 127, 80}, 0, 0, FX(0, 20, 20, 60)},
     {"GLASS BOW", {PM_MODAL, 40, 70, 100, 20, 30, 110, 10}, {20, 80, 110, 95}, 0, 0, FX(0, 35, 25, 75)},
     /* BOWED: {MODEL, PRES, TONE, RING, POS, ACC, BODY, EXC}; a solo viola, rosin in the tone, slow in, long room */
-    {"VIOLA", {PM_BOW, 110, 120, 110, 70, 70, 85, 12}, {110, 115, 10, 87}, 0, 1, FX(0, 10, 10, 80)},
+    {"VIOLA", {PM_BOW, 100, 110, 110, 81, 60, 85, 6}, {110, 112, 2, 84}, 0, 1, FX(0, 10, 10, 80)},
     /* PLUCK into the track's DISTORT SOFT and a low-pass FILTER (a speaker cabinet): eng_drum.c CRUNCH_MODS */
     {"CRUNCH GTR", {PM_STRING, 40, 85, 80, 25, 100, 0, 0}, {0, 100, 127, 58}, 0, 0, FX(0, 10, 0, 0)},
     /* GUITAR: {MODEL, NOIS, TONE, RING, VIB, ACC, TYPE, EXC}; ACOUS, SINGLE and BASS on one model */
