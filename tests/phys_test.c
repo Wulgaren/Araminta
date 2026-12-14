@@ -429,6 +429,8 @@ static void torture(void)
     printf("phys_test: torture (all parameters and the pitch swept, retriggers, model switches, %u x 6 s): "
            "output peak %d %s\n", (uint32_t)PM_COUNT, peak_all, bad ? "FAIL" : "ok");
     fails += bad != 0;
+    for (f = 0; f < NVOICE; f++)                        /* its last eight notes still hold: the demos start silent */
+        trk[0].v[f].env = trk[0].v[f].stage = trk[0].v[f].active = 0;
 }
 
 /* ----------------------------------------------------------------- cost --- */
