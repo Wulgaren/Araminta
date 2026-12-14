@@ -941,8 +941,14 @@ static int test_actions(void)
     press(B_OCTUP);
     bad += check("confirmed: the punch-in lane is empty", pfx_lane[5] == 0u && msg_is("ALL AUTOMATION CLEARED"));
     frame();
-    key_down(white(10)); frame(); key_up(white(10)); frame();   /* B4: unused */
-    bad += check("CLEAR B4 does nothing", !ui.confirm && ui.lock == LAYER_CLR);
+    ui.msg_t = 0;
+    key_down(white(8)); frame(); key_up(white(8)); frame();     /* G4 SONG (top of the SONG col): default order */
+    bad += check("CLEAR G4 is SONG: nothing to clear on the default order",
+                 !ui.confirm && msg_is("NOTHING TO CLEAR"));
+    ui.msg_t = 0;
+    key_down(white(9)); frame(); key_up(white(9)); frame();     /* A4, B4: unused */
+    key_down(white(10)); frame(); key_up(white(10)); frame();
+    bad += check("CLEAR A4 and B4 do nothing", !ui.confirm && !msg_is("NOTHING TO CLEAR") && ui.lock == LAYER_CLR);
     press(B_HOME);
     bad += check("HOME leaves Clear", ui.home && !ui.lock);
     /* the dialogs and the menu */

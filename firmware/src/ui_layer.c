@@ -475,11 +475,11 @@ static uint32_t eqa_sig(void)
 enum {
     CL_PAT = 0, CL_SND, CL_MOT, CL_FX,                   /* F3 G3 A3 B3 */
     CL_ALLPAT = 4, CL_ALLSND, CL_ALLMOT, CL_FXALL,        /* C4 D4 E4 F4 */
-    CL_SONG = 9,                                          /* A4 */
+    CL_SONG = 8,                                          /* G4: the top of its column */
     CL_ALL_BLACK = 16, CL_ALL4_BLACK                      /* F#3 G#3 */
 };
 static const char *const CL_CELL[16] = {
-    "PAT", "SND", "MOT", "FX", "PATS", "SNDS", "MOTS", "FXS", "", "SONG", "", "", "", "", "", ""
+    "PAT", "SND", "MOT", "FX", "PATS", "SNDS", "MOTS", "FXS", "SONG", "", "", "", "", "", "", ""
 };
 static const char *const CL_BLACK_CELL[2] = {"ALL", "ALL4"};
 static void clear_key(uint32_t p);                       /* SAVE > CLEAR sticky map */
