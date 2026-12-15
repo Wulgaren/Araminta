@@ -160,7 +160,7 @@ static void tech_squash(const track_t *t)
     cv_rect(x0, cy, s, 1, T_LINE);
     cv_rect(x0 + s / 2, y0, 1, s, T_LINE);
     for (i = 0; i <= s; i++) {
-        int32_t x = (i - s / 2) * 65534 / s;
+        int32_t x = (i - s / 2) * 32767 / (s / 2);    /* same quotient; *65534/s makes JieLi load -3276700 = 0xFFCE0064 (build.py ROM check) */
         int32_t y = clamp(cy - clamp(tk_squash_y(x, g, og), -32767, 32767) * (s / 2) / 32767, y0, y0 + s);
         if (i)
             cv_line_t(x0 + i - 1, py, x0 + i, y, T_THEME, 2);
