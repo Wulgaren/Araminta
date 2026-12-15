@@ -168,7 +168,7 @@ static int dist_order_wire(void)
 {
     project_t a, c; project_store_t st;
     uint32_t i;
-    int bad = 0, ok;
+    int bad = check("the SEND bus's DIST MODE is wire byte 0 (proj_dmode)", FX_BUS_PID[0] == P_IDMODE), ok;
     memset(&a, 0, sizeof a);
     a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS; a.dist_sq = 1;
     memcpy(a.dx, DX_KIT_DEF, sizeof a.dx);

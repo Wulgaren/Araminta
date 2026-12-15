@@ -527,7 +527,6 @@ static void proj_lsync(project_t *q)
 static void proj_dmode(project_t *q)
 {
     uint32_t k;
-    _Static_assert(FX_BUS_PID[0] == P_IDMODE, "the SEND bus's DIST MODE is wire byte 0");
     if (q->dist_sq)
         return;
     for (k = 0; k < NTRK; k++)
