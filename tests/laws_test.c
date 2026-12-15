@@ -230,6 +230,8 @@ static void laws_light_mix(void)
     t->p[P_LRATE] = 48;
     for (s = 0; s < INS_N; s++)
         ins_send_set(t, s, 0);
+    t->p[P_IDMODE] = IDM_SOFT;                      /* (the mode these bounds were set on; SQUASH, the default, squares
+                                                     * a sine with steep continuous edges the click proxy scores) */
     t->p[P_ED_FX] = 12;
     t->p[P_IDMIX] = 24;
     t->p[P_IFMIX] = 24;

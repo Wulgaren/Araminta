@@ -560,7 +560,7 @@ int main(void)
             ok &= v && len == PB_HDR + PB_N * (1u + PB_BM) && v[0] == 'P' && v[1] == 'B' && v[2] == PB_FMT && v[3] == t2;
         }
         v = view(OBJ_PB0 + PB_META_O, &len);
-        ok &= v && len < 700u && v[3] == PB_META_O && !view(OBJ_PB0 + 5u, &len);     /* (an empty store: 80 bytes a track; five objects only) */
+        ok &= v && len < 700u && v[3] == PB_META_O && !view(OBJ_PB0 + 5u, &len);
         fill_mirror(1, 12);                                                              /* 12 steps in every sequence */
         ok &= pb_store_save(1, PB_ALLOBJ, ST_GEN_NONE) == 0;
         v = view(OBJ_PB0 + PB_NOBJ + 2u, &len);
@@ -939,6 +939,25 @@ int main(void)
         mix_block(mix, CTL);
         arr_poll();
         bad += check("song: a sequence switch that fails stops the song and says why", ok);
+    }
+
+    {   /* DIST MODE is SQUASH first since 6.1: a meta object without byte 4 bit 0 holds SOFT .. SQUASH at 0..5 */
+        static uint8_t w[ST_PAYLOAD_SECTOR];
+        uint32_t len = 0;
+        int32_t at;
+        reset();
+        note(0, 0, 40);
+        ok = motion_set_event(&trk[0], 3, P_IDMODE, IDM_FUZZ) == 0;
+        ok &= pb_store_save(1, PB_ALLOBJ, ST_GEN_NONE) == 0 && pb_store_load(1, ST_GEN_NONE) == 1;
+        at = motion_find(&trk[0], 3, P_IDMODE);
+        ok &= at >= 0 && motion.event[at].value == IDM_FUZZ;
+        ok &= view(OBJ_PB0 + PB_NOBJ + PB_META_O, &len) && (view_buf[4] & 1u);
+        memcpy(w, view_buf, len);
+        w[4] = 0;                                                    /* what firmware before 6.1 wrote */
+        ok &= st_save(OBJ_PB0 + PB_NOBJ + PB_META_O, w, len) == 0 && pb_store_load(1, ST_GEN_NONE) == 1;
+        at = motion_find(&trk[0], 3, P_IDMODE);
+        ok &= at >= 0 && motion.event[at].value == IDM_OTT;          /* FUZZ's 4 of before */
+        bad += check("sequence bank: DIST MODE automation of before maps to SQUASH first", ok);
     }
 
     printf(bad ? "patbank test FAILED\n" : "patbank test passed\n");

@@ -512,7 +512,7 @@ static void dm_render(uint32_t mode, int32_t drive)
     memset(&tt, 0, sizeof tt);
     memset(&st, 0, sizeof st);
     memset(&ott, 0, sizeof ott);
-    tt.p[P_IDMODE] = (int16_t)mode;
+    tt.p[P_IDMODE] = (int16_t)(IDM_SOFT + mode);       /* mode: 0..3 SOFT .. FUZZ */
     tt.p[P_DIST] = (int16_t)drive;
     tt.p[P_ED_FX] = 0;                                 /* TONE at its default: the drive-linked cutoff alone */
     for (i = 0; i < DM_N; i++)

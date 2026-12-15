@@ -396,6 +396,24 @@ int main(void)
         up_params(&got, v, def);
         bad += check("UP_PUT retains OTT DEPTH", ok && v[P_IDMODE] == IDM_OTT && v[P_DIST] == 127);
     }
+    {   /* DIST MODE is SQUASH first since 6.1: a record without UP_DSQ holds SOFT .. SQUASH at 0..5 */
+        up_rec_t o;
+        memset(&o, 0, sizeof o);
+        o.used = UP_USED; o.ver = UP_VER; o.engine = ENGI_ANALOG; o.np = P_COUNT;
+        memcpy(o.name, "DMODE", 5);
+        memset(def, 0, sizeof def);
+        up_set_value(&o, P_IDMODE, 4);                 /* FUZZ of before, OTT now */
+        up_params(&o, v, def);
+        ok = v[P_IDMODE] == IDM_OTT;
+        up_set_value(&o, P_IDMODE, 5);                 /* SQUASH of before */
+        up_params(&o, v, def);
+        ok &= v[P_IDMODE] == IDM_SQUASH;
+        up_mark_dsq(&o);
+        up_set_value(&o, P_IDMODE, IDM_FUZZ);
+        up_params(&o, v, def);
+        bad += check("user presets: DIST MODE of before maps to SQUASH first; a marked record loads as stored",
+                     ok && v[P_IDMODE] == IDM_FUZZ);
+    }
     {   /* Felucca 1.5 user preset (np 111, ver 4): INSERT at 96..100 as one biased byte each.
          * Must not decode index 96 as today's 2-byte P_IORD (that lives only at np > 111). */
         up_rec_t o;

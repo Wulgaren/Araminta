@@ -2235,8 +2235,10 @@ static inline uint32_t ins_bits_sh(int32_t a) { return 15u - (uint32_t)(clamp(a,
 
 /* per MODE: the drive gain (Q12, 4096 = 1x) and how far the drive-linked cutoff drops (a >> DK of
  * the drive). Each MODE keeps its own regime at DRIVE 127 instead of all squaring off together. */
-static const uint8_t INS_GSH[IDM_N] = {4, 0, 1, 3};       /* g = 4096 + (a * a * 3) >> GSH: 1.7 .. 12.8 x */
-static const uint8_t INS_DK[IDM_N] = {2, 4, 5, 4};        /* cutoff index 96 - (a >> DK) + TONE: SOFT darkest */
+static const uint8_t INS_GSH[IDM_N] = {[IDM_SOFT] = 4, [IDM_HARD] = 0, [IDM_FOLD] = 1, [IDM_FUZZ] = 3};   /* g = 4096 +
+                                                          * (a * a * 3) >> GSH: 1.7 .. 12.8 x */
+static const uint8_t INS_DK[IDM_N] = {[IDM_SOFT] = 2, [IDM_HARD] = 4, [IDM_FOLD] = 5, [IDM_FUZZ] = 4};   /* cutoff index
+                                                          * 96 - (a >> DK) + TONE: SOFT darkest */
 
 /* OTT (DIST MODE 4): three bands, each driven toward its own target level and capped at 80 / 180 / 251 x
  * (+38 / +45 / +48 dB). Below the target the upward ratio is 1:1, so a band normalizes (quiet detail,
@@ -2549,7 +2551,7 @@ static AUDIO_RAM __attribute__((noinline)) void ins_run_crush(ins_st_t *s, const
         s->w += clamp(tw - s->w, -SL_SLOPE, SL_SLOPE);
         if (!s->w && !tw) { b[i] = x; continue; }
         if (!s->cnt) {
-            s->hold = ins_shape(4u, clamp(x, -262144, 262143), sh, 4096u); /* crush quantize */
+            s->hold = ins_shape(IDM_N, clamp(x, -262144, 262143), sh, 4096u); /* crush quantize */
             s->cnt = (uint8_t)hold;
         }
         s->cnt--;
