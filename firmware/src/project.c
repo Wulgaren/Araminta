@@ -145,6 +145,11 @@
  * it, proj_lsync makes each synced track SYNC ON with RATE on its note value and drops that track's RATE events. The
  * magic and size stay; older firmware ignores the bit (and reads SYNC ON as 4BAR).
  *
+ * 6.1 (DIST MODE SQUASH first): header byte 67 bit 6 says P_IDMODE holds today's order (core.h IDM_*); without it,
+ * proj_dmode maps each track's DIST MODE, the SEND bus's and its automation from SOFT HARD FOLD FUZZ OTT SQUASH
+ * (core.h idm_legacy). A project of np <= 111 holds no DIST MODE (ins_migrate writes today's). The magic and size
+ * stay; older firmware ignores the bit.
+ *
  * Format 21 ("FUNL", 4.3; FUN21 in the docs) = FUN20 (4096 B, "FUNK", read only) grown to 4864 B. Bytes 0..4079 keep
  * FUN20's places (the 40 B of its 5-bit lane at 3944 stay 0); from 4080 the tail: the punch-in lane as 64 effect
  * masks (PROJ_LANE_OFF, any effects a step) and motion records 149..255 (PROJ_MOTION_TAIL_OFF), so a save keeps
@@ -239,7 +244,7 @@ typedef struct {
     uint8_t parts;                             /* NPART; 0: track 4 is the old GM drum part (see the top) */
     uint8_t phys;                              /* PROJ_PHYS: PHYS MODEL values as today; 1: MODEL 4 was DRUM;
                                                 * 0 (a reserved byte before 1.0): MODEL 2 was DUST */
-    uint8_t rsv;
+    uint8_t dist_sq;                           /* header bit 6: DIST MODE in today's order (else proj_dmode) */
     uint8_t fm6_vib;                           /* header bit 2: P_E5 is VIB (else pre-VIB VMOD, proj_fm6m) */
     uint8_t lfo_sync;                          /* header bit 3: LFO SYNC is ON / OFF (else 1.2's note value, proj_lsync) */
     proj_trk_t t[NTRK];
@@ -517,6 +522,24 @@ static void proj_lsync(project_t *q)
     proj_motion_edit(q, hit, P_LRATE);
 }
 
+/* A project from before 6.1 (header bit 6 clear) holds DIST MODE as SOFT HARD FOLD FUZZ OTT SQUASH: its tracks', the
+ * SEND bus's (FX_BUS_PID[0]) and its DIST MODE automation take today's order. Idempotent: a 6.1 project returns at once. */
+static void proj_dmode(project_t *q)
+{
+    uint32_t k;
+    _Static_assert(FX_BUS_PID[0] == P_IDMODE, "the SEND bus's DIST MODE is wire byte 0");
+    if (q->dist_sq)
+        return;
+    for (k = 0; k < NTRK; k++)
+        q->t[k].p[P_IDMODE] = idm_legacy(q->t[k].p[P_IDMODE]);
+    q->fx_bus[0] = (uint8_t)idm_legacy(q->fx_bus[0]);
+    for (k = 0; k < q->motion.count && k < MOTION_MAX; k++)
+        if (MOTION_ID(&q->motion.event[k]) == P_IDMODE)
+            q->motion.event[k].value = idm_legacy(q->motion.event[k].value);
+    q->dist_sq = 1;
+    q->sum = proj_sum(q);
+}
+
 /* d's sound = engine e's preset pi, as a preset load sets it (ui.c apply_preset_to): the E values, envelope,
  * ENV -> FILTER, voice mode and the preset's FX tuple, the rest of the sound back to its defaults; the track's own
  * (core.h param_kept: LEVEL PAN MUTE, ARP, SCL, LEN DIV SWING GATE, the SLICER) stays. The PHYS and DRUM presets
@@ -664,6 +687,7 @@ static int proj_import(project_t *q, const void *b, int n)
         return 0;
     proj_fm6m(q);
     proj_lsync(q);
+    proj_dmode(q);
     proj_perc(q);
     proj_retire(q);
     return 1;
@@ -777,12 +801,12 @@ static int proj_pack_st(project_store_t *out, const project_t *q, uint32_t st)
     memcpy(b + 8, q->g, PROJ_NG_WIRE * sizeof(int16_t));
     b[62] = q->sel; b[63] = q->parts; b[64] = q->phys; b[66] = P_COUNT;
     b[65] = (uint8_t)clamp(q->g[G_CRTYPE], 0, 4);       /* CHAIN tank TYPE/SIZE/DAMP (spare; not in wire g[]) */
-    b[67] = (uint8_t)(1u | (clamp(q->g[G_TTEMPO], 0, 1) << 7) | 2u | 4u | 8u | 16u | 32u);   /* bit 0: CHAIN tanks;
+    b[67] = (uint8_t)(1u | (clamp(q->g[G_TTEMPO], 0, 1) << 7) | 2u | 4u | 8u | 16u | 32u | 64u);   /* bit 0: CHAIN tanks;
                                                             * bit 1: OSC 2 (INT / MORPH / DRIFT); bit 2: VIB;
                                                             * bit 3: LFO SYNC ON / OFF; bit 4: written by a
                                                             * BEND-aware build (id 61 is a bend, not FM ATK);
                                                             * bit 5: the delay GRAIN globals at 4657;
-                                                            * bit 7: TAPE TEMPO */
+                                                            * bit 6: DIST MODE SQUASH first; bit 7: TAPE TEMPO */
     b[PROJ_CRV_OFF] = (uint8_t)clamp(q->g[G_CRSIZE], 0, 127);
     b[PROJ_CRV_OFF + 1u] = (uint8_t)clamp(q->g[G_CRDAMP], 0, 127);
     if (full) {                                         /* the tail exists only in FUN21 */
@@ -1043,6 +1067,7 @@ static int proj_unpack(project_t *q, const uint8_t *b, uint32_t st)
     memset(q, 0, sizeof *q); q->magic = PROJ_MAGIC; q->size = sizeof *q;
     q->fm6_vib = (uint8_t)(v19 && (b[67] & 4u) != 0);
     q->lfo_sync = (uint8_t)(v19 && (b[67] & 8u) != 0);
+    q->dist_sq = (uint8_t)(np <= 111u || (b[67] & 64u) != 0);   /* (np <= 111: ins_migrate writes today's) */
     memcpy(q->g, b + 8, PROJ_NG_WIRE * sizeof(int16_t));
     for (i = PROJ_NG_WIRE; i < G_COUNT; i++)
         q->g[i] = GP[i].def;
@@ -1425,6 +1450,7 @@ static void project_capture(project_t *p)
     p->phys = PROJ_PHYS;
     p->fm6_vib = 1;
     p->lfo_sync = 1;
+    p->dist_sq = 1;
     for (i = 0; i < NTRK; i++) {
         for (uint32_t j = 0; j < P_COUNT; j++) p->t[i].p[j] = motion_base_value(&trk[i], j);
         p->t[i].engine = trk[i].eng_req;
@@ -1613,6 +1639,7 @@ static int project_restore_runtime(const project_t *input)
     proj_phys(p);                                       /* .. before PHYS lost DUST and DRUM */
     proj_fm6m(p);                                       /* .. or a pre-VIB VMOD value */
     proj_lsync(p);                                      /* .. or 1.2's LFO SYNC note value */
+    proj_dmode(p);                                      /* .. or DIST MODE before SQUASH first */
     proj_perc(p);                                       /* .. or SAMPLE PERC tracks */
     proj_retire(p);                                     /* .. or SAMPLE / GRAIN / SLICE / DRUMS */
     transport_req = 2;

@@ -9280,7 +9280,7 @@ static int test_dist_graph(void)
     memcpy(a, host_screen + Y_LABEL * 240, sizeof a);
     for (i = 0; i < 4u; i++)                          /* SOFT HARD FOLD FUZZ OTT */
         turn(EN_K1, 1);
-    ok &= fx_bus_trk.p[P_IDMODE] == IDM_OTT && TSEL->p[P_IDMODE] == IDM_SOFT;
+    ok &= fx_bus_trk.p[P_IDMODE] == IDM_OTT && TSEL->p[P_IDMODE] == IDM_SQUASH;   /* (the track's default) */
     memcpy(b, host_screen + Y_LABEL * 240, sizeof b);
     ok &= memcmp(a, b, sizeof a) != 0;                /* the cards and the graph follow the bus */
     ins_send_set(TSEL, INS_DIST, 0);                  /* the same settings on the track: the same picture */

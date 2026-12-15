@@ -7,8 +7,8 @@
  *                  something in it), then those steps in order, each a mask byte (bit k < 7: byte k of the step's nine
  *                  packed bytes, patbank.c pb_pack_step, differs from the empty step's; bit 7: bytes 7 and 8 do) and the
  *                  bytes that differ. An empty sequence is 9 bytes.
- *   object 4       the meta object: the same 8-byte header (its 4 bytes after the kind are written 0 and ignored: a later
- *                  change fills them), the sequence each track plays (4), the 32 LENs, per sequence its automation record
+ *   object 4       the meta object: the same 8-byte header (byte 4 bit 0, PB_DSQ: DIST MODE records in today's order,
+ *                  SQUASH first, since 6.1; else SOFT .. SQUASH, core.h idm_legacy; the rest written 0 and ignored), the sequence each track plays (4), the 32 LENs, per sequence its automation record
  *                  count and ON (2 bytes), then the records of the sequences with some (3 bytes each, in order; the
  *                  playing sequence's too: at most PB_MO_MAX a sequence not playing, and what fits the object, more is
  *                  refused: pb_meta_ok).
@@ -20,6 +20,7 @@
  * of the two. The live store's record (the autosave) may be older than its bank: the bank's meta is its commit. */
 #if FELUCCA_FLASH
 #define PB_META_FIX (PB_HDR + NTRK + PB_NSEQ + 2u * PB_NSEQ)
+#define PB_DSQ 0x01u                             /* meta header byte 4: DIST MODE SQUASH first (see the top) */
 #define PB_REC_B 3u                              /* an automation record on flash: place (track << 6 | step), id, value (as the project record's) */
 /* The object's RAM is the project staging RAM (project.c proj_wire_u): a save, a load and the autosave already take turns with
  * it, and a backup noticing proj_wire_gen knows it was reused. It is not kept a buffer of its own: the pool is full */
@@ -105,6 +106,8 @@ static uint32_t pb_build(uint32_t o)
     if (o == PB_SONG_O)
         return arr_put(pb_wire);
     pb_head(o);
+    if (o == PB_META_O)
+        pb_wire[4] = PB_DSQ;
     if (o < NTRK) {
         for (k = 0; k < PB_N; k++)
             pos += pb_list_put(pb_wire + pos, o, k);
@@ -219,6 +222,12 @@ static void pb_store_drop(uint32_t s)
 /* store s -> the mirror, the playing sequences (steps, LEN, automation: the store's win over the loaded music's) and the song, after
  * the music was loaded; 0: no such store (the mirror holds just the loaded music, pb_reset_to_live).
  * gen: the generation the record that was loaded commits (its storage seq), or ST_GEN_NONE for the backup restore */
+/* a record of a meta object written before 6.1 (no PB_DSQ): its DIST MODE value in today's order */
+static void pb_ev_dmode(motion_event_t *e, uint32_t dsq)
+{
+    if (!dsq && MOTION_ID(e) == P_IDMODE)
+        e->value = idm_legacy(e->value);
+}
 static int pb_store_load(uint32_t s, uint32_t gen)
 {
     PB_WIRE_USE();
@@ -226,11 +235,13 @@ static int pb_store_load(uint32_t s, uint32_t gen)
     uint8_t cur[NTRK], len[PB_NSEQ], cnt[PB_NSEQ], on[PB_NSEQ];
     motion_store_t in;
     int nn;
+    uint32_t dsq;
     pb_reset_to_live();
     nn = pb_new_meta(s, gen);
     if (nn < 0)
         return 0;
     n = (uint32_t)nn;
+    dsq = pb_wire[4] & PB_DSQ;
     pos = PB_HDR;
     memcpy(cur, pb_wire + pos, NTRK); pos += NTRK;
     memcpy(len, pb_wire + pos, PB_NSEQ); pos += PB_NSEQ;
@@ -246,8 +257,10 @@ static int pb_store_load(uint32_t s, uint32_t gen)
             memset(&in, 0, sizeof in);
             in.count = cnt[q];
             in.on = on[q] ? (uint8_t)(1u << (q / PB_N)) : 0u;
-            for (k = 0; k < cnt[q]; k++, pos += PB_REC_B)
+            for (k = 0; k < cnt[q]; k++, pos += PB_REC_B) {
                 proj_mot_get(&in.event[k], pb_wire + pos);
+                pb_ev_dmode(&in.event[k], dsq);
+            }
             (void)motion_replace_track(&trk[q / PB_N], &in);
             continue;
         }
@@ -257,6 +270,7 @@ static int pb_store_load(uint32_t s, uint32_t gen)
         for (k = 0; k < cnt[q]; k++, pos += PB_REC_B) {
             motion_event_t ev;
             proj_mot_get(&ev, pb_wire + pos);
+            pb_ev_dmode(&ev, dsq);
             pb_ev_from(&pb_mo[q].ev[k], &ev);
         }
         pb_mo[q].count = cnt[q];

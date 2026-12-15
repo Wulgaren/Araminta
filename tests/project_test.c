@@ -162,6 +162,36 @@ static int ott_depth_wire(void)
     bad += check("older FUN21 projects retain OTT DEPTH and SOFT DRIVE", ok);
     return bad;
 }
+/* DIST MODE is SQUASH first since 6.1: a store without header bit 6 holds SOFT HARD FOLD FUZZ OTT SQUASH at 0..5, and its
+ * tracks, SEND bus knob and DIST MODE automation load in today's order */
+static int dist_order_wire(void)
+{
+    project_t a, c; project_store_t st;
+    uint32_t i;
+    int bad = 0, ok;
+    memset(&a, 0, sizeof a);
+    a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS; a.dist_sq = 1;
+    memcpy(a.dx, DX_KIT_DEF, sizeof a.dx);
+    for (i = 0; i < G_COUNT; i++)
+        a.g[i] = GP[i].def;
+    a.t[0].p[P_IDMODE] = IDM_SQUASH; a.t[1].p[P_IDMODE] = IDM_FUZZ; a.t[2].p[P_IDMODE] = IDM_OTT;
+    a.fx_bus[0] = IDM_HARD;
+    a.motion.count = 1;
+    a.motion.event[0].place = 1u << 6 | 5u; a.motion.event[0].param = P_IDMODE; a.motion.event[0].value = IDM_FOLD;
+    if (!proj_pack(&st, &a))
+        return check("pack DIST MODE project", 0);
+    ok = (st.raw[67] & 0x40u) && proj_import(&c, &st, sizeof st) && c.dist_sq &&
+         c.t[0].p[P_IDMODE] == IDM_SQUASH && c.t[1].p[P_IDMODE] == IDM_FUZZ && c.t[2].p[P_IDMODE] == IDM_OTT &&
+         c.fx_bus[0] == IDM_HARD && c.motion.count == 1 && c.motion.event[0].value == IDM_FOLD;
+    bad += check("FUN21 with bit 6: DIST MODE loads as stored", ok);
+    st.raw[67] &= (uint8_t)~0x40u;                     /* what firmware before 6.1 wrote */
+    store_hash(&st);
+    ok = proj_import(&c, &st, sizeof st) && c.dist_sq &&
+         c.t[0].p[P_IDMODE] == IDM_SOFT && c.t[1].p[P_IDMODE] == IDM_OTT && c.t[2].p[P_IDMODE] == IDM_SQUASH &&
+         c.fx_bus[0] == IDM_FOLD && c.motion.count == 1 && c.motion.event[0].value == IDM_FUZZ;
+    bad += check("FUN21 without bit 6: tracks, SEND bus and automation map SOFT .. SQUASH to today's order", ok);
+    return bad;
+}
 /* the delay's GRAIN globals (fx.c): FUN21's spare tail at PROJ_DGRAIN_OFF, marked by header bit 5 */
 static int delay_grain_wire(void)
 {
@@ -1018,7 +1048,7 @@ int main(void)
     static project_t q, q2, buf;
     uint32_t i, t;
     int bad = fx_motion_wire() + tape_wire() + osc2_migration() + sample_grain_sets() + delay_grain_wire() +
-              ott_depth_wire(), ok;
+              ott_depth_wire() + dist_order_wire(), ok;
 
     bad += check("layout: SLICER after DETUNE, then the matrix just before P_E0",
                  P_SLCR == P_DETUNE + 1 && P_SLDEPTH + 1 == P_M1SRC && P_M4AMT + 1 == P_FM1_ATK && P_FM4_LEVEL + 1 == P_CHRD && P_VOIC + 1 == P_LN0 &&
@@ -1033,7 +1063,7 @@ int main(void)
 
     /* today's format: a matrix slot set, WHEEL engine 7, a DRUM track with notes and hits: stored as is */
     memset(&q, 0, sizeof q);
-    q.magic = PROJ_MAGIC; q.size = sizeof q; q.sel = 1; q.parts = NPART; q.phys = PROJ_PHYS; q.fm6_vib = 1; q.lfo_sync = 1;
+    q.magic = PROJ_MAGIC; q.size = sizeof q; q.sel = 1; q.parts = NPART; q.phys = PROJ_PHYS; q.fm6_vib = 1; q.lfo_sync = 1; q.dist_sq = 1;
     memcpy(q.dx, DX_KIT_DEF, sizeof q.dx);
     for (t = 0; t < NTRK; t++) {
         q.t[t].engine = trk_def_engine(t);

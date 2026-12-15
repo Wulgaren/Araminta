@@ -97,7 +97,7 @@ enum {                          /* per-track parameters */
     /* insert chain (6 stages, reorderable; MIX 0 = bypass). Replaces 1.5's P_ITYPE..P_IMIX. Drive = P_DIST. */
     P_IORD,                                    /* low 10 bits: stage order 0..719 (fx.c). Bits 10..15:
                                                 * that stage is a send, not in the chain */
-    P_IDMODE, P_IDMIX,                         /* DIST: mode SOFT/HARD/FOLD/FUZZ, mix.
+    P_IDMODE, P_IDMIX,                         /* DIST: mode SQUASH/SOFT/../OTT, mix.
                                                 * Tone is P_ED_FX: 0 follows drive, else an offset */
     P_IFTYPE, P_IFCUT, P_IFRES, P_IFMIX,       /* FILTER: LP/HP/BP/COMB */
     P_ICBITS, P_ICRATE, P_ICLPF, P_ICMIX,      /* CRUSH */
@@ -138,7 +138,10 @@ static const uint8_t FX_BUS_PID[FX_BUS_N] = {
     P_IHRATE, P_IHDEP,
     P_SLCR, P_SLPAT, P_SLRATE
 };
-enum { IDM_SOFT, IDM_HARD, IDM_FOLD, IDM_FUZZ, IDM_OTT, IDM_SQUASH, IDM_N };
+/* DIST MODE, SQUASH first (the default) since 6.1. A store of before (project header bit 6, user preset UP_DSQ,
+ * sequence bank meta byte 4 bit 0 clear) holds SOFT HARD FOLD FUZZ OTT SQUASH at 0..5: idm_legacy maps such a value */
+enum { IDM_SQUASH, IDM_SOFT, IDM_HARD, IDM_FOLD, IDM_FUZZ, IDM_OTT, IDM_N };
+static inline int16_t idm_legacy(int16_t v) { return v >= 0 && v < IDM_N ? (int16_t)((v + 1) % IDM_N) : v; }
 enum { IFT_LP, IFT_HP, IFT_BP, IFT_COMB, IFT_N };
 
 enum {                          /* global parameters */
@@ -238,7 +241,7 @@ static void ins_migrate(int16_t *p, uint32_t np)
         return;
     if (ty >= 1 && ty <= 4) {
         int32_t base, off;
-        p[P_IDMODE] = (int16_t)(ty - 1);
+        p[P_IDMODE] = (int16_t)(IDM_SOFT + ty - 1);   /* 1.5's TYPE 1..4: SOFT .. FUZZ */
         p[P_DIST] = a;
         p[P_IDMIX] = mix;
         /* 1.5 INSERT: P_IB was the distortion's TONE (a cutoff). The chain's cutoff follows drive;
