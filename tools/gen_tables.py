@@ -95,8 +95,72 @@ def main(path):
     # soft clip curve for |x| in 0..2 (Q12 in, Q15 out): tanh
     L.append(cgen.c_array("TANH_Q15", "int16_t", [int(32767 * math.tanh(i / 256 * 2)) for i in range(257)], 12,
                           attr="HOT_DATA"))
+    L += v15_tables()
     L += fm6_tables()
     Path(path).write_text("\n".join(L) + "\n")
+
+
+def _v15_highshelf(f, dB):
+    t = math.tan(math.pi * f / 44118.0); G = 10 ** (dB / 20); A = math.sqrt(G); B = math.sqrt(A); sq = math.sqrt(2.0)
+    D = 1 + A * t * t + B * t * sq
+    return [A * (A + t * t + B * t * sq) / D, 2 * A * (t * t - A) / D, A * (A + t * t - B * t * sq) / D,
+            2 * (A * t * t - 1) / D, (1 + A * t * t - B * t * sq) / D]
+
+
+def _v15_lowshelf(f, dB):
+    t = math.tan(math.pi * f / 44118.0); G = 10 ** (dB / 20); A = math.sqrt(G); B = math.sqrt(A); sq = math.sqrt(2.0)
+    D = 1 + t * t / A + t * sq / B
+    return [(1 + A * t * t + B * t * sq) / D, 2 * (A * t * t - 1) / D, (1 + A * t * t - B * t * sq) / D,
+            2 * (t * t / A - 1) / D, (1 + t * t / A - t * sq / B) / D]
+
+
+def v15_tables():
+    L = ["/* stock FM-1 V15 DIST (fx.c ins_run_squash): log-domain shaper, fixed filters and tone tilt */"]
+    L.append(cgen.c_array("V15_LOG2_M", "int16_t",
+                          [int(round(math.log2(1 + i / 64.0) * 4096)) for i in range(65)], 16))
+    v15_e = [
+        3678, 5053, 6705, 8566, 10537, 12543, 14510, 16400, 18187, 19874, 21465, 22967, 24394, 25755, 27056, 28303,
+        29499, 30645, 31740, 32783, 33771, 34703, 35576, 36386, 37133, 37815, 38431, 38979, 39459, 39872, 40220, 40502,
+        40721, 40879, 40978, 41021, 41011, 40951, 40844, 40693, 40501, 40272, 40009, 39715, 39392, 39044, 38673, 38283,
+        37875, 37453, 37017, 36572, 36117, 35656, 35189, 34719, 34247, 33773, 33300, 32828, 32358, 31891, 31428, 30969,
+        30515, 30067, 29625, 29189, 28760, 28338, 27923, 27516, 27116, 26723, 26339, 25962, 25593, 25231, 24878, 24532,
+        24194, 23864, 23541, 23226, 22918, 22617, 22324, 22038, 21759, 21487, 21222, 20963, 20711, 20466, 20228, 19996,
+        19770]
+    assert len(v15_e) == 97
+    L.append(cgen.c_array("V15_E", "uint16_t", v15_e, 16))
+    sh = 27.28993797302246
+
+    def asinh_q(t):
+        return max(-32768, min(32767, int(round(math.asinh(sh * t) / 24.0 * 65536))))
+
+    L.append(cgen.c_array("V15_ASINH0", "int16_t", [asinh_q(i / 256.0) for i in range(257)], 16))
+    L.append(cgen.c_array("V15_ASINH1", "int16_t", [asinh_q(1 + i / 16.0) for i in range(49)], 16))
+    L.append(cgen.c_array("V15_ASINH2", "int16_t", [asinh_q(4 + i / 4.0) for i in range(49)], 16))
+    L.append(cgen.c_array("V15_TANH", "int16_t", [int(round(32767 * math.tanh(i / 32.0))) for i in range(257)], 16))
+    v15_g = []
+    for d in range(128):
+        gn = (d * 100 + 63) // 127
+        v15_g.append(int(round((0.1 + 0.199 * gn) * 4096)))
+    L.append(cgen.c_array("V15_G", "uint32_t", v15_g, 16))
+    v15_out = [
+        13312, 6067, 4695, 4695, 4103, 3766, 3545, 3387, 3387, 3268, 3175, 3100, 3100, 3037, 2984, 2938,
+        2899, 2899, 2864, 2833, 2805, 2780, 2780, 2758, 2737, 2718, 2718, 2701, 2684, 2670, 2656, 2656,
+        2643, 2630, 2619, 2608, 2608, 2598, 2589, 2580, 2580, 2571, 2563, 2555, 2548, 2548, 2541, 2534,
+        2528, 2521, 2521, 2515, 2510, 2504, 2499, 2499, 2494, 2489, 2484, 2484, 2480, 2475, 2471, 2467,
+        2467, 2463, 2459, 2456, 2452, 2452, 2448, 2445, 2442, 2442, 2439, 2435, 2432, 2429, 2429, 2427,
+        2424, 2421, 2418, 2418, 2416, 2413, 2411, 2408, 2408, 2406, 2404, 2401, 2401, 2399, 2397, 2395,
+        2393, 2393, 2391, 2389, 2387, 2385, 2385, 2383, 2381, 2380, 2380, 2378, 2376, 2375, 2373, 2373,
+        2371, 2370, 2368, 2367, 2367, 2365, 2364, 2362, 2362, 2361, 2359, 2358, 2356, 2356, 2355, 2354]
+    assert len(v15_out) == 128
+    L.append(cgen.c_array("V15_OUT", "uint16_t", v15_out, 16))
+    tone_hi, tone_lo = [], []
+    for tv in range(-64, 64):
+        db = tv * 3.0 / 16.0
+        tone_hi += [int(round(c * 65536)) for c in _v15_highshelf(1000.0, db)]
+        tone_lo += [int(round(c * 65536)) for c in _v15_lowshelf(100.0, -db)]
+    L.append(cgen.c_array("V15_TONE_HI", "int32_t", tone_hi, 8))
+    L.append(cgen.c_array("V15_TONE_LO", "int32_t", tone_lo, 8))
+    return L
 
 
 # FM6 (src/fm6_core.c, a C port of msfa, Apache-2.0): the tables msfa built with double math at start-up,

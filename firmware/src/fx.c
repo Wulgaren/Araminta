@@ -2010,11 +2010,21 @@ typedef struct {
 /* DIST MODE OTT beside the insert slots (not in every stage): track DIST, SEND snapshot, MASTER mono.
  * Three shared coefs (88 Hz, 88 Hz@FS/4, 2.5 kHz) + six integrator pairs; bands as env/g[3]. */
 typedef struct {
-    ott_coef_t c88, c88_4, c25;                       /* xa/xc, xb, ya/yb/yc */
-    ott_i_t xa, xb, xc, ya, yb, yc;
-    int32_t env[3], g[3], dc, lo_hold;                /* env Q25 of v^2, g Q16; lo_hold: xb's last FS/4 output */
-    uint16_t ef[3];                                   /* env's Q16 fraction: see ott_env_step */
-    uint8_t lo_ph, on;                                /* lo_ph 0..3: xb runs at 0 */
+    int32_t st[4][4];                   /* 4 biquads Direct Form I: x1,x2,y1,y2 */
+    int32_t lp[2][2];                   /* 2 one-poles: x1,y1 */
+} sq_st_t;
+typedef struct {
+    union {
+        struct {
+            ott_coef_t c88, c88_4, c25;                       /* xa/xc, xb, ya/yb/yc */
+            ott_i_t xa, xb, xc, ya, yb, yc;
+            int32_t env[3], g[3], dc, lo_hold;                /* env Q25 of v^2, g Q16; lo_hold: xb's last FS/4 output */
+            uint16_t ef[3];                                   /* env's Q16 fraction: see ott_env_step */
+            uint8_t lo_ph, on;                                /* lo_ph 0..3: xb runs at 0 */
+        };
+        sq_st_t sq;                                           /* DIST MODE SQUASH: OTT is idle then */
+    };
+    uint8_t owner;                                            /* 0 none, 1 OTT, 2 SQUASH */
 } ott_st_t;
 /* FILTER's COMB line and PHASR's all-pass pair: one stage runs each, so one copy per render context
  * (a track, or a MASTER channel) instead of in every stage slot. */
@@ -2343,12 +2353,109 @@ static AUDIO_RAM __attribute__((noinline)) void ins_run_ott(ott_st_t *o, ins_st_
     }
 }
 
+static inline int32_t mulq12(int32_t a, int32_t k) { return (a >> 12) * k + (((a & 0xFFF) * k) >> 12); }
+
+/* SQUASH (DIST MODE 5): the stock FM-1 V15 distortion, fixed point. Drive -> log-domain shaper (V15_E) ->
+ * BQ1 -> low shelf 1920 Hz (-18 dB) -> LP 6000 -> asinh soft clip -> tone shelves 1 kHz / 100 Hz ->
+ * LP 12000 -> tanh -> output trim. Tone (P_ED_FX) tilts +db high / -db low. */
+static const int32_t BQ1[5] = {65919, -129184, 63294, -129184, 63678};
+static const int32_t LS1920[5] = {53313, -94343, 42305, -89914, 34512};
+static const int32_t LP6000[3] = {20503, 20503, -24529};
+static const int32_t LP12000[3] = {35036, 35036, 4536};
+static inline int32_t v15_biq(const int32_t *c, int32_t *st, int32_t x)
+{
+    int64_t sum = (int64_t)x * c[0] + (int64_t)st[0] * c[1] + (int64_t)st[1] * c[2]
+                - (int64_t)st[2] * c[3] - (int64_t)st[3] * c[4];
+    int32_t y = (int32_t)((sum + 32768) >> 16);
+    st[1] = st[0]; st[0] = x; st[3] = st[2]; st[2] = y;
+    return y;
+}
+static inline int32_t v15_onep(const int32_t *c, int32_t *st, int32_t x)
+{
+    int64_t sum = (int64_t)x * c[0] + (int64_t)st[0] * c[1] - (int64_t)st[1] * c[2];
+    int32_t y = (int32_t)((sum + 32768) >> 16);
+    st[0] = x; st[1] = y;
+    return y;
+}
+static AUDIO_RAM __attribute__((noinline)) void ins_run_squash(ott_st_t *o, ins_st_t *s, const track_t *t, int32_t *b,
+                                                       uint32_t n, int32_t tw)
+{
+    uint32_t i, j;
+    int32_t drive = clamp(t->p[P_DIST], 0, 127);
+    int32_t tv = clamp(t->p[P_ED_FX], -64, 63) + 64;
+    int32_t G = (int32_t)V15_G[drive], outg = (int32_t)V15_OUT[drive];
+    int32_t hi[5], lo[5];
+    for (j = 0; j < 5u; j++) {
+        hi[j] = V15_TONE_HI[tv * 5 + (int32_t)j];
+        lo[j] = V15_TONE_LO[tv * 5 + (int32_t)j];
+    }
+    for (i = 0; i < n; i++) {
+        int32_t x = b[i], v, U, y, q, a, idx, frac, val;
+        const int16_t *tab;
+        int32_t sh, last, off;
+        s->w += clamp(tw - s->w, -SL_SLOPE, SL_SLOPE);
+        if (!s->w && !tw) { b[i] = x; continue; }
+        v = clamp(x, -230000, 230000);
+        U = v >> 1;
+        y = mulq12(U, G);
+        if (y == 0)
+            q = 0;
+        else {
+            uint32_t m, mi, mf;
+            int32_t e, lm, tq, u, ti, tf, E;
+            a = y < 0 ? -y : y;
+            e = 31 - __builtin_clz((uint32_t)a);
+            m = (uint32_t)a << (31 - e);
+            mi = (m >> 25) & 63u;
+            mf = (m >> 8) & 0x1FFFFu;
+            lm = V15_LOG2_M[mi] + (int32_t)((((int32_t)V15_LOG2_M[mi + 1u] - V15_LOG2_M[mi]) * (int32_t)mf) >> 17);
+            tq = (e - 16) * 4096 + lm;
+            u = tq + 16 * 4096;
+            if (u < 0) { ti = 0; tf = 0; }
+            else { ti = u >> 10; tf = u & 1023; }
+            if (ti >= 96) { ti = 96; tf = 0; }
+            E = V15_E[ti];
+            if (ti < 96) E += (int32_t)((((int32_t)V15_E[ti + 1] - E) * tf) >> 10);
+            q = y < 0 ? -mulq12(a, E) : mulq12(a, E);
+        }
+        q = v15_biq(BQ1, o->sq.st[0], q);
+        q = v15_biq(LS1920, o->sq.st[1], q);
+        q = v15_onep(LP6000, o->sq.lp[0], q);
+        a = q < 0 ? -q : q;
+        if (a > 16 * 65536 - 1) a = 16 * 65536 - 1;
+        if (a < 65536) { tab = V15_ASINH0; off = a; sh = 8; last = 256; }
+        else if (a < 262144) { tab = V15_ASINH1; off = a - 65536; sh = 12; last = 48; }
+        else { tab = V15_ASINH2; off = a - 262144; sh = 14; last = 48; }
+        idx = off >> sh;
+        frac = off & ((1 << sh) - 1);
+        if (idx >= last) val = tab[last];
+        else val = tab[idx] + (((tab[idx + 1] - tab[idx]) * frac) >> sh);
+        q = q < 0 ? -val : val;
+        q = v15_biq(hi, o->sq.st[2], q);
+        q = v15_biq(lo, o->sq.st[3], q);
+        q = v15_onep(LP12000, o->sq.lp[1], q);
+        a = q < 0 ? -q : q;
+        idx = a >> 8;
+        frac = a & 255;
+        if (idx >= 256) v = V15_TANH[256];
+        else v = V15_TANH[idx] + (((V15_TANH[idx + 1] - V15_TANH[idx]) * frac) >> 8);
+        if (q < 0) v = -v;
+        y = mulq12(v, outg);
+        y = clamp(y, -32767, 32767);
+        b[i] = pf_mix(x, y, s->w);
+    }
+}
+
 static AUDIO_RAM __attribute__((noinline)) void ins_run_dist(ins_st_t *s, ott_st_t *o, const track_t *t, int32_t *b,
                                                      uint32_t n, int32_t tw)
 {
     uint32_t i, mode = (uint32_t)clamp(t->p[P_IDMODE], 0, IDM_N - 1);
     int32_t a = t->p[P_DIST], g;
     if (mode == IDM_OTT) {
+        if (o->owner != 1u) {
+            o->owner = 1u;
+            o->on = 0;
+        }
         /* DEPTH 0 (DRIVE) is the insert off: no dynamics, no filter work. It used to run the LR4 crossover for
          * its allpass sum, which cost about 80 % of the insert for a phase shift. o->on = 0 re-arms the
          * coefficients and the zeroed state when DEPTH is raised again. */
@@ -2370,7 +2477,15 @@ static AUDIO_RAM __attribute__((noinline)) void ins_run_dist(ins_st_t *s, ott_st
         ins_run_ott(o, s, t, b, n, tw);
         return;
     }
-    o->on = 0;
+    if (mode == IDM_SQUASH) {
+        if (o->owner != 2u) {
+            memset(&o->sq, 0, sizeof o->sq);
+            o->owner = 2u;
+        }
+        ins_run_squash(o, s, t, b, n, tw);
+        return;
+    }
+    o->owner = 0;
     g = 4096 + ((a * a * 3) >> INS_GSH[mode]);
     /* cutoff follows drive (96 at 0, darker as drive rises); P_ED_FX (TONE) offsets it, 0 = as before */
     int32_t k = ins_lpk(clamp((96 - (a >> INS_DK[mode])) + t->p[P_ED_FX], 0, 127));
@@ -3480,10 +3595,10 @@ static __attribute__((noinline)) void master_insert_run(track_t *owner, uint32_t
     int32_t tw = ins_mixq(ins_mix_of(owner, st));
     if (!tw && !ins_master_st[0][st].w && !ins_master_st[1][st].w)
         return;
-    if (st == INS_DIST && src->p[P_IDMODE] == IDM_OTT) {
-        /* OTT is a band compressor: one detector and one gain per band for the whole mix, not one per
-         * channel. Run it once on the mono sum and add its difference to both, as the DLY / REV buses
-         * do, so the dry's stereo image stays and the stage costs one call, not two. */
+    if (st == INS_DIST && (src->p[P_IDMODE] == IDM_OTT || src->p[P_IDMODE] == IDM_SQUASH)) {
+        /* OTT and SQUASH are non-linear: one detector / shaper for the whole mix, not one per channel.
+         * Run it once on the mono sum and add its difference to both, as the DLY / REV buses do, so the
+         * dry's stereo image stays and the stage costs one call, not two. */
         for (i = 0; i < n; i++)
             master_mono[i] = (mix_l[i] + mix_r[i]) >> 1;
         ins_run_st(&ins_master_st[0][st], &ott_master, &ins_ctx[NTRK], src, master_mono, n, tw, st,
@@ -3493,7 +3608,7 @@ static __attribute__((noinline)) void master_insert_run(track_t *owner, uint32_t
             mix_l[i] += d;
             mix_r[i] += d;
         }
-        /* Mono path only advances the left fade. Keep the right in step so leaving OTT for another
+        /* Mono path only advances the left fade. Keep the right in step so leaving OTT / SQUASH for another
          * DIST mode does not briefly apply a right-only wet transition from a stale .w. */
         ins_master_st[1][st].w = ins_master_st[0][st].w;
         return;

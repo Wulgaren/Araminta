@@ -936,19 +936,12 @@ static struct {
     generation_t generation;
     motion_store_t motion_backup; /* one track only, swaps with the shared event pool on undo */
     uint32_t after;              /* track_sig right after the last load */
-    uint32_t from_h;             /* step_from_h[], step_from[] of the copy (the header's slot letter) */
-    uint8_t from;
     uint32_t t_ms;               /* time of the last load (the editor's SETs after it belong to it) */
     uint32_t lane[64];           /* UNDO_LANE: pfx_lane and pfx_ltgt (pfx.c) */
     uint8_t ltgt;
 } undo;                       /* (main loop only, but in .bss since FUN21: the pool's headroom took its 255 records) */
 static uint8_t undo_depth;       /* loads nest (an engine jump loads its first preset): the outer one counts;
                                   * felucca_init / project_load raise it to take no copy at all */
-/* the header's slot letter (ui_draw.c head_slot): the PROJECT slot each track's working pattern came from (the last
- * PROJECT load or save: 1..4 = A..D; 0 none: power-on, the editor's restore) and step_from_sig() of
- * it then: an edit since shows the letter with a mark */
-static uint8_t step_from[NTRK];
-static uint32_t step_from_h[NTRK];
 static uint8_t load_from;        /* a sound load (the outer one): the engine before it (load_end) */
 static uint8_t load_mo;          /* .. the track's motion paused while the sound changes: bit 0 set, bit 1 it was ON */
 
@@ -981,22 +974,6 @@ static uint32_t motion_sig(const track_t *t)     /* the track's motion only (the
         if ((motion.event[j].place >> 6) == k) h = fnv(h, &motion.event[j], sizeof motion.event[j]);
     return h ^ ((motion.on >> k) & 1u);
 }
-/* the track's pattern as a song plays it from a slot: the steps, LEN DIV SWING GATE, QUANTIZE, the automation (the
- * editable ones: while a song plays the header shows the section's slot instead) */
-static uint32_t step_from_sig(const track_t *t)
-{
-    int16_t q = t->p[P_SQNT];
-    uint32_t h = fnv(fnv(steps_sig(t), &t->p[P_SLEN], 4u * sizeof t->p[0]), &q, sizeof q);
-    return h ^ motion_sig(t);
-}
-static void step_from_set(uint32_t slot)             /* every track's sequence is slot's now (1..4), 0 none */
-{
-    for (uint32_t k = 0; k < NTRK; k++) {
-        step_from[k] = (uint8_t)slot;
-        step_from_h[k] = step_from_sig(&trk[k]);
-    }
-}
-
 /* load_begin, the copy taken: a steps load drops the track's motion (its steps go); a sound load pauses it (PLAY
  * OFF while the sound changes under it) and load_end keeps what still means the same (motion_sound_loaded) */
 static void load_motion_hold(track_t *t, uint32_t what)
@@ -1057,8 +1034,6 @@ static void undo_take(track_t *t, uint32_t what)
     memcpy(undo.fm6, fm6_patch[i], FP_SIZE);
     undo.fm6_slot = fm6_slot[i];
     dx_kit_pack(undo.dx, dx_kit, dx_lay, dx_mdl);
-    undo.from = step_from[i];
-    undo.from_h = step_from_h[i];
     motion_snapshot_track(t, &undo.motion_backup);
 }
 
@@ -1251,12 +1226,6 @@ static void undo_swap(void)
         generation_t gen = t->generation;
         t->generation = undo.generation;
         undo.generation = gen;
-        uint8_t pn = step_from[trk_index(t)];
-        uint32_t ps = step_from_h[trk_index(t)];
-        step_from[trk_index(t)] = undo.from;
-        step_from_h[trk_index(t)] = undo.from_h;
-        undo.from = pn;
-        undo.from_h = ps;
         for (i = P_SLEN; i <= P_SGATE; i++) {
             int16_t v = t->p[i];
             t->p[i] = undo.p[i];

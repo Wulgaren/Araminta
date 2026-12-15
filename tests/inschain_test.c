@@ -866,6 +866,138 @@ static void test_ott(void)
     }
 }
 
+#define SQ_N 16128u
+static int32_t sq_buf[SQ_N];
+static double sq_rms(void)
+{
+    double e = 0;
+    uint32_t i;
+    for (i = SQ_N / 2u; i < SQ_N; i++)
+        e += (double)sq_buf[i] * sq_buf[i];
+    return sqrt(e / (double)(SQ_N / 2u));
+}
+static double sq_render(int32_t drive, int32_t tone, uint32_t period)
+{
+    track_t tt;
+    ins_st_t st;
+    ott_st_t ott;
+    uint32_t i;
+    memset(&tt, 0, sizeof tt);
+    memset(&st, 0, sizeof st);
+    memset(&ott, 0, sizeof ott);
+    tt.p[P_IDMODE] = IDM_SQUASH;
+    tt.p[P_DIST] = (int16_t)drive;
+    tt.p[P_ED_FX] = (int16_t)tone;
+    for (i = 0; i < SQ_N; i++)
+        sq_buf[i] = (int32_t)(24000.0 * sin(2.0 * M_PI * (double)(i % period) / (double)period));
+    ins_run_dist(&st, &ott, &tt, sq_buf, SQ_N, 32768);
+    return sq_rms();
+}
+static double sq_harm(uint32_t period, uint32_t h)
+{
+    uint32_t i, n = SQ_N / 2u;
+    double c = 0, s = 0;
+    for (i = 0; i < n; i++) {
+        double ph = 2.0 * M_PI * (double)(((i + SQ_N / 2u) % period) * h) / (double)period;
+        double v = (double)sq_buf[SQ_N / 2u + i];
+        c += v * cos(ph);
+        s += v * sin(ph);
+    }
+    return 2.0 * sqrt(c * c + s * s) / (double)n;
+}
+static void test_squash(void)
+{
+    static const int32_t DR[4] = {0, 32, 64, 127};
+    double lo = 1e30, hi = 0, dc = 0, worst_pk = 0;
+    double h1_64, h2_64, h3_64, h5_64, h1_0, h3_0, h5_0, h1_127, h3_127, h5_127;
+    double hi_plus, hi_minus, lo_plus, lo_minus;
+    uint32_t k, i;
+    for (k = 0; k < 4u; k++) {
+        double s = 0, e = 0, pk = 0;
+        sq_render(DR[k], 0, 128);
+        for (i = SQ_N / 2u; i < SQ_N; i++) {
+            double v = (double)sq_buf[i], a = fabs(v);
+            s += v; e += v * v;
+            if (a > pk) pk = a;
+        }
+        s /= (double)(SQ_N / 2u);
+        e = sqrt(e / (double)(SQ_N / 2u));
+        dc = fabs(s) > dc ? fabs(s) : dc;
+        worst_pk = pk > worst_pk ? pk : worst_pk;
+        hi = e > hi ? e : hi;
+        lo = e < lo ? e : lo;
+        printf("inschain:   SQUASH DRIVE %3d RMS %.0f peak %.0f DC %.1f\n", DR[k], e, pk, s);
+    }
+    printf("inschain:   SQUASH RMS ratio max/min %.2f\n", hi / lo);
+    ck("SQUASH: bounded, no DC, drive levels in band (12k..22k, ratio < 1.6)",
+       worst_pk <= 32767.0 && dc < hi * 0.02 && lo > 12000.0 && hi < 22000.0 && hi / lo < 1.6);
+
+    sq_render(64, 0, 128);
+    h1_64 = sq_harm(128, 1); h2_64 = sq_harm(128, 2); h3_64 = sq_harm(128, 3); h5_64 = sq_harm(128, 5);
+    sq_render(0, 0, 128);
+    h1_0 = sq_harm(128, 1); h3_0 = sq_harm(128, 3); h5_0 = sq_harm(128, 5);
+    sq_render(127, 0, 128);
+    h1_127 = sq_harm(128, 1); h3_127 = sq_harm(128, 3); h5_127 = sq_harm(128, 5);
+    printf("inschain:   SQUASH harmonics d64 h2/h1 %.3f h3/h1 %.3f h5/h1 %.3f; d0 h3/h1 %.3f; d127 h3/h1 %.3f h5/h1 %.3f\n",
+           h2_64 / h1_64, h3_64 / h1_64, h5_64 / h1_64, h3_0 / h1_0, h3_127 / h1_127, h5_127 / h1_127);
+    ck("SQUASH DRIVE 64: odd harmonics dominate (h3 > 0.20, h5 > 0.08, even h2 < 0.05)",
+       h3_64 > 0.20 * h1_64 && h5_64 > 0.08 * h1_64 && h2_64 < 0.05 * h1_64);
+    ck("SQUASH DRIVE 0 is cleaner than DRIVE 64 (h3 lower and under 0.10)",
+       h3_0 < h3_64 && h3_0 < 0.10 * h1_0);
+    ck("SQUASH DRIVE 127 still has strong odd harmonics",
+       h3_127 > 0.20 * h1_127 && h5_127 > 0.08 * h1_127);
+
+    sq_render(64, 63, 12);
+    hi_plus = sq_rms();
+    sq_render(64, -63, 12);
+    hi_minus = sq_rms();
+    sq_render(64, -63, 448);
+    lo_minus = sq_rms();
+    sq_render(64, 63, 448);
+    lo_plus = sq_rms();
+    printf("inschain:   SQUASH tone high (+63/-63) %.0f/%.0f low (-63/+63) %.0f/%.0f\n",
+           hi_plus, hi_minus, lo_minus, lo_plus);
+    ck("SQUASH TONE tilts: +63 louder high, -63 louder low (> 1.25x)",
+       hi_plus > hi_minus * 1.25 && lo_minus > lo_plus * 1.25);
+
+    {
+        track_t tt;
+        ins_st_t st;
+        ott_st_t ott;
+        int32_t buf[8192];
+        int okm = 1;
+        memset(&tt, 0, sizeof tt);
+        memset(&st, 0, sizeof st);
+        memset(&ott, 0, sizeof ott);
+        tt.p[P_IDMODE] = IDM_SQUASH;
+        tt.p[P_DIST] = 127;
+        for (i = 0; i < 4096u; i++)
+            buf[i] = (int32_t)(24000.0 * sin(2.0 * M_PI * (double)(i % 128u) / 128.0));
+        ins_run_dist(&st, &ott, &tt, buf, 4096, 32768);
+        okm &= ott.owner == 2;
+        tt.p[P_IDMODE] = IDM_SOFT;
+        memset(buf, 0, sizeof buf);
+        ins_run_dist(&st, &ott, &tt, buf, 8192, 32768);
+        okm &= ott.owner == 0;
+        tt.p[P_IDMODE] = IDM_SQUASH;
+        memset(buf, 0, sizeof buf);
+        ins_run_dist(&st, &ott, &tt, buf, 4096, 32768);
+        okm &= ott.owner == 2;
+        for (i = 0; i < 4096u; i++)
+            if (buf[i] > 64 || buf[i] < -64)
+                okm = 0;
+        for (i = 0; i < 4u; i++)
+            for (k = 0; k < 4u; k++)
+                if (ott.sq.st[i][k] != 0)
+                    okm = 0;
+        for (i = 0; i < 2u; i++)
+            for (k = 0; k < 2u; k++)
+                if (ott.sq.lp[i][k] != 0)
+                    okm = 0;
+        ck("SQUASH: mode switch clears filter state; returning on silence stays bounded and DC-free", okm);
+    }
+}
+
 static void test_fx_reservations(void)
 {
     uint32_t sel;
@@ -1743,6 +1875,7 @@ int main(void)
 
     test_dist_modes();
     test_ott();
+    test_squash();
     test_fx_reservations();
     test_retired_delay_mix();
     test_fx_bank_switch();

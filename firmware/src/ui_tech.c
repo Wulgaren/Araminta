@@ -128,6 +128,58 @@ static void tech_ott(int32_t d)
     }
 }
 
+/* SQUASH (DIST MODE): V15 drive, asinh soft clip and final tanh, with the tone shelves' tilt */
+static int32_t tk_squash_y(int32_t x, int32_t g, int32_t og)
+{
+    int32_t u = mulq12(clamp(x, -32767, 32767) >> 1, g), a = u < 0 ? -u : u, off, idx, frac, sh, last, v, q;
+    const int16_t *tab;
+    if (a > 16 * 65536 - 1) a = 16 * 65536 - 1;
+    if (a < 65536) { tab = V15_ASINH0; off = a; sh = 8; last = 256; }
+    else if (a < 262144) { tab = V15_ASINH1; off = a - 65536; sh = 12; last = 48; }
+    else { tab = V15_ASINH2; off = a - 262144; sh = 14; last = 48; }
+    idx = off >> sh;
+    frac = off & ((1 << sh) - 1);
+    if (idx >= last) v = tab[last];
+    else v = tab[idx] + (((tab[idx + 1] - tab[idx]) * frac) >> sh);
+    if (u < 0) v = -v;
+    a = v < 0 ? -v : v;
+    idx = a >> 8;
+    frac = a & 255;
+    if (idx >= 256) q = V15_TANH[256];
+    else q = V15_TANH[idx] + (((V15_TANH[idx + 1] - V15_TANH[idx]) * frac) >> 8);
+    if (v < 0) q = -q;
+    return mulq12(q, og);
+}
+static void tech_squash(const track_t *t)
+{
+    int32_t d = clamp(*fx_target_ptr(t, P_DIST), 0, 127);
+    int32_t tone = clamp(*fx_target_ptr(t, P_ED_FX), -64, 63);
+    int32_t g = (int32_t)V15_G[d], og = (int32_t)V15_OUT[d];
+    int32_t i, py = 0, x0 = 22, y0 = TK_Y0, s = 100, cy = y0 + s / 2, en = tk_energy();
+    tk_axes(x0, y0, x0 + s, y0 + s);
+    cv_rect(x0, cy, s, 1, T_LINE);
+    cv_rect(x0 + s / 2, y0, 1, s, T_LINE);
+    for (i = 0; i <= s; i++) {
+        int32_t x = (i - s / 2) * 65534 / s;
+        int32_t y = clamp(cy - clamp(tk_squash_y(x, g, og), -32767, 32767) * (s / 2) / 32767, y0, y0 + s);
+        if (i)
+            cv_line_t(x0 + i - 1, py, x0 + i, y, T_THEME, 2);
+        py = y;
+    }
+    if (en > 2) {
+        int32_t xi = s / 2 + en * (s / 2) / 256;
+        tk_dot(x0 + xi, clamp(cy - clamp(tk_squash_y(en * 128, g, og), -32767, 32767) * (s / 2) / 32767,
+                              y0, y0 + s));
+    }
+    {   /* TONE: high shelf +db, low shelf -db */
+        int32_t fx = 140, fw = 82, top = y0 + 20, bot = y0 + s, mid = (top + bot) / 2;
+        int32_t db = tone * 3 / 16, yl = mid + db * (bot - top) / 24, yr = mid - db * (bot - top) / 24;
+        tk_axes(fx, top, fx + fw, bot);
+        cv_rect(fx, mid, fw, 1, T_RAISE);
+        cv_line_t(fx, clamp(yl, top, bot), fx + fw, clamp(yr, top, bot), T_THEME, 2);
+    }
+}
+
 /* FILTER insert: TYPE response across the panel, CUT under the peak, RES the Q */
 static void tech_filter(const track_t *t)
 {
@@ -368,8 +420,11 @@ static int graph_tech(const track_t *t, const page_t *pg)
     if (pg->fam != FAM_FX)
         return 0;
     if (str_eq(pg->title, "DISTORT")) {
-        if (clamp(*fx_target_ptr(t, P_IDMODE), 0, IDM_N - 1) == IDM_OTT)
+        int32_t md = clamp(*fx_target_ptr(t, P_IDMODE), 0, IDM_N - 1);
+        if (md == IDM_OTT)
             tech_ott(*fx_target_ptr(t, P_DIST));
+        else if (md == IDM_SQUASH)
+            tech_squash(t);
         else
             tech_dist(t);
         return 1;
