@@ -647,7 +647,7 @@ static void demo_write(const char *dir, const char *name, uint32_t secs, void (*
 
 /* a phrase per preset: (time in 1/8 s, note, length in 1/8 s, velocity); chords share a time.
  * PHRASE_DIV 2 means the row is on a 1/16 s grid (the additive phrases, so 0.4375 s is 7 steps). */
-#define NPHRASE 18
+#define NPHRASE 19
 static const uint8_t PHRASE[NPHRASE][24][4] = {
     {{0, 84, 6, 110}, {6, 91, 6, 80}, {12, 96, 6, 100}, {20, 88, 8, 70}, {28, 79, 10, 110}, {29, 86, 10, 90},
      {30, 91, 10, 90}, {44, 84, 12, 120}},                                                  /* BELL TREE */
@@ -696,6 +696,7 @@ static const uint8_t PHRASE[NPHRASE][24][4] = {
     {{0, 28, 3, 116}, {3, 28, 3, 84}, {6, 31, 3, 110}, {9, 33, 3, 108}, {12, 28, 6, 118}, {20, 26, 3, 116},
      {23, 26, 3, 84}, {26, 28, 3, 110}, {29, 31, 3, 108}, {32, 26, 8, 120}},
                                                                                             /* ELEC BASS */
+    {{0, 52, 6, 110}, {7, 54, 6, 100}, {14, 50, 6, 100}, {21, 52, 8, 120}}, /* ICY GUITAR */
 };
 static const uint8_t PHRASE_DIV[NPHRASE] = {[13] = 2, [14] = 2, [15] = 2};
 static void play_preset(uint32_t f, uint32_t pi)
@@ -783,6 +784,51 @@ static void demos(const char *dir)
     printf("phys_test: demos in %s: %u presets, %u models\n", dir, ENG_PHYS.npresets, (uint32_t)PM_COUNT);
 }
 
+/* the accepted Trem5b ICY GUITAR preset (PHYS_P_ICE) and its ICE_MODS after a preset load */
+static void icy_guitar_test(void)
+{
+    static const int16_t E[8] = {PM_STRING, 32, 69, 113, 32, 100, 0, 0};
+    static const uint8_t ENV[4] = {42, 60, 127, 84};
+    static const struct { const char *name; uint32_t id; int32_t want; } P[] = {
+        {"P_VOICE", P_VOICE, V_MONO}, {"P_GLIDE", P_GLIDE, 36}, {"P_SPRD", P_SPRD, 0},
+        {"P_REV", P_REV, 96}, {"P_ED_FX", P_ED_FX, -23}, {"P_DIST", P_DIST, 76},
+        {"P_IDMODE", P_IDMODE, IDM_HARD}, {"P_IDMIX", P_IDMIX, 78},
+        {"P_IFTYPE", P_IFTYPE, IFT_BP}, {"P_IFCUT", P_IFCUT, 59}, {"P_IFRES", P_IFRES, 24},
+        {"P_IFMIX", P_IFMIX, 14}, {"P_IORD", P_IORD, IORD_DEF}, {"P_CHOR", P_CHOR, FX_POS_DEF},
+        {"P_DLY", P_DLY, 0},
+    };
+    const preset_t *p = &ENG_PHYS.presets[PHYS_P_ICE];
+    track_t *t = &trk[0];
+    uint32_t i, bad = 0;
+    host_tracks_init();
+    host_preset(t, ENGI_PHYS, PHYS_P_ICE);
+    if (strcmp(p->name, "ICY GUITAR")) {
+        printf("phys_test: ICY GUITAR FAIL name %s (want ICY GUITAR)\n", p->name);
+        bad++;
+    }
+    if (t->preset != PHYS_P_ICE) {
+        printf("phys_test: ICY GUITAR FAIL preset %u (want %u)\n", t->preset, PHYS_P_ICE);
+        bad++;
+    }
+    for (i = 0; i < 8u; i++)
+        if (t->p[P_E0 + i] != E[i]) {
+            printf("phys_test: ICY GUITAR FAIL E%u %d (want %d)\n", i, t->p[P_E0 + i], E[i]);
+            bad++;
+        }
+    for (i = 0; i < 4u; i++)
+        if (t->p[P_ATK + i] != ENV[i]) {
+            printf("phys_test: ICY GUITAR FAIL ENV %u %d (want %d)\n", i, t->p[P_ATK + i], ENV[i]);
+            bad++;
+        }
+    for (i = 0; i < NELEM(P); i++)
+        if (t->p[P[i].id] != P[i].want) {
+            printf("phys_test: ICY GUITAR FAIL %s %d (want %d)\n", P[i].name, t->p[P[i].id], P[i].want);
+            bad++;
+        }
+    printf("phys_test: ICY GUITAR preset and ICE_MODS: %s\n", bad ? "FAIL" : "ok");
+    fails += bad != 0;
+}
+
 int main(int argc, char **argv)
 {
     if (ENG_PHYS.npresets > NPHRASE) {
@@ -796,6 +842,7 @@ int main(int argc, char **argv)
     harmonic_test();
     table_test();
     guitar_test();
+    icy_guitar_test();
     viola_test();
     torture();
     if (argc > 1)

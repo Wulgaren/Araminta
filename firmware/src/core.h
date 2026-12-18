@@ -316,6 +316,7 @@ static int drum_from_perc(uint32_t engine, int16_t *e)
 #define PHYS_P_PIANO 13u            /* PHYS_PRESETS: PIANO (the last three; eng_phys.c asserts it) */
 #define PHYS_P_FLUTE 14u
 #define PHYS_P_SAX 15u
+#define PHYS_P_ICE 18u              /* PHYS_PRESETS: appended after the three retrofitted sounds */
 #define DRUM_P_CR78 18u             /* DRUM_PRESETS and DX_KITS: CR78 (both designate it; the pack kits follow) */
 /* the track's settings a sound load leaves alone (ui.c apply_preset_to: the mix, ARP, SCL, the sequence
  * parameters, the SLICER). Project sound migrations use it too (project.c proj_preset_sound). */
@@ -367,12 +368,13 @@ typedef struct {
     uint8_t note, vel, gate, active;
     uint8_t stage;               /* env: 0 off, 1 attack, 2 decay/sustain, 3 release */
     uint8_t side;                /* SPREAD (fx.c mix_spread): 0 left of PAN, 1 right; set as the voice starts */
-    uint8_t gacc;                /* PIT GLD: the fraction of a 1/16 st carried (gstep Q8) */
-    uint8_t gq8;                 /* 1: gstep is Q8 (PIT GLD); 0: integer glide (glide_set) */
+    uint8_t gacc;                /* glide: the fraction of a 1/16 st carried (gstep Q8, glide_set and PIT GLD) */
+    uint8_t gq8;                 /* 1: gstep is Q8 (glide_set MONO / LEGATO and PIT GLD); 0: integer glide */
     int32_t env;                 /* Q24 */
     int32_t env_out;             /* last control-rate amplitude, Q15 */
     int32_t pitch16, pitch_cur;  /* 1/16 semitone, with glide */
-    int32_t gstep;               /* glide TIME mode: 1/16 st per control tick, Q8 for PIT GLD, 0 = RATE */
+    int32_t gstep;               /* glide TIME mode: 1/16 st per control tick, Q8 for fractional glide (glide_set
+                                  * MONO / LEGATO and PIT GLD), 0 = RATE */
     int32_t fine;                /* unison detune: phase increment * (1 + fine / 4096) */
     uint32_t ph[3];
     int32_t s[8];                /* engine state (filters, envs) */
