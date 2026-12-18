@@ -480,6 +480,17 @@ static void test_analog(void)
                  worst);
         check(msg, okc);
     }
+    {
+        uint32_t pi = preset_by_name(0, "SPR127");
+        int okp;
+        fresh(0, pi);
+        okp = pi == 18u && t->p[P_E0] == 7 && t->p[P_E1] == 127 && t->p[P_E2] == 127 &&
+              t->p[P_E3] == 0 && t->p[P_E4] == 100 && t->p[P_E5] == 20 && t->p[P_E6] == 0 &&
+              t->p[P_E7] == 0 && t->p[P_ATK] == 6 && t->p[P_DEC] == 80 && t->p[P_SUS] == 110 &&
+              t->p[P_REL] == 55 && t->p[P_VOICE] == V_POLY && t->p[P_CHOR] == 0 &&
+              t->p[P_DLY] == 0 && t->p[P_REV] == 0;
+        check("ANALOG SPR127 at 18: SUPER, SPRD 127, SWARM 127, poly, dry sends", okp);
+    }
 }
 
 /* ------------------------------------------------------------------ 3 --- */

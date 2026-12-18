@@ -430,13 +430,15 @@ function mockTables() {
   {
     const m0 = E.makeMockDevice({ auto: false }), ph = m0.tables.ENG[9], dr = m0.tables.ENG[10];
     m0.stop();
-    const ice = ph.presets[18];
+    const ice = ph.presets[18], dry = ph.presets[19];
     ok(ph.name === "PHYS" && ph.edit[0].names.join() === "BELL,PLUCK,MEMB,RESO,BOWED,PIANO,FLUTE,SAX,GUITAR" && ph.edit[0].max === 8 &&
-       ph.presets.length === 19 && !ph.presets.some((p) => p.name === "RAIN" || p.name === "DRUM KIT") &&
+       ph.presets.length === 20 && !ph.presets.some((p) => p.name === "RAIN" || p.name === "DRUM KIT") &&
        [12, 16, 17].every((slot, i) => ph.presets[slot].e[0] === 8 && ph.presets[slot].e[6] === [0, 64, 127][i]) &&
        ice && ice.name === "ICY GUITAR" && ice.e.join() === "1,32,69,113,32,100,0,0" &&
-       ice.env.join() === "42,60,127,84" && ice.mono === 1,
-       "editor: PHYS GUITAR at slots 12, 16 and 17 selects acoustic, single-coil and bass; ICY GUITAR at 18");
+       ice.env.join() === "42,60,127,84" && ice.mono === 1 &&
+       dry && dry.name === "DRY STING" && dry.e.join() === "8,56,92,118,0,0,64,0" &&
+       dry.env.join() === "0,100,127,26" && dry.mono === 0,
+       "editor: PHYS GUITAR at slots 12, 16 and 17 selects acoustic, single-coil and bass; ICY GUITAR at 18; DRY STING at 19");
     ok([0, 42, 43, 85, 86, 127].map(E.guitarType).join() ===
        "Acoustic,Acoustic,Single-coil,Single-coil,Bass,Bass", "editor: GUITAR TYPE matches the three device ranges");
     ok(dr.name === "DRUM-X" && dr.edit.map((d) => d.label).join() === "MRPH,TUNE,TONE,DECY,NOIS,FM,FOLD,DRV" &&
