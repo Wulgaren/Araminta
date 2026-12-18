@@ -341,8 +341,11 @@ static const preset_t PHYS_PRESETS[] = {
     [PHYS_P_SAX] = {"SAX", PHYS_E_SAX, {0, 100, 127, 60}, 0, 1, FX(0, 0, 0, 0)},
     {"SINGLE COIL", {PM_GUITAR, 50, 64, 64, 0, 0, 64, 0}, {0, 100, 127, 69}, 0, 0, FX(0, 20, 0, 13)},
     {"ELEC BASS", {PM_GUITAR, 14, 68, 64, 0, 0, 127, 0}, {0, 100, 127, 63}, 0, 0, FX(0, 20, 0, 0)},
+    {"ICY GUITAR", {PM_STRING, 32, 69, 113, 32, 100, 0, 0}, {42, 60, 127, 84}, 0, 1, FX(0, 0, 0, 0)},
+    {"DRY STING", {PM_GUITAR, 56, 92, 118, 0, 0, 64, 0}, {0, 100, 127, 26}, 0, 0, FX(0, 20, 0, 0)},
 };
-_Static_assert(NELEM(PHYS_PRESETS) == PHYS_P_SAX + 3u, "core.h PHYS_P_* are PHYS presets 13..15");
+_Static_assert(NELEM(PHYS_PRESETS) == PHYS_P_DRY + 1u && PHYS_P_DRY > PHYS_P_ICE,
+               "core.h PHYS_P_*: 13..15 are fixed, ICY GUITAR and DRY STING are appended");
 
 static const engine_t ENG_PHYS = {
     .name = "PHYS",

@@ -316,6 +316,8 @@ static int drum_from_perc(uint32_t engine, int16_t *e)
 #define PHYS_P_PIANO 13u            /* PHYS_PRESETS: PIANO (the last three; eng_phys.c asserts it) */
 #define PHYS_P_FLUTE 14u
 #define PHYS_P_SAX 15u
+#define PHYS_P_ICE 18u              /* PHYS_PRESETS: ICY GUITAR, appended after the three retrofitted sounds */
+#define PHYS_P_DRY 19u              /* PHYS_PRESETS: DRY STING, appended after ICY GUITAR */
 #define DRUM_P_CR78 18u             /* DRUM_PRESETS and DX_KITS: CR78 (both designate it; the pack kits follow) */
 /* the track's settings a sound load leaves alone (ui.c apply_preset_to: the mix, ARP, SCL, the sequence
  * parameters, the SLICER). Project sound migrations use it too (project.c proj_preset_sound). */
@@ -367,12 +369,13 @@ typedef struct {
     uint8_t note, vel, gate, active;
     uint8_t stage;               /* env: 0 off, 1 attack, 2 decay/sustain, 3 release */
     uint8_t side;                /* SPREAD (fx.c mix_spread): 0 left of PAN, 1 right; set as the voice starts */
-    uint8_t gacc;                /* PIT GLD: the fraction of a 1/16 st carried (gstep Q8) */
-    uint8_t gq8;                 /* 1: gstep is Q8 (PIT GLD); 0: integer glide (glide_set) */
+    uint8_t gacc;                /* glide: the fraction of a 1/16 st carried (gstep Q8, glide_set and PIT GLD) */
+    uint8_t gq8;                 /* 1: gstep is Q8 (glide_set MONO / LEGATO and PIT GLD); 0: integer glide */
     int32_t env;                 /* Q24 */
     int32_t env_out;             /* last control-rate amplitude, Q15 */
     int32_t pitch16, pitch_cur;  /* 1/16 semitone, with glide */
-    int32_t gstep;               /* glide TIME mode: 1/16 st per control tick, Q8 for PIT GLD, 0 = RATE */
+    int32_t gstep;               /* glide TIME mode: 1/16 st per control tick, Q8 for fractional glide (glide_set
+                                  * MONO / LEGATO and PIT GLD), 0 = RATE */
     int32_t fine;                /* unison detune: phase increment * (1 + fine / 4096) */
     uint32_t ph[3];
     int32_t s[8];                /* engine state (filters, envs) */
@@ -405,8 +408,9 @@ typedef struct {
 } preset_t;
 #define FX(d, c, dl, r) .fx = {(d) + 1, (c) + 1, (dl) + 1, (r) + 1}
 /* (JIANT V10.6i) a sound's movement: pairs of a common parameter (< P_E0) and its value, -1 ends (the LFO and its DEST,
- * the MOD slots), set after the rest of the preset (ui.c apply_preset_to: preset_mods). Only DRUM-X's kits have one
- * (eng_drum.c DRUM_MODS: a table of its own, not a field of every preset: the flash is full) */
+ * the MOD slots), set after the rest of the preset (ui.c apply_preset_to: preset_mods). DRUM-X's kits have one
+ * (eng_drum.c DRUM_MODS), and engine presets such as CRUNCH GTR / DRY STING (eng_drum.c preset_mod: a table of its
+ * own, not a field of every preset: the flash is full) */
 #define MODS(...) ((const int8_t[]){__VA_ARGS__, -1})
 /* the MOD slots' SRC and DEST numbers a preset names (mod.c MS_* / MD_*, checked there) */
 enum { PS_LFO = 1, PS_ENV, PS_VEL, PS_KEY, PS_RAND };

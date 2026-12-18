@@ -1820,6 +1820,34 @@ static int pit_gld_play(void)
     seq_stop();
     return bad;
 }
+/* MONO GLD: a small interval glides in fractional Q8 steps (voice.c glide_set) */
+static int mono_glide_frac(void)
+{
+    int bad = 0, ok;
+    int32_t out[CTL];
+    voice_t *v;
+    uint32_t i;
+    track_t *t;
+    ui_power_on();
+    t = &trk[0];
+    t->p[P_VOICE] = V_MONO;
+    t->p[P_GLIDE] = 36;
+    t->p[P_SUS] = 100;
+    t->p[P_REL] = 60;
+    trk_note_on(t, 60, 100);
+    track_render(t, out, CTL);
+    v = cvoice(t, 60);
+    trk_note_on(t, 62, 100);
+    ok = v && cvoice(t, 62) == v && v->pitch_cur == 60 * 16 && v->pitch16 == 62 * 16 &&
+         v->gq8 == 1 && v->gstep == 51;
+    track_render(t, out, CTL);
+    ok &= v && v->pitch_cur == 60 * 16 && v->gacc == 51;
+    for (i = 0; i < 200u && v && v->pitch_cur != v->pitch16; i++)
+        track_render(t, out, CTL);
+    ok &= v && v->pitch_cur == 62 * 16 && v->pitch16 == 62 * 16;
+    bad += check("MONO GLD: a small interval glides in fractional Q8 steps", ok);
+    return bad;
+}
 int main(void)
 {
     int bad = motion_recording() + motion_capacity() + probability_playback() + compact_project() + fun7_89() + loads_and_song() + repeat_mode();
@@ -1832,5 +1860,6 @@ int main(void)
     bad += pit_gld_seq();
     bad += pit_gld_live();
     bad += pit_gld_play();
+    bad += mono_glide_frac();
     printf("%s\n", bad ? "MOTION TEST FAILED" : "motion/chance/compact storage tests passed"); return bad != 0;
 }

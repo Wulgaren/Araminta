@@ -259,8 +259,9 @@ static voice_t *voice_alloc(track_t *t, uint32_t note)
     return voice_reuse(t, &t->v[best == np ? 0 : best]);
 }
 
-/* glide: free ms (F_TIME on GLD). Always TIME-duration (same time for any interval). The old GLMOD id
- * (P_TAPEMIX now) stays in the store but is not read here. */
+/* glide: TIME on GLD: ticks = 1 + GLD*GLD/8 control blocks. When an interval needs less than one
+ * 1/16-semitone step per block, it glides with fractional Q8 steps (the same path PIT GLD uses) so the
+ * slide lasts the requested ticks instead of clamping to one step per block. */
 static void glide_set(track_t *t, voice_t *v, int glide)
 {
     v->gq8 = 0;
@@ -274,7 +275,13 @@ static void glide_set(track_t *t, voice_t *v, int glide)
     {
         int32_t d = v->pitch16 - v->pitch_cur, ticks = 1 + t->p[P_GLIDE] * t->p[P_GLIDE] / 8;
         d = d < 0 ? -d : d;
-        v->gstep = d / ticks > 0 ? d / ticks : 1;
+        if (d >= ticks)
+            v->gstep = d / ticks;
+        else if (d) {
+            v->gq8 = 1;
+            v->gstep = (d * 256 + ticks - 1) / ticks;
+        } else
+            v->gstep = 1;
     }
 }
 
