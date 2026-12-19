@@ -1125,7 +1125,6 @@ static uint32_t graph_signature(void)
         h = fnv(h, &arr_ui_sec, 1);
         h = fnv(h, &arr_ui_trk, 1);
         h = fnv(h, &arr_ui_ent, 1);
-        h ^= (uint32_t)arr_sec_locked(arr_ui_sec) * 40503u;   /* the header's CAN'T EDIT */
     }
     return h;
 }
@@ -1499,9 +1498,8 @@ static int32_t song_px(uint64_t et, uint64_t total, int32_t span)
     }
     return (int32_t)((uint32_t)et * (uint32_t)span / (uint32_t)total);
 }
-/* SONG (GLO 2/2): the selected section as a proportional timeline. A header ("N STEPS" right, and a short
- * "CAN'T EDIT" left while the section the song plays is locked), then a lane per track: its name, and its list as
- * blocks as wide as each entry lasts (a sequence RAISE with its number, a pause SURF outlined MID and named "-n"),
+/* SONG (GLO 2/2): the selected section as a proportional timeline. A header ("N STEPS" right), then a lane per track: its
+ * name, and its list as blocks as wide as each entry lasts (a sequence RAISE with its number, a pause SURF outlined MID and named "-n"),
  * the cursor entry THEME outlined ACCENT; the empty track keeps a RAISE guide, the append point (cursor at ADD) a
  * 1 px ACCENT tick. A list shorter than the section loops on its own: its repeats draw DIM and hatched, the
  * numbers kept, every repeat on its infinity mark, so the space after the list's own entries reads as a loop, not
@@ -1512,8 +1510,6 @@ static void graph_song(void)
     uint32_t sec = arr_ui_sec, curtrk = arr_ui_trk, total = arr_sec_steps(sec);
     uint64_t total_time = arr_sec_time(sec);
     char b[16];
-    if (arr_sec_locked(sec))
-        cv_text_on(10, 3, &AF_S, "CAN'T EDIT", T_MID, T_SURF);
     fmt_int(b, (int32_t)total);
     str_cpy(b + str_len(b), " STEPS", sizeof b - str_len(b));
     cv_text_r(228, 3, &AF_S, b, T_DIM, T_SURF);
