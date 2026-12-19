@@ -1185,10 +1185,6 @@ static void song_knob(uint32_t k, int32_t s)
         break;
     default: {                                            /* PLAYS */
         int32_t e;
-        if (arr_sec_locked(arr_ui_sec)) {                 /* the section playing is not edited */
-            ui_message("STOP TO EDIT");
-            return;
-        }
         n = arr_list_n(arr_ui_sec, arr_ui_trk);
         if (arr_ui_ent >= n && n < ARR_ENT) {             /* ADD: a new entry, SEQ 1 right / PAUSE 32 left */
             arr_ent_set(arr_ui_sec, arr_ui_trk, n, s > 0 ? 0u : 15u);
@@ -2062,6 +2058,7 @@ static void ui_input(void)
                 song.sel = (uint8_t)was;
                 if (kind == CF_CLEAR_TRACK_ALL) {
                     track_defaults_steps(t);
+                    pb_clear_stored_seq(ui.confirm_trk % NTRK);
                     clear_fx_track(t);
                     clear_mix_arp(t);
                     t->nheld = 0;                           /* and the latched arp chord */
@@ -2076,6 +2073,7 @@ static void ui_input(void)
                     track_defaults_steps(t);
                     t->nheld = 0;
                     t->arp_phys = 0;
+                    pb_clear_stored_seq(i);
                 }
                 undo.trk = 0;
                 ui_message("ALL SEQUENCES CLEARED");
@@ -2089,6 +2087,7 @@ static void ui_input(void)
                     }
                     if (kind == CF_CLEAR_EVERY_TRACK_ALL) {
                         track_defaults_steps(&trk[i]);
+                        pb_clear_stored_seq(i);
                         /* the whole SCL group goes to OFF: ALL does not survive the clear, and every track
                          * follows it, so there is no scale_lock_after() push; the CHORD page's CHRD / VOIC
                          * go back too (param_kept: the sound reload skips them) */
@@ -2222,13 +2221,9 @@ static void ui_input(void)
         act_do();
     } else if (act_cols() && (oct & 1u)) {              /* OCT- deletes on SONG / AUTOMATION, else drops the */
         if (cur_page()->graph == GR_SONG) {             /* picked action, or (none picked) goes HOME */
-            if (arr_sec_locked(arr_ui_sec))
-                ui_message("STOP TO EDIT");
-            else {
-                arr_ent_del(arr_ui_sec, arr_ui_trk, arr_ui_ent);
-                arr_cur_clamp();
-                ui.force = 1;
-            }
+            arr_ent_del(arr_ui_sec, arr_ui_trk, arr_ui_ent);
+            arr_cur_clamp();
+            ui.force = 1;
         } else if (cur_page()->graph == GR_EVENTS)
             ev_delete();
         else if (ui.act)
@@ -2257,8 +2252,7 @@ static void ui_input(void)
             ui.entry_open = 0;
         else
             seq_entry(notes);                           /* armed and stopped: step recording at the cursor */
-    } else if (!ui.home && !ui.menu && !ui.confirm && !arr_sec_locked(arr_ui_sec) &&
-               cur_page()->graph == GR_SONG) {          /* SONG: the keys write sequence / pause entries */
+    } else if (!ui.home && !ui.menu && !ui.confirm && cur_page()->graph == GR_SONG) {  /* SONG: keys write entries */
         song_keys(notes);
     }
 

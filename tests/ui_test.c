@@ -926,12 +926,32 @@ static int test_actions(void)
     press(B_OCTUP);
     bad += check("confirmed INIT: SOUND INIT; map stays", msg_is("SOUND INIT") && ui.lock == LAYER_CLR);
     my_steps(&trk[1]);
+    my_steps(&trk[0]);
+    (void)pb_select(0, 2);                            /* track 0's steps are now a stored sequence (seq 1) */
     frame();
     key_down(white(4)); frame(); key_up(white(4)); frame();   /* C4 PATS (ALL col) */
-    bad += check("CLEAR PATS asks for every track", ui.confirm == CF_CLEAR_ALL_SEQ);
+    bad += check("CLEAR PATS asks for every track", ui.confirm == CF_CLEAR_ALL_SEQ && pb_stored_used());
     press(B_OCTUP);
-    bad += check("confirmed PATS: every track empty", seq_is_empty(&trk[0]) && seq_is_empty(&trk[1]) &&
-                 msg_is("ALL SEQUENCES CLEARED"));
+    bad += check("confirmed PATS: every track and every stored sequence empty", seq_is_empty(&trk[0]) && seq_is_empty(&trk[1]) &&
+                 !pb_stored_used() && msg_is("ALL SEQUENCES CLEARED"));
+    frame();
+    /* a track's ALL (F#3) empties that track's stored sequences; ALL4 (G#3) those of every track */
+    song.sel = 0;
+    my_steps(&trk[0]);
+    (void)pb_select(0, 2);
+    my_steps(&trk[1]);
+    (void)pb_select(1, 2);
+    frame();
+    key_down(black(0)); frame(); key_up(black(0)); frame();     /* F#3 ALL: track 1 */
+    bad += check("ALL of one track asks for that track", ui.confirm == CF_CLEAR_TRACK_ALL);
+    press(B_OCTUP);
+    bad += check("confirmed ALL: the track's stored sequences empty, the other tracks keep theirs",
+                 !pb_filled(0, 0) && pb_filled(1, 0));
+    frame(); frame();                                 /* (the confirm's frames settle before the next key) */
+    key_down(black(1)); frame(); key_up(black(1)); frame();     /* G#3 ALL4: every track */
+    bad += check("ALL4 asks for every track", ui.confirm == CF_CLEAR_EVERY_TRACK_ALL);
+    press(B_OCTUP);
+    bad += check("confirmed ALL4: no stored sequence left", !pb_stored_used() && msg_is("ALL TRACKS CLEARED"));
     frame();
     pfx_lane[5] = PF_BIT(PF_LPF);                     /* a recorded punch-in, no automation records */
     key_down(white(6)); frame(); key_up(white(6)); frame();   /* E4 AUTOMATION (ALL col) */
@@ -941,9 +961,18 @@ static int test_actions(void)
     bad += check("confirmed: the punch-in lane is empty", pfx_lane[5] == 0u && msg_is("ALL AUTOMATION CLEARED"));
     frame();
     ui.msg_t = 0;
-    key_down(white(8)); frame(); key_up(white(8)); frame();     /* G4 SONG (top of the SONG col): default order */
-    bad += check("CLEAR G4 is SONG: nothing to clear on the default order",
+    key_down(white(8)); frame(); key_up(white(8)); frame();     /* G4: unused */
+    bad += check("CLEAR G4 does nothing", !ui.confirm);
+    arr_default(pb_cur);                              /* the default order */
+    key_down(black(2)); frame(); key_up(black(2)); frame();     /* A#3 SONG: the default order has nothing to clear */
+    bad += check("CLEAR A#3 is SONG: nothing to clear on the default order",
                  !ui.confirm && msg_is("NOTHING TO CLEAR"));
+    ui.msg_t = 0;
+    arr_sec_add(0);                                   /* a second section: the order is no longer the default one */
+    key_down(black(2)); frame(); key_up(black(2)); frame();
+    bad += check("CLEAR A#3 asks for the song when it is not the default one", ui.confirm == CF_CLEAR_SONG);
+    ui.confirm = 0;
+    arr_default(pb_cur);
     ui.msg_t = 0;
     key_down(white(9)); frame(); key_up(white(9)); frame();     /* A4, B4: unused */
     key_down(white(10)); frame(); key_up(white(10)); frame();
@@ -9554,17 +9583,16 @@ static int test_song_input(void)
     ok &= arr_ui_trk == 2u && !msg_is("STOP TO EDIT");
     turn(EN_K1, -1);                                  /* the cursor on the playing section */
     ok &= arr_ui_sec == 0u;
-    n = arr_list_n(0, 1);
-    e0 = arr_entry(&arr.sec[0][1], 0);
     gen = pb_gen;
-    tap_key(4);                                       /* a key on it changes nothing */
-    ok &= arr_list_n(0, 1) == n && arr_entry(&arr.sec[0][1], 0) == e0 && pb_gen == gen;
-    turn(EN_K4, 1);                                   /* a knob on it says STOP TO EDIT */
-    ok &= msg_is("STOP TO EDIT") && arr_entry(&arr.sec[0][1], 0) == e0;
-    press(B_OCTDN);                                   /* so does OCT- */
-    ok &= msg_is("STOP TO EDIT") && arr_list_n(0, 1) == n;
+    tap_key(4);                                       /* a key on it is an edit: it lands at the section's loop */
+    ok &= !msg_is("STOP TO EDIT") && pb_gen != gen;
+    gen = pb_gen;
+    turn(EN_K4, 1);                                   /* so is a knob */
+    ok &= !msg_is("STOP TO EDIT") && pb_gen != gen;
+    press(B_OCTUP);                                   /* only its delete is refused */
+    ok &= msg_is("STOP TO EDIT") && ui.confirm == 0u;
     song.playing = 0;
-    bad += check("SONG: the lock is the playing section", ok);
+    bad += check("SONG: the playing section's entries are edited; its delete is refused", ok);
     /* 7: CLEAR SONG resets the order (the song was not the default one) and touches the live store */
     ok = !arr_default_p();
     confirm_open(CF_CLEAR_SONG, 0);
@@ -9603,16 +9631,16 @@ static int test_song_input(void)
     gen = pb_gen;
     turn(EN_K4, 1);                                   /* steps it to SEQ 4 */
     ok &= arr_entry(&arr.sec[1][3], 1) == 3u && pb_gen != gen;
-    /* the playing section: a key, a knob and OCT- change nothing, and say STOP TO EDIT */
+    /* the playing section: its keys and knobs edit it, OCT- too; its delete is refused, no confirm */
     turn(EN_K1, -1);
     ok &= arr_ui_sec == 0u;
-    n = arr_list_n(0, 3);
     gen = pb_gen;
     tap_key(4);
     turn(EN_K4, 1);
-    ok &= msg_is("STOP TO EDIT");
+    ok &= !msg_is("STOP TO EDIT") && pb_gen != gen;
+    gen = pb_gen;
     press(B_OCTDN);
-    ok &= msg_is("STOP TO EDIT") && arr_list_n(0, 3) == n && pb_gen == gen;
+    ok &= !msg_is("STOP TO EDIT") && pb_gen != gen;
     press(B_OCTUP);                                   /* no confirm from a locked section */
     ok &= msg_is("STOP TO EDIT") && ui.confirm == 0u;
     /* OCT- and OCT+ on the free section while playing */
@@ -9635,17 +9663,17 @@ static int test_song_input(void)
     arr_run.nsec = 1;                                 /* section 2 cued */
     n = arr_list_n(1, 3);
     gen = pb_gen;
-    turn(EN_K4, 1);                                   /* the cued section: STOP TO EDIT */
-    ok &= msg_is("STOP TO EDIT") && arr_list_n(1, 3) == n && pb_gen == gen;
-    tap_key(4);
-    ok &= pb_gen == gen;
+    turn(EN_K4, 1);                                   /* the cued section is edited too: it starts with the edit */
+    ok &= !msg_is("STOP TO EDIT") && pb_gen != gen;
+    press(B_OCTUP);                                   /* its delete is refused */
+    ok &= msg_is("STOP TO EDIT") && ui.confirm == 0u;
     turn(EN_K1, -1);                                  /* section 1 is not cued: its edits go through */
     ok &= arr_ui_sec == 0u;
     gen = pb_gen;
     turn(EN_K4, 1);
     ok &= pb_gen != gen;
     cin_left = 0;
-    bad += check("SONG: the count-in locks only the cued section", ok);
+    bad += check("SONG: the count-in edits the cued section too; only its delete is refused", ok);
     return bad;
 }
 

@@ -475,13 +475,12 @@ static uint32_t eqa_sig(void)
 enum {
     CL_PAT = 0, CL_SND, CL_MOT, CL_FX,                   /* F3 G3 A3 B3 */
     CL_ALLPAT = 4, CL_ALLSND, CL_ALLMOT, CL_FXALL,        /* C4 D4 E4 F4 */
-    CL_SONG = 8,                                          /* G4: the top of its column */
-    CL_ALL_BLACK = 16, CL_ALL4_BLACK                      /* F#3 G#3 */
+    CL_ALL_BLACK = 16, CL_ALL4_BLACK, CL_SONG_BLACK        /* F#3 G#3 A#3 */
 };
 static const char *const CL_CELL[16] = {
-    "PAT", "SND", "MOT", "FX", "PATS", "SNDS", "MOTS", "FXS", "SONG", "", "", "", "", "", "", ""
+    "PAT", "SND", "MOT", "FX", "PATS", "SNDS", "MOTS", "FXS", "", "", "", "", "", "", "", ""
 };
-static const char *const CL_BLACK_CELL[2] = {"ALL", "ALL4"};
+static const char *const CL_BLACK_CELL[3] = {"ALL", "ALL4", "SONG"};
 static void clear_key(uint32_t p);                       /* SAVE > CLEAR sticky map */
 static uint32_t clear_kind(uint32_t p);
 static int clear_ready(uint32_t kind);
@@ -521,7 +520,7 @@ static void layer_key(uint32_t l, uint32_t k)
             ui.lane = (uint8_t)p;                       /* (black keys 1..8: the lane, as on the grid) */
     } else if (l == LAYER_CLR) {
         if (key_black(k)) {
-            if (p < 2u)
+            if (p < 3u)
                 clear_key(CL_ALL_BLACK + p);
         } else {
             clear_key(p);
@@ -718,7 +717,7 @@ static uint32_t layer_leds(uint32_t *br)
         } else if (l == LAYER_CLR && !b) {              /* white keys with an action breathe when ready */
             uint32_t kind = clear_kind(p);
             can = kind != CF_NONE && clear_ready(kind);
-        } else if (l == LAYER_CLR && b && p < 2u) {       /* black keys 1..2: ALL / ALL4 */
+        } else if (l == LAYER_CLR && b && p < 3u) {       /* black keys 1..3: ALL / ALL4 / SONG */
             can = clear_ready(clear_kind(CL_ALL_BLACK + p));
         }
         m |= on << k;
@@ -952,7 +951,7 @@ static uint32_t clear_kind(uint32_t p)
     case CL_ALLPAT: return CF_CLEAR_ALL_SEQ;
     case CL_ALLSND: return CF_INIT_ALL_SOUND;
     case CL_ALLMOT: return CF_CLEAR_ALL_MOTION;
-    case CL_SONG: return CF_CLEAR_SONG;
+    case CL_SONG_BLACK: return CF_CLEAR_SONG;
     case CL_FX: return CF_CLEAR_FX;
     case CL_FXALL: return CF_CLEAR_ALL_FX;
     case CL_ALL_BLACK: return CF_CLEAR_TRACK_ALL;
@@ -972,7 +971,7 @@ static int clear_ready(uint32_t kind)
         for (i = 0; i < NTRK; i++)
             if (!seq_is_empty(&trk[i]) || motion_count(&trk[i]))
                 return 1;
-        return 0;
+        return pb_stored_used();
     case CF_INIT_ALL_SOUND:
     case CF_CLEAR_EVERY_TRACK_ALL:
     case CF_CLEAR_FX:
@@ -1012,7 +1011,7 @@ static void layer_clr(void)
         lcell(LC_X(p / 4u), 4 + (LF_H + 4) * (int32_t)(p % 4u), LF_H, n, 0, 0, CL_CELL[p],
               st | ((p / 4u) & 1u ? LS_ALT : 0u), 0);
     }
-    for (p = 0; p < 2u; p++) {
+    for (p = 0; p < 3u; p++) {
         kind = clear_kind(CL_ALL_BLACK + p);
         st = !clear_ready(kind) ? LS_DIM : LS_OFF;
         bnote(n, p);

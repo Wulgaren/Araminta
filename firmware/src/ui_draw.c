@@ -833,21 +833,19 @@ static int card_inactive(const track_t *t, const int16_t *vp)
            (vp == &t->p[P_LPHASE] && t->p[P_LTRIG] && !t->p[P_LSYNC]) ||   /* FREE: nothing restarts at PHS */
            arp_drone_frozen(t, vp);                             /* a frozen ARP drone */
 }
-/* SONG (GLO 2/2): SECTION TRACK ENTRY PLAYS of the page's cursor; the four values DIM only on the section the
- * song is playing (a section being edited stays lit while another plays) */
+/* SONG (GLO 2/2): SECTION TRACK ENTRY PLAYS of the page's cursor */
 static void song_cards(void)
 {
     char val[12];
     uint32_t sec = arr_ui_sec, t = arr_ui_trk, n = arr_list_n(sec, t), e, nsec = arr.nsec ? arr.nsec : 1u;
-    int locked = arr_sec_locked(sec);
     fmt_int(val, (int32_t)sec + 1);
     str_cpy(val + str_len(val), "/", 4);
     fmt_int(val + str_len(val), (int32_t)nsec);
-    draw_column(0, "SECTION", val, "", locked ? T_DIM : VAL(0u),
+    draw_column(0, "SECTION", val, "", VAL(0u),
                 (int32_t)(sec + 1u) * 1000 / (int32_t)nsec, ICON_NONE);
     val[0] = 'T';
     fmt_int(val + 1, (int32_t)t + 1);
-    draw_column(1, "TRACK", val, "", locked ? T_DIM : VAL(1u),
+    draw_column(1, "TRACK", val, "", VAL(1u),
                 (int32_t)(t + 1u) * 1000 / (int32_t)NTRK, ICON_NONE);
     if (arr_ui_ent < n) {
         fmt_int(val, (int32_t)arr_ui_ent + 1);
@@ -856,10 +854,10 @@ static void song_cards(void)
     } else {
         str_cpy(val, "ADD", sizeof val);
     }
-    draw_column(2, "ENTRY", val, "", locked ? T_DIM : VAL(2u),
+    draw_column(2, "ENTRY", val, "", VAL(2u),
                 n ? (int32_t)arr_ui_ent * 1000 / (int32_t)n : -1, ICON_NONE);
     if (arr_ui_ent >= n) {
-        draw_column(3, "PLAYS", "--", "", locked ? T_DIM : VAL(3u), -1, ICON_NONE);
+        draw_column(3, "PLAYS", "--", "", VAL(3u), -1, ICON_NONE);
         return;
     }
     e = arr_entry(&arr.sec[sec][t], arr_ui_ent);
@@ -870,7 +868,7 @@ static void song_cards(void)
         str_cpy(val, "PAUSE ", sizeof val);
         fmt_int(val + 6, (int32_t)ARR_PAUSE[e - PB_N]);
     }
-    draw_column(3, "PLAYS", val, "", locked ? T_DIM : VAL(3u), (int32_t)e * 1000 / 15, ICON_NONE);
+    draw_column(3, "PLAYS", val, "", VAL(3u), (int32_t)e * 1000 / 15, ICON_NONE);
 }
 static void draw_columns(void)
 {

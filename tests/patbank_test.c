@@ -241,6 +241,8 @@ static void song_run_edit(uint32_t sec, uint32_t steps, uint32_t at, void (*edit
 }
 /* the player edits: an entry of the pre-readied section, a section appended then edited, a section deleted */
 static void song_edit_ent(void) { arr_ent_set(1, 0, 0, 1); }
+static void song_edit_play(void) { arr_ent_set(0, 0, 1, 2); }   /* the playing section's entry 2 of track 1: seq 3 */
+static void song_edit_loop(void) { arr_ent_set(0, 0, 0, 1); }   /* one section: track 1's only entry becomes seq 2 */
 static void song_edit_add(void) { arr_sec_add(0); arr_ent_set(1, 0, 0, 1); }
 static int song_del_ok;
 static void song_edit_del(void)
@@ -723,6 +725,41 @@ int main(void)
         ok = !strcmp(trace[0], "10 11 12 13 20 21 22 23 10 11 12 13 ");
         if (!ok) printf("  T1 %s\n", trace[0]);
         bad += check("song, edit: an edit of the pre-readied section lands when it plays", ok);
+    }
+    {   /* an edit of the section that plays: it keeps its course to its loop, the next pass plays the edit */
+        reset();
+        mkseq(0, 0, 2); mkseq(0, 1, 3); mkseq(0, 2, 1);  /* seq 1: 2 steps, seq 2: 3 steps, seq 3: 1 step */
+        song_list(0, 0, "12"); song_list(0, 1, ""); song_list(0, 2, ""); song_list(0, 3, "");
+        song_list(1, 0, "1"); song_list(1, 1, ""); song_list(1, 2, ""); song_list(1, 3, "");
+        song_run_edit(0, 12, 1, song_edit_play);        /* (during seq 1 of section 1: entry 2 becomes seq 3) */
+        ok = !strcmp(trace[0], "10 11 20 21 22 10 11 10 11 30 10 11 ");
+        if (!ok) printf("  T1 %s\n", trace[0]);
+        bad += check("song, edit: an edit of the playing section lands at its next loop, not mid-section", ok);
+    }
+    {   /* a one-section song never flips: its edits still land at each loop of the track's list */
+        reset();
+        mkseq(0, 0, 2); mkseq(0, 1, 3);                 /* seq 1: 2 steps, seq 2: 3 steps */
+        song_list(0, 0, "1"); song_list(0, 1, ""); song_list(0, 2, ""); song_list(0, 3, "");
+        song_run_edit(0, 12, 1, song_edit_loop);        /* (after track 1's first step: its one entry becomes seq 2) */
+        ok = !strcmp(trace[0], "10 11 20 21 22 20 21 22 20 21 22 20 ");
+        if (!ok) printf("  T1 %s\n", trace[0]);
+        bad += check("song, one section: an edit lands at the track's next loop", ok);
+    }
+    {   /* SAVE > CLEAR > ALL PATS: every stored sequence of every track empties; the one playing stays with its track */
+        reset();
+        mkseq(0, 0, 2); mkseq(0, 1, 3);                 /* track 1 plays seq 2; seq 1 stored */
+        mkseq(1, 4, 2); mkseq(1, 5, 1);                 /* seq 5 plays, seq 5 of track 2 stored below */
+        mkseq(2, 7, 1); mkseq(2, 0, 1);                 /* seq 1 plays, seq 8 stored */
+        pb_clear_stored_seq(1);                         /* a track's ALL: only that track's stored sequences */
+        ok = has(0, 0, 61) && pb_filled(0, 0) && !pb_filled(1, 4) && pb_filled(2, 7);
+        bad += check("clear one track: its stored sequences empty, the other tracks keep theirs", ok);
+        {
+            uint32_t t;
+            for (t = 0; t < NTRK; t++)                  /* ALL PATS / ALL TRACKS: every track */
+                pb_clear_stored_seq(t);
+        }
+        ok = has(0, 0, 61) && !pb_filled(0, 0) && !pb_filled(1, 4) && !pb_filled(2, 7);
+        bad += check("clear all: every stored sequence of every track empties, the playing one stays", ok);
     }
     {   /* a section appended mid-run joins at the natural end of the pass, not the add */
         reset();

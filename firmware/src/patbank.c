@@ -378,6 +378,29 @@ static void pb_sync_all(void)
     for (t = 0; t < NTRK; t++)
         pb_sync(t);
 }
+/* SAVE > CLEAR (ALL PATS, ALL TRACKS, a track's ALL): track t's stored sequences are emptied; the one it plays stays (its
+ * steps are the track's, cleared by the caller). Their automation and LEN stay, as the live clear leaves the track's.
+ * Main loop only. */
+static void pb_clear_stored_seq(uint32_t t)
+{
+    uint32_t slot;
+    pb_need();
+    for (slot = 0; slot < PB_N; slot++)
+        if (slot != pb_cur[t])
+            pb_mempty(t * PB_N + slot);
+    pb_dirty |= (uint8_t)(1u << t);
+    pb_gen++;
+    pb_sync(t);
+}
+/* a stored sequence with steps in it (what pb_clear_stored_seqs would empty) */
+static int pb_stored_used(void)
+{
+    uint32_t q;
+    for (q = 0; q < PB_NSEQ; q++)
+        if (q % PB_N != pb_cur[q / PB_N] && pb_asz[q])
+            return 1;
+    return 0;
+}
 
 /* a sequence with a note or a hit in it (the playing one: the track's steps) */
 static int pb_filled(uint32_t t, uint32_t slot)
