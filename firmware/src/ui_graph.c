@@ -637,14 +637,19 @@ static void graph_iord(const track_t *t, uint16_t c)
         ior_row(2 + (int32_t)i * 10, N_ISTAGE[st], mode, amt, col);
     }
 }
+/* the SLICER clock a track's page shows: the MASTER one on its owner, else sl_state (0 while USED) */
+static const sl_t *sl_shown(const track_t *t)
+{
+    return fx_master_owned(INS_SLCR, (uint32_t)(t - trk)) ? &sl_m[0] : sl_state(t);
+}
 /* SLICER page: the pattern's 16 steps, a 'x' step a full bar; a '.' step: GATE a bar as high as it stays
  * open (MIX), STUT hatched (it repeats the last 'x'); the step playing underlined. Grey when OFF.
- * SEND: MODE/PAT from the shared bus (fx_bus_trk); playhead from sl_bus via sl_state. MIX stays per-track. */
+ * SEND: MODE/PAT from the shared bus (fx_bus_trk); playhead from sl_bus via sl_shown. MIX stays per-track. */
 static void graph_slicer(const track_t *t, uint16_t c)
 {
     const track_t *pt = sl_trk_send(t) ? (const track_t *)&fx_bus_trk : t;
     uint32_t i, pat = sl_pattern(pt), mode = (uint32_t)pt->p[P_SLCR], cur;
-    sl_t *ss = sl_state(t);
+    const sl_t *ss = sl_shown(t);
     int32_t open = 70 - t->p[P_SLDEPTH] * 70 / 127;      /* px a closed GATE step keeps */
     uint16_t col = mode == SL_OFF ? T_DIM : c;
     cur = ss ? ss->idx : 0;
@@ -1067,7 +1072,7 @@ static uint32_t graph_signature(void)
         h ^= pk_sig();
     if (pg->graph == GR_SLCR) {                       /* step playing: SEND uses sl_bus + bus MODE */
         const track_t *pt = sl_trk_send(t) ? (const track_t *)&fx_bus_trk : t;
-        const sl_t *ss = sl_state(t);
+        const sl_t *ss = sl_shown(t);
         if (pt->p[P_SLCR] && ss)
             h ^= (ss->idx + 1u) * 2654435761u;
     }

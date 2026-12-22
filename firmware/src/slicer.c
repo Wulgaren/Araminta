@@ -72,7 +72,7 @@ static uint8_t sl_bus_applied;   /* 1 after the first SEND track committed the b
 static uint8_t sl_bus_driver;    /* track that advanced the bus this block (re-calls keep advancing) */
 static uint8_t sl_lent;          /* perform.c has borrowed sl_buf: STUT plays live, records nothing */
 
-/* Clock shown for this track: shared SEND, private CHAIN, or null while USED. */
+/* Clock this track runs on: shared SEND, private CHAIN, or null while USED or MASTER (sl_m). */
 static sl_t *sl_state(const track_t *t)
 {
     uint32_t tr = (uint32_t)(t - trk);
