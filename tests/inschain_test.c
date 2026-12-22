@@ -1111,6 +1111,29 @@ static void test_fx_edit_paths(void)
     motion_step(TSEL, 0, &motion, 1);
     motion_end();
     ck("SLICER lock restores its private rate after switching", TSEL->p[P_SLRATE] == 8);
+
+    fresh();
+    ui_power_on();
+    fx_bus_trk.p[P_SLRATE] = 3;
+    TSEL->p[P_SLRATE] = 8;
+    motion_set_lock(TSEL, 0, P_SLRATE, 5);
+    motion_begin();
+    motion_step(TSEL, 0, &motion, 1);
+    {
+        uint8_t order[FX_LIST_N];
+        fx_list_get(TSEL, order);
+        for (i = 0; i < FX_LIST_N && order[i] != INS_SLCR; i++) ;
+        ui.ior_sel = i;
+    }
+    ior_knob(2, 1);                                 /* right: SEND -> MASTER */
+    ck("SLICER to MASTER while a lock holds: the shared and private rates are back",
+       fx_master_owned(INS_SLCR, song.sel) && fx_bus_trk.p[P_SLRATE] == 3 && TSEL->p[P_SLRATE] == 8);
+    motion_step(TSEL, 0, &motion, 1);
+    ck("a lock on the MASTER owner sets the rate the master slicer reads", TSEL->p[P_SLRATE] == 5);
+    ior_knob(2, -1);                                /* left: MASTER -> SEND */
+    ck("SLICER from MASTER while a lock holds: both rates are back",
+       sl_trk_send(TSEL) && fx_bus_trk.p[P_SLRATE] == 3 && TSEL->p[P_SLRATE] == 8);
+    motion_end();
 }
 
 /* Deep SEND chorus consumers read the preceding consumer's line writes (hash since the per-block CHOR delay). */

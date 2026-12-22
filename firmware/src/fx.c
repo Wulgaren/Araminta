@@ -686,11 +686,21 @@ static int fx_list_move(track_t *t, uint32_t h, int32_t dir)
 }
 /* MASTER ownership (core.h fx_master_tr): one track per stage; that track's order runs the master chain. */
 static int fx_master_on(uint32_t st) { return st < FX_LIST_N && fx_master_tr[st] != 0u; }
+/* Around a MASTER change (capture 0 before, 1 after): SLICER's PAT / RATE move between the shared bus and every
+ * track's own knobs, so the locks holding them let go first, as in bus_own_set. No other stage's knobs move. */
+static void fx_master_route(uint32_t st, int capture)
+{
+    uint32_t k;
+    if (st == INS_SLCR)
+        for (k = 0; k < NTRK; k++) motion_fx_route(&trk[k], st, capture);
+}
 static void fx_master_set(uint32_t st, uint32_t tr)
 {
     if (st >= FX_LIST_N || tr >= NTRK)
         return;
+    fx_master_route(st, 0);
     fx_master_tr[st] = (uint8_t)(tr + 1u);
+    fx_master_route(st, 1);
     fx_master_order_tr = (uint8_t)tr;
     fx_master_gen++;
     fx_master_reset_stage(st);
@@ -699,7 +709,9 @@ static void fx_master_clear(uint32_t st)
 {
     if (st >= FX_LIST_N)
         return;
+    fx_master_route(st, 0);
     fx_master_tr[st] = 0;
+    fx_master_route(st, 1);
     fx_master_gen++;
     fx_master_reset_stage(st);
 }

@@ -765,7 +765,7 @@ static int fx_dst_visible(const track_t *t, uint32_t st, int is_mix)
         return 1;
     }
     if (st == INS_SLCR)
-        return !sl_trk_used(t);
+        return fx_list_mode(t, st)[0] != 'U';
     own = bus_own(st == INS_REV ? 1u : 0u);
     if (own >= 0 && own != tr)
         return 0;
@@ -957,6 +957,8 @@ static uint32_t pk_build_mdst(const track_t *t, uint32_t d, uint32_t *sel)
         uint32_t x = FX_DST[i].md;
         if (x == 0xFFu || !fx_dst_visible(t, FX_DST[i].st, FX_DST[i].mix) || !fx_target_available(t, FX_DST[i].pid))
             continue;
+        if (FX_DST[i].st == INS_SLCR && fx_master_on(INS_SLCR))
+            continue;                                /* mod_end has put the owner's knobs back before fx_master_run */
         if (x == d)
             *sel = pk_n;
         pk_add_item(x);

@@ -9181,6 +9181,44 @@ static int test_fx_sections(void)
     }
     bad += check("SLICER SEND: playhead graph_sig advances with sl_bus", ok);
 
+    /* SLICER as MASTER: the owner keeps its page (with a moving playhead), the other tracks (USED) do not. */
+    ui_power_on();
+    go_title("EFFECTS");
+    {
+        uint8_t ord[FX_LIST_N];
+        uint32_t i, sig0, changed = 0;
+        int32_t o[2 * CTL];
+        fx_list_get(TSEL, ord);
+        for (i = 0; i < FX_LIST_N; i++)
+            if (ord[i] == INS_SLCR)
+                ui.ior_sel = (uint8_t)i;
+        turn(EN_K3, 1);                                 /* SEND -> MASTER */
+        ok = str_eq(fx_list_mode(TSEL, INS_SLCR), "MASTER");
+        for (i = 0; i < FX_LIST_N && !str_eq(cur_page()->title, "SLICER"); i++)
+            turn(EN_SELECT, 1);
+        frame();
+        ok &= str_eq(cur_page()->title, "SLICER");
+        TSEL->p[P_SLCR] = SL_GATE;
+        song.g[G_BPM] = 180;
+        slicer_start();
+        transport_req = 1;
+        draw_graph();
+        sig0 = ui.graph_sig;
+        for (i = 0; i < 400u && !changed; i++) {
+            mix_block(o, CTL);
+            draw_graph();
+            changed = ui.graph_sig != sig0;
+        }
+        transport_req = 2;
+        ok &= changed;
+        song.sel = 1;
+        frame();
+        ok &= !str_eq(cur_page()->title, "SLICER");
+        song.sel = 0;
+        fx_master_clear(INS_SLCR);
+    }
+    bad += check("SLICER MASTER: the owner's page stays, its playhead moves; hidden on USED tracks", ok);
+
     ui_power_on();
     go_title("DELAY");
     frame();

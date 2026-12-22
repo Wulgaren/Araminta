@@ -406,11 +406,11 @@ static int page_visible(uint32_t i)
         return analog;                                /* OSC A / OSC B */
     if (PAGES[i].graph == GR_FMOP || PAGES[i].graph == GR_FMENV)
         return TSEL->eng_req % NENGINES == ENGI_FM6;
-    /* DELAY / SLICER: hide when this track is USED (another track owns CHAIN). EFFECTS list
+    /* DELAY / SLICER: hide when this track is USED (another track owns CHAIN / MASTER). EFFECTS list
      * still shows the USED row; knobs would be misleading (delay globals / ignored slicer). */
     if (PAGES[i].fam == FAM_FX && PAGES[i].id[0] == G_DTIME && fx_list_mode(TSEL, INS_DLY)[0] == 'U')
         return 0;
-    if (PAGES[i].fam == FAM_FX && PAGES[i].graph == GR_SLCR && sl_trk_used(TSEL))
+    if (PAGES[i].fam == FAM_FX && PAGES[i].graph == GR_SLCR && fx_list_mode(TSEL, INS_SLCR)[0] == 'U')
         return 0;
     return 1;
 }

@@ -1557,6 +1557,23 @@ static int auto_list(void)
         }
         bad += check("MOD DST SEND SLICER: PATTERN / RATE / MIX visible", spat && srate && smix);
         pk_close();
+    }
+    /* SLICER MASTER: the owner locks PAT/RATE/MIX; the matrix ends before the master chain, so no MOD DST row. */
+    {
+        uint32_t i, k, sel, tr = (uint32_t)(TSEL - trk), owner = 0, other = 0, mod = 0;
+        fx_master_set(INS_SLCR, tr);
+        for (k = 0; k < 2u; k++) {
+            pk_build_auto(k ? &trk[(tr + 1u) % NTRK] : TSEL, MSEQ_PITCH, NSTEP, &sel);
+            for (i = 0; i < pk_n; i++)
+                if (pk_rows[i].id == P_SLPAT || pk_rows[i].id == P_SLRATE || pk_rows[i].id == P_SLDEPTH)
+                    *(k ? &other : &owner) += 1u;
+        }
+        pk_build_mdst(TSEL, MD_OFF, &sel);
+        for (i = 0; i < pk_n; i++)
+            mod |= pk_rows[i].id >= MD_SLPAT && pk_rows[i].id <= MD_SLDEPTH;
+        bad += check("AUTOMATION MASTER SLICER: PATTERN / RATE / MIX on the owner only, not in MOD DST",
+                     owner == 3u && !other && !mod);
+        fx_master_clear(INS_SLCR);
         song.g[G_SLOWN] = 1;
     }
     {
