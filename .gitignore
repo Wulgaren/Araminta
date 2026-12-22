@@ -8,3 +8,6 @@ docs/ARAMINTA_TASKS.md
 core
 .claude/*
 !.claude/skills/
+
+# Stock M-VAVE FM-1 firmware (proprietary), kept for comparison only
+reference/
