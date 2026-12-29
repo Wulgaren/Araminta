@@ -102,6 +102,13 @@ Splash and ABOUT show `v6.0`.
   Chords, STRUM and the ARP follow it, and it is kept across power off. Recording stores it as the step's VEL in
   AUTOMATION, and turning it under REC rewrites the VEL of the steps that play.
 
+### Piano roll
+
+- **The view stands still while the pattern plays.** It fits the notes of the whole pattern instead of following
+  the play head. Notes further apart than the usual rows can show get lower rows, so all are in view.
+- **Clearer beats and keys.** The beat lines are brighter, and the keyboard's white keys are the light ones on
+  every palette.
+
 ### Browser emulator
 
 - **Keys glide.** Hold the pointer down and slide it across the keybed to play the keys it passes.

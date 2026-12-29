@@ -4448,6 +4448,26 @@ static int test_piano_roll(void)
     }
     key_up(7); frames(100);
     song.rec = 0;
+    for (i = 0; i < NSTEP; i++) step_clear(&t->step[i]);              /* C2 and C6 in turn, then C3 on page 2 */
+    for (i = 0; i < 32u; i += 2u) {
+        t->step[i].time = ST_NOTE; t->step[i].n = 1;
+        step_set_note(&t->step[i], 0, i >= 16u ? 48 : i % 4u ? 84 : 36);
+    }
+    cursor_set(0); frame();
+    lo0 = proll.lo;
+    for (ok = 1, i = 0; i < 32u; i++) {
+        cursor_set((int32_t)i); frame();
+        ok &= proll.lo == lo0 && pr_row_y(84) >= PR_Y0 && pr_row_y(36) < PR_Y0 + 105;
+        if (i % 2u == 0u)
+            ok &= pr_is_bar(PR_X0 + (i % 16u) * PR_CW + 6u, Y_GRAPH + (uint32_t)pr_row_y(i >= 16u ? 48 : i % 4u ? 84 : 36));
+    }
+    bad += check("  notes four octaves apart: all in view, the view still as the cursor walks both pages", ok);
+    for (ok = 1, i = 0; i < NPALETTES; i++) {
+        palette_set(i); ui.force = 1; frame();
+        ok &= ux_luma(swap16(host_screen[(Y_GRAPH + (uint32_t)pr_row_y(62)) * 240u + PR_KX + 2])) >
+              ux_luma(swap16(host_screen[(Y_GRAPH + (uint32_t)pr_row_y(61)) * 240u + PR_KX + 2]));
+    }
+    bad += check("  every palette: the white keys lighter than the black", ok);
     return bad;
 }
 

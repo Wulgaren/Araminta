@@ -848,6 +848,7 @@ static void roll_scene(int s)
     default: break;
     }
     ui.bank = (uint8_t)(ui.cursor / 16u);
+    proll.init = 0;                                  /* (ui.frame stands still here: fit the view anew) */
 }
 
 /* 1.5.1 SEQ > DETAIL (#199; ui_graph.c graph_detail): the selected track's steps given CHANCE, RATCH, NUDGE and VEL
