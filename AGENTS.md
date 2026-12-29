@@ -119,6 +119,18 @@ reuses `felucca.o` and rebuilds only what changed. While iterating on load, swee
 Do not also run the suite a second time with the other setting, and do not push until it prints
 `ALL HOST TESTS PASSED`.
 
+## Changelog and README text
+
+Write `CHANGELOG.md` entries and README "New in" lines for someone who plays the FM-1 and has never seen the code:
+
+- Say what was wrong or missing before, then what the player sees or hears now.
+- Use everyday words and whole sentences, one idea each. Name knobs, pages and presets as the screen shows them.
+- Keep code names, pixel sizes, memory figures and test changes in the commit message.
+- Always include what happens to saved projects, presets and backups when the change affects them.
+
+Example: "**The piano roll no longer jumps around while a pattern plays.** Before, it scrolled up and down to follow each
+note. Now it shows all the notes of the pattern at once and stays put."
+
 ## Rough map (source → host binary)
 
 | Touch | Binary under `build/host/` |
