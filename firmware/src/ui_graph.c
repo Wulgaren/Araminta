@@ -213,25 +213,26 @@ static void graph_tape(void)
 static int32_t bar_x(uint32_t i) { return 12 + (int32_t)(i % 16u) * 13 + (int32_t)(i % 16u / 4u) * 4; }
 
 /* STEP page (a melodic track): a piano roll of the cursor's 16-step page. PR_ROWS semitone rows of PR_RH px,
- * the highest on top; on the left the C rows named (S, DIM) and a keyboard strip (white keys RAISE, black keys a
- * shorter DIM; a key held on the track: its row ACCENT). Rows in the track's scale (SCL ROOT / SCALE) are tinted
- * LANE, a C row closes with a RAISE line; step lines GRID, every 4th RAISE. A note is a 9 x 3 bar in
+ * the highest on top; on the left the C rows named (S, DIM) and a keyboard strip (light keys, the black ones dark and
+ * shorter, on every palette; a key held on the track: its row ACCENT). Rows in the track's scale (SCL ROOT / SCALE)
+ * are tinted LANE, a C row closes with a RAISE line; step lines GRID, every 4th DIM. A note is a 9 px bar in
  * its column (an accent: TEXT, the row's full height; the cursor step's notes: ACCENT), chords stacked, lane hits as
  * their notes (a RATCH step's bars in its 2..4 parts, 1 px apart); a TIE carries the bars of the note before through
  * its column; a REST is empty; a slide is a TEXT diagonal from the end of its bar into the next note (not from a
  * RATCH step: it never slides out). Notes outside
  * the view: a 1 px mark on the edge. The cursor: a TEXT column frame; the playhead (only when it is not the cursor
- * step): a 1 px ACCENT line. The view (proll.lo, the bottom row) fits the notes of the page, else centres on the
- * cursor's note, and follows in steps (a
- * third of the way per frame); graph_signature() holds it, so a page that does not change is not drawn again. */
-#define PR_ROWS 21                                  /* semitones shown (1.75 octaves) */
-#define PR_RH 5                                     /* px per row */
+ * step): a 1 px ACCENT line. The view (proll.lo, the bottom row; proll.rh) fits the notes of the whole pattern, never
+ * the cursor's, so it stands still while the pattern plays: the rows are 5 px, lower when the notes lie further apart.
+ * graph_signature() holds it, so a page that does not change is not drawn again. */
+#define PR_H 105                                    /* px, all rows */
+#define PR_RH ((int32_t)proll.rh)                   /* px per row: 5 .. 1 */
+#define PR_ROWS (PR_H / PR_RH)                      /* semitones shown: 21 (1.75 octaves) .. 105 */
 #define PR_Y0 9                                     /* the top row (canvas y) */
 #define PR_X0 35                                    /* the first step column */
 #define PR_CW 12                                    /* px per step */
 #define PR_KX 24                                    /* the keyboard strip, 9 px */
 static struct {
-    uint8_t lo, trk, init, moving;                    /* lo: the note of the bottom row; moving: on its way */
+    uint8_t lo, rh, trk, init, moving;                /* lo: the note of the bottom row; moving: on its way */
     uint32_t frame;
 } proll;
 static const uint8_t KEY_BLACK[12] = {0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0};
@@ -249,32 +250,29 @@ static uint32_t pr_src(const track_t *t, uint32_t si, uint32_t len)   /* the ste
         si = (si + len - 1u) % len;
     return step_on(&seq_steps(t)[si]) ? si : NSTEP;
 }
-/* the rows lit by keys held on the selected track (bit r: row r from the top) */
-static uint32_t pr_held(void)
+/* the notes of the keys held on the selected track, a bit each */
+static void pr_held(uint32_t m[4])
 {
-    uint32_t k, i, m = 0;
+    uint32_t k, i;
+    memset(m, 0, 4u * sizeof m[0]);
     for (k = 0; k < 27u; k++)
         if (kb_chn[k] && kb_trk[k] == song.sel)
-            for (i = 0; i < kb_chn[k]; i++) {
-                int32_t r = (int32_t)proll.lo + PR_ROWS - 1 - kb_chord[k][i];
-                if (r >= 0 && r < PR_ROWS)
-                    m |= 1u << r;
-            }
-    return m;
+            for (i = 0; i < kb_chn[k]; i++)
+                m[(kb_chord[k][i] >> 5) & 3u] |= 1u << (kb_chord[k][i] & 31u);
 }
-/* once a frame: the view toward the page's notes (centred; once there it stays while they fit); at once on a redraw
- * forced, a gap in the frames, another track or MENU > ANIM OFF */
+/* once a frame: the view on the pattern's notes (centred; once there it stays while they fit); centred again on a
+ * redraw forced, a gap in the frames, another track or row height */
 static void pr_follow(const track_t *t)
 {
-    uint32_t i, j, len = (uint32_t)t->p[P_SLEN], base = ui.bank * 16u;
-    int32_t lo = 127, hi = -1, tgt, d, cur = proll.lo;
-    int snap = ui.force || !proll.init || proll.trk != song.sel || ui.frame != proll.frame + 1u || (ui_prefs & PREF_ANIM_OFF);
+    uint32_t i, j, len = (uint32_t)t->p[P_SLEN];
+    int32_t lo = 127, hi = -1, tgt, d, rh = 5, cur = proll.lo;
+    int fresh = ui.force || !proll.init || proll.trk != song.sel || ui.frame != proll.frame + 1u, snap;
     if (proll.init && proll.frame == ui.frame)
         return;
-    for (i = 0; i < 16u && base + i < len; i++) {
-        uint32_t s = pr_src(t, base + i, len);
-        for (j = 0; s < NSTEP && j < 4u + NLANE; j++) {
-            int32_t n = pr_note(&seq_steps(t)[s], j);
+    for (i = 0; i < len; i++) {
+        const step_t *st = &seq_steps(t)[i];
+        for (j = 0; step_on(st) && j < 4u + NLANE; j++) {
+            int32_t n = pr_note(st, j);
             if (n < 0)
                 continue;
             lo = n < lo ? n : lo;
@@ -283,12 +281,12 @@ static void pr_follow(const track_t *t)
     }
     if (hi < 0)
         lo = hi = last_note;
-    if (hi - lo <= PR_ROWS - 1)                     /* all fit: centred, then kept while they fit */
-        tgt = !snap && !proll.moving && lo >= cur && hi <= cur + PR_ROWS - 1 ? cur : (lo + hi + 1) / 2 - PR_ROWS / 2;
-    else {                                            /* too wide: the cursor's (lowest) note in the middle */
-        const step_t *st = &seq_steps(t)[ui.cursor];
-        tgt = (st->n ? step_note(st, 0) : (lo + hi) / 2) - PR_ROWS / 2;
-    }
+    while (rh > 1 && hi - lo >= PR_H / rh)
+        rh--;
+    fresh |= rh != proll.rh;
+    snap = fresh || (ui_prefs & PREF_ANIM_OFF);
+    proll.rh = (uint8_t)rh;
+    tgt = !fresh && !proll.moving && lo >= cur && hi < cur + PR_ROWS ? cur : (lo + hi + 1) / 2 - PR_ROWS / 2;
     tgt = clamp(tgt, 0, 128 - PR_ROWS);
     d = tgt - cur;
     proll.lo = (uint8_t)(snap ? tgt : cur + (d / 3 ? d / 3 : d > 0 ? 1 : d < 0 ? -1 : 0));
@@ -329,17 +327,21 @@ static void pr_bars(const step_t *st, int32_t x, int32_t w, uint16_t c, int acc_
         else if (y >= ybot)
             pr_split(x, ybot - 1, w, 1, c, hits);
         else if (acc)
-            pr_split(x, y, w, PR_RH, c == T_ACCENT ? c : T_TEXT, hits);
-        else
-            pr_split(x, y + 1, w, PR_RH - 2, c, hits);
+            pr_split(x, y, w, PR_RH > 2 ? PR_RH : 2, c == T_ACCENT ? c : T_TEXT, hits);
+        else if (PR_RH == 5)
+            pr_split(x, y + 1, w, 3, c, hits);
+        else                                          /* low rows: 1 px between neighbours, 2 px at least */
+            pr_split(x, y, w, PR_RH > 3 ? 3 : 2, c, hits);
     }
 }
 static void graph_roll(const track_t *t, uint16_t c)
 {
-    uint32_t i, len = (uint32_t)t->p[P_SLEN], base = ui.bank * 16u, ncol, mask = scale_mask(t), held = pr_held();
+    uint32_t i, len = (uint32_t)t->p[P_SLEN], base = ui.bank * 16u, ncol, mask = scale_mask(t), held[4];
+    uint16_t white = ux.light ? T_RAISE : T_MID, black = ux.light ? T_MID : T_RAISE;
     uint64_t locks = motion_lock_steps(trk_index(t));
     int32_t r, ybot = PR_Y0 + PR_ROWS * PR_RH, gw;
     char nb[8];
+    pr_held(held);
     ncol = base < len ? (len - base < 16u ? len - base : 16u) : 0u;
     gw = (int32_t)ncol * PR_CW + 1;
     for (r = 0; r < PR_ROWS; r++) {                 /* rows: the lane, the key, the C names */
@@ -348,10 +350,15 @@ static void graph_roll(const track_t *t, uint16_t c)
         int in = mask == 0xFFFu ? !KEY_BLACK[pc] : (int)((mask >> ((uint32_t)(n - t->p[P_ROOT] + 120) % 12u)) & 1u);
         if (in)
             cv_rect(PR_X0, y, gw, PR_RH, T_LANE);
-        if ((held >> r) & 1u)
-            cv_rect(PR_KX, y, 9, PR_RH - 1, T_ACCENT);
-        else
-            cv_rect(PR_KX, y, KEY_BLACK[pc] ? 5 : 9, PR_RH - 1, KEY_BLACK[pc] ? T_DIM : T_RAISE);
+        if ((held[n >> 5] >> (n & 31)) & 1u)
+            cv_rect(PR_KX, y, 9, PR_RH, T_ACCENT);
+        else {
+            cv_rect(PR_KX, y, 9, PR_RH, white);
+            if (KEY_BLACK[pc])
+                cv_rect(PR_KX, y, 6, PR_RH, black);
+            else if (PR_RH > 2 && (pc == 0u || pc == 5u))   /* C on B, F on E: two white keys meet */
+                cv_rect(PR_KX, y + PR_RH - 1, 9, 1, black);
+        }
         if (pc == 0u) {
             cv_rect(PR_X0, y + PR_RH - 1, gw, 1, T_RAISE);
             note_name(nb, (uint32_t)n);
@@ -368,7 +375,7 @@ static void graph_roll(const track_t *t, uint16_t c)
         }
     }
     for (i = 0; i <= ncol; i++)                       /* step lines, the beats brighter */
-        cv_rect(PR_X0 + (int32_t)i * PR_CW, PR_Y0, 1, ybot - PR_Y0, i % 4u ? T_GRID : T_RAISE);
+        cv_rect(PR_X0 + (int32_t)i * PR_CW, PR_Y0, 1, ybot - PR_Y0, i % 4u ? T_GRID : T_DIM);
     for (i = 0; i < ncol; i++) {
         uint32_t si = base + i;
         int32_t x = PR_X0 + (int32_t)i * PR_CW;
@@ -397,7 +404,7 @@ static void graph_roll(const track_t *t, uint16_t c)
         if ((step_fl(st) & SF_SLIDE) && step_ratchet(st) == 1u &&   /* (a ratcheted step never slides out) */
             ns->time == ST_NOTE && ns->n && y >= PR_Y0 && y < ybot) {
             int32_t ny = clamp(pr_row_y(step_note(ns, 0)), PR_Y0, ybot - PR_RH);
-            cv_line(x + 10, y + 2, x + 14, ny + 2, T_TEXT);   /* the slide into the next note */
+            cv_line(x + 10, y + PR_RH / 2, x + 14, ny + PR_RH / 2, T_TEXT);   /* the slide into the next note */
         }
     }
 }
@@ -1120,9 +1127,11 @@ static uint32_t graph_signature(void)
         if (detail_on())                             /* DETAIL: QUANTIZE (NUDGE's DIM), the lane named in the accent */
             h = (h ^ (0xD1u + (uint32_t)t->p[P_SQNT] * 31u + (ui.hot_t ? ui.hot_col + 1u : 0u) * 977u)) * 2654435761u;
         else if (pg->graph == GR_ROLL && !drum_track(t)) {   /* the roll: its view and the keys held */
+            uint32_t held[4];
             pr_follow(t);
-            h = (h ^ (proll.lo + 1u)) * 16777619u;
-            h = (h ^ pr_held()) * 16777619u;
+            pr_held(held);
+            h = (h ^ (proll.lo + 1u + proll.rh * 256u)) * 16777619u;
+            h = fnv(h, held, sizeof held);
         }
     }
     if (pg->graph == GR_SONG) {                      /* the song, its cursors, and the playing section's lock */

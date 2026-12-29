@@ -12,9 +12,9 @@
  *            step_ratchet, step_nudge), shown where they are not at their default, inside LEN; a row being edited
  *            stays while it is at its default. A NUDGE is dimmed where it does not play (QUANTIZE ON, a ratchet, no note)
  *   VEL      (1.5, #173) a step's velocity (step_t.vel), the level its notes and its hits play at (seq.c seq_step; a
- *            step that never had one, 0, plays 96; live recording stores the played one: the panel's keys 100). Not
- *            listed until + ADD VEL's OCT+ (SHOW) lists every note step inside LEN, until HIDE or the page is left (a
- *            recorded pattern would fill the list otherwise). An ACC step plays 127 whatever its VEL (DIM), a DRUM
+ *            step that never had one, 0, plays 96; live recording stores the played one: the panel's keys'
+ *            VEL, params.c key_vel). Not listed until + ADD VEL's OCT+ (SHOW) lists every note step inside LEN,
+ *            until HIDE or the page is left (a recorded pattern would fill the list otherwise). An ACC step plays 127 whatever its VEL (DIM), a DRUM
  *            step's accented hits too; the others one value for all of the step's hits (no velocity per lane)
  *   + ADD    the last
  * in the order of the steps (a step's CHANCE, its RATCH, its NUDGE, its VEL, then its records by parameter).

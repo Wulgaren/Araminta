@@ -29,6 +29,8 @@ static uint32_t trk_midi_ch(uint32_t i) { (void)i; return 0; }
 static void midi_out_event(uint32_t e) { (void)e; }
 #include "../firmware/src/panel.c"
 static void settings_save(void) {}
+#define KEY_VEL_DEF 100                               /* params.c: the PITCH page's VEL */
+static uint8_t key_vel = KEY_VEL_DEF;
 #if __has_include("../firmware/src/favorites.c")
 #include "../firmware/src/favorites.c"
 #endif
@@ -167,6 +169,15 @@ int main(void)
             q = p; assert(settings_import(&q, sizeof q) == 1 && !memcmp(&q, &p, sizeof q));
             settings_export(&q); assert(q.favorites.factory[15][28] == want);
         }
+        p = original; assert(settings_import(&p, sizeof p) == 1);
+    }
+    {   /* the keys' VEL in favorites.factory[15][25]: 0 in every older record = 100; past 127 = 100 */
+        persist_t q;
+        p = original; assert(settings_import(&p, sizeof p) == 1 && key_vel == 100u);
+        key_vel = 37u; q = p; settings_export(&q); key_vel = 100u;
+        assert(settings_import(&q, sizeof q) == 1 && key_vel == 37u);
+        q.favorites.factory[15][25] = 200u;
+        assert(settings_import(&q, sizeof q) == 1 && key_vel == 100u);
         p = original; assert(settings_import(&p, sizeof p) == 1);
     }
     {   /* 1.2 BOOT RESTORE (ui.c PREF_RESTORE_OFF, bit 7 of MENU's flags, favorites.factory[15][30]): clear in every

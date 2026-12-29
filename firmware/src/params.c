@@ -271,6 +271,12 @@ static const param_desc_t PITCH_DESC = PD("PITCH", F_SEMI, -24, 24, 0);   /* 3.2
  * track's channel (the same state USB / TRS pitch bend writes), so the RPN 0 range and the smoothing apply. */
 static const param_desc_t BEND_DESC = {"PITCH", F_CENT, -200, 200, 0, 0, 0};
 static int16_t bend_card_tmp;
+/* The PITCH page's VEL card: the velocity the panel's keys (and the ARP) play at, on every track. A setting, kept
+ * with the settings (settings_persist.c), not in the project. */
+#define KEY_VEL_DEF 100
+static const param_desc_t KEY_VEL_DESC = {"VEL", F_INT, 1, 127, KEY_VEL_DEF, 0, 0};
+static uint8_t key_vel = KEY_VEL_DEF;
+static int16_t key_vel_tmp;
 
 /* a parameter the sound has: a label and a range (an engine's empty card is "-" with min == max) */
 static int param_live(const param_desc_t *d)
@@ -618,6 +624,7 @@ typedef struct {
 #define PG_STRUM 0xFCu           /* CHORD KNOB 3: the packed P_ALLOC sweep's rate */
 #define PG_STROKE 0xFDu          /* CHORD KNOB 4: the packed P_ALLOC sweep's DOWN / UP / ALT */
 #define PG_BEND 0xFAu            /* the PITCH page's bend card: the selected track's channel bend (midi_control.c) */
+#define PG_VEL 0xF9u             /* the PITCH page's VEL card: key_vel */
 #define PG_CGLD 0xFBu            /* VOICE KNOB 3: PIT GLD, bit 5 of P_ALLOC (chord glide) */
 
 static const page_t PAGES[] = {
@@ -664,7 +671,7 @@ static const page_t PAGES[] = {
     /* VOICE: VCE GLD PIT GLD (POLY) then SPRD / UNI DTN; the PITCH page in every mode. GLMOD / PRIO / ALLOC
      * stay stored, not shown; PAN/PLAY on MIXER */
     {"VOICE", FAM_EDIT, SC_TRACK, GR_NONE, EDIT_SEC_VOX, {P_VOICE, P_GLIDE, PG_CGLD, P_DETUNE}},
-    {"PITCH", FAM_EDIT, SC_TRACK, GR_NONE, EDIT_SEC_VOX, {PG_BEND, 0xFF, 0xFF, 0xFF}},   /* bend in every mode */
+    {"PITCH", FAM_EDIT, SC_TRACK, GR_NONE, EDIT_SEC_VOX, {PG_BEND, PG_VEL, 0xFF, 0xFF}},   /* both in every mode */
 
     /* GLO: Master (SELECT: MASTER / CLOCK) → Song (CLICK / COUNT-IN / LEVEL: MENU > AUDIO) */
     {"MASTER", FAM_GLO, SC_GLOBAL, GR_NONE, GLO_SEC_MASTER, {G_CLIP, G_PUNCH, G_DUCK, G_DREL}},
@@ -852,6 +859,11 @@ static const param_desc_t *page_desc(const page_t *pg, uint32_t slot, int16_t **
         bend_card_tmp = (int16_t)clamp(midi_bend_card_cents(), BEND_DESC.min, BEND_DESC.max);
         *valp = &bend_card_tmp;
         return &BEND_DESC;
+    }
+    if (id == PG_VEL) {
+        key_vel_tmp = key_vel;
+        *valp = &key_vel_tmp;
+        return &KEY_VEL_DESC;
     }
     if (id == P_DETUNE && mode != V_UNISON) {
         if (mode != V_POLY) {

@@ -1,5 +1,60 @@
 # Changelog
 
+## 6.1
+
+The piano roll stands still while it plays, DIST gains SQUASH, and the FM-1's own keys get a velocity. SAX, VIOLA
+and PIANO are corrected, and PHYS and ANALOG gain three presets.
+
+Splash and ABOUT show `v6.1`.
+
+### Keys
+
+- **VEL on VOICE's PITCH page (KNOB 2).** The velocity the FM-1's own keys play at, 1 to 127; it was always 100.
+  Chords, STRUM and the ARP follow it, and it is kept across power off. Recording stores it as the step's VEL in
+  AUTOMATION, and turning it under REC rewrites the VEL of the steps that play.
+
+### Piano roll
+
+- **The view stands still while the pattern plays.** It fits the notes of the whole pattern instead of following
+  the play head. Notes further apart than the usual rows can show get lower rows, so all are in view.
+- **Clearer beats and keys.** The beat lines are brighter, and the keyboard's white keys are the light ones on
+  every palette.
+
+### Effects
+
+- **DIST MODE SQUASH.** A port of the stock FM-1 V15 distortion. It is first in the list and the default for a new
+  track. Projects, presets and automation from before 6.1 keep the MODE they were saved with. SQUASH costs about
+  three times what SOFT does.
+- **OTT brings out quiet detail.** Each band recovers faster, so faint tails stay audible.
+
+### PHYS
+
+- **SAX** is closer to its reference: new breath noise, softer joined notes, and a dry preset.
+- **VIOLA** speaks sooner, with a faster vibrato and a longer, gentler dip on a bow change.
+- **PIANO's lowest notes play in tune.** Notes 0 to 42 were 231 cents flat.
+- **Slow glides are smooth** on mono and legato lines.
+
+### Presets
+
+- **PHYS ICY GUITAR and DRY STING, ANALOG SPR127.** They follow the older presets, so saved sounds keep theirs.
+
+### DRUM-X
+
+- **CR78 loses a click** at the start of its hits.
+
+### Song and SLICER
+
+- **Edits to the playing section are allowed.** They are heard at its next loop. Deleting a section and CLEAR SONG
+  still wait until the song stops.
+- **CLEAR reaches stored sequences.** ALL PATS, ALL TRACKS and a track's ALL also empty the sequences that track is
+  not playing. CLEAR SONG is on the A# black key.
+- **SLICER on MASTER** keeps its page on the track that owns it, and that track can automate PATTERN, RATE and MIX.
+- **The header no longer shows the project slot letter.**
+
+### Web editor
+
+- **Save backup works on a 5.0 device** with a wavetable in a user slot.
+
 ## 6.0
 
 Each track holds eight sequences, and a new SONG arranges them. PIANO, FLUTE, SAX and the CR-78 kit are
