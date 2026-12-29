@@ -30,13 +30,12 @@ stock.
 
 ## New in 6.1
 
-- **The piano roll no longer jumps around during playback.** It used to scroll to follow each note. Now it shows the
-  whole pattern and stays put. The beat lines and keys are easier to see too.
-- **New distortion: SQUASH.** This is the distortion from the stock V15 firmware. New tracks use it by default.
-- **You can set how hard the FM-1's own keys play.** Use VEL on VOICE's PITCH page.
-- **SAX, VIOLA and PIANO sound better.** The lowest piano notes are now in tune.
-- **Three new presets:** ICY GUITAR and DRY STING for PHYS, and SPR127 for ANALOG.
-- **You can edit the song section that is playing.** You hear the change the next time it loops.
+- **SQUASH distortion.** The distortion from the stock V15 firmware, now the default for new tracks.
+- **Key velocity.** VEL on VOICE's PITCH page now sets how hard the FM-1's own keys play.
+- **Edit the song while it plays.** Changes to the playing section are heard at its next loop.
+- **New presets.** ICY GUITAR and DRY STING for PHYS, and SPR127 for ANALOG.
+- The piano roll now shows the whole pattern and no longer jumps around during playback.
+- SAX and VIOLA sound better, and the lowest PIANO notes now play in tune.
 
 Full notes: [CHANGELOG.md](CHANGELOG.md).
 

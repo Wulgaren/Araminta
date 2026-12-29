@@ -2,60 +2,28 @@
 
 ## 6.1
 
-This version fixes the jumping piano roll, adds the stock FM-1 distortion, and lets you set how hard the FM-1's own
-keys play. SAX, VIOLA and PIANO sound better, and there are three new presets.
-
-### Keys
-
-- **You can set the velocity of the FM-1's own keys.** Before, every key played at velocity 100. Now you can choose 1
-  to 127 with VEL (KNOB 2) on VOICE's PITCH page. Chords, STRUM and the ARP use it too, and the FM-1 remembers it when
-  you switch it off. If you record, each step stores the velocity. If you turn VEL while recording, the steps that
-  play get the new value.
-
-### Piano roll
-
-- **The piano roll no longer jumps around while a pattern plays.** Before, it scrolled up and down to follow each note.
-  Now it shows all the notes of the pattern at once and stays put. If the notes are far apart, the rows get thinner so
-  that everything fits.
-- **Beats and keys are easier to see.** The beat lines are brighter. The white keys are now light and the black keys
-  dark in every color palette. Dark palettes used to have them the wrong way round.
-
-### Effects
-
-- **New distortion mode: SQUASH.** This is the distortion from the stock FM-1 V15 firmware. New tracks use it by
-  default. Your older projects, presets and automation keep the mode you saved. SQUASH uses about three times as much
-  CPU as SOFT.
-- **OTT brings out quiet sounds better.** You can now hear faint note endings that used to get lost.
-
-### PHYS
-
-- **SAX sounds more like a real sax.** It has a new breath noise and smoother joined notes, and the preset has no
-  effects on it.
-- **VIOLA responds faster.** Notes start sooner, the vibrato is faster, and bow changes are softer.
-- **The lowest PIANO notes are in tune.** Notes 0 to 42 were more than two semitones flat.
-- **Slow glides are smooth** when you play mono or legato.
-
-### Presets
-
-- **Three new presets:** ICY GUITAR and DRY STING for PHYS, and SPR127 for ANALOG. Your saved sounds do not change.
-
-### DRUM-X
-
-- **The CR78 kit no longer clicks** at the start of its hits.
-
-### Song and SLICER
-
-- **You can edit the song section that is playing.** You hear the change the next time the section loops. To delete a
-  section or use CLEAR SONG, you still have to stop the song first.
-- **CLEAR now empties every sequence.** ALL PATS, ALL TRACKS and a track's ALL used to miss the sequences that were not
-  playing. CLEAR SONG is on the A# black key.
-- **SLICER on MASTER belongs to one track.** Its page stays on that track, and that track can automate PATTERN, RATE
-  and MIX.
-- **The project slot letter is gone** from the top of the screen.
-
-### Web editor
-
-- **Save backup works again** on an FM-1 with version 5.0 and a wavetable in a user slot.
+- **SQUASH distortion.** The distortion from the stock V15 firmware is now a DIST mode, and new tracks use it by default.
+  Saved projects, presets and automation keep the mode they had. SQUASH uses about three times as much CPU as SOFT.
+- **Key velocity.** VEL on VOICE's PITCH page now sets how hard the FM-1's own keys play, from 1 to 127. Chords, STRUM,
+  the ARP and recordings use it too, and the FM-1 remembers it when you switch it off.
+- **Edit the song while it plays.** You can now edit the section that is playing, and you hear the change at its next
+  loop. You still have to stop the song to delete a section or use CLEAR SONG.
+- **New presets.** ICY GUITAR and DRY STING for PHYS, and SPR127 for ANALOG. Your saved sounds do not change.
+- The piano roll now shows the whole pattern and no longer jumps around during playback. If the notes are far apart, the
+  rows get thinner so that everything fits.
+- Beat lines in the piano roll are now brighter.
+- SAX now sounds closer to a real sax, with a new breath noise and smoother joined notes. Its preset has no effects on it.
+- VIOLA notes now start sooner, with a faster vibrato and softer bow changes.
+- OTT now brings out quiet sounds, such as faint note endings.
+- SLICER on MASTER now keeps its page on the track that owns it, and that track can automate PATTERN, RATE and MIX.
+- CLEAR SONG is now on the A# black key.
+- The top of the screen no longer shows the project slot letter.
+- Fix: The lowest PIANO notes now play in tune.
+- Fix: Slow glides are now smooth on mono and legato lines.
+- Fix: The CR78 kit no longer clicks at the start of its hits.
+- Fix: The piano roll's white keys are now light and its black keys dark in every color palette.
+- Fix: ALL PATS, ALL TRACKS and a track's ALL in CLEAR now also empty the sequences that are not playing.
+- Fix: Save backup in the web editor now works on an FM-1 with version 5.0 and a wavetable in a user slot.
 
 ## 6.0
 

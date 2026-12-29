@@ -123,13 +123,21 @@ Do not also run the suite a second time with the other setting, and do not push 
 
 Write `CHANGELOG.md` entries and README "New in" lines for someone who plays the FM-1 and has never seen the code:
 
-- Say what was wrong or missing before, then what the player sees or hears now.
-- Use everyday words and whole sentences, one idea each. Name knobs, pages and presets as the screen shows them.
+- Go straight from the version heading to the list, biggest news first.
+- Give each change one sentence saying what the player can do, see or hear now. "Now" and "no longer" carry the old
+  behaviour. Add a second or third sentence only for a limit, or for where to find it.
+- Open the few big features with a short bold name. Leave the other entries plain.
+- Put bug fixes last, each starting with `Fix:`.
+- Use everyday words. Name knobs, pages and presets as the screen shows them.
+- Say what happens to saved projects, presets and backups when the change affects them.
 - Keep code names, pixel sizes, memory figures and test changes in the commit message.
-- Always include what happens to saved projects, presets and backups when the change affects them.
+- Use one flat list up to about 20 entries. Group a longer release under a few headings.
 
-Example: "**The piano roll no longer jumps around while a pattern plays.** Before, it scrolled up and down to follow each
-note. Now it shows all the notes of the pattern at once and stays put."
+Example:
+
+- **Key velocity.** VEL on VOICE's PITCH page now sets how hard the FM-1's own keys play, from 1 to 127.
+- The piano roll now shows the whole pattern and no longer jumps around during playback.
+- Fix: The CR78 kit no longer clicks at the start of its hits.
 
 ## Rough map (source → host binary)
 
