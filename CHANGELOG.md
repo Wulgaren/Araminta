@@ -96,6 +96,12 @@ Splash and ABOUT show `v6.0`.
 - **FM6 DUBSTEP RISE**, a rising wobble bass, is F16. OWN moves to 16 and B1..B128 to 17..144. Saved sounds find
   their patch as before.
 
+### Keys
+
+- **VEL on VOICE's PITCH page (KNOB 2).** The velocity the FM-1's own keys play at, 1 to 127; it was always 100.
+  Chords, STRUM and the ARP follow it, and it is kept across power off. Recording stores it as the step's VEL in
+  AUTOMATION, and turning it under REC rewrites the VEL of the steps that play.
+
 ### Browser emulator
 
 - **Keys glide.** Hold the pointer down and slide it across the keybed to play the keys it passes.

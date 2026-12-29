@@ -272,8 +272,8 @@ static void key_chord_tone(uint32_t k, track_t *t)
         return;
     }
     kb_chn[k] = (uint8_t)(i + 1u);
-    chord_strum_input(t, note, 100, &kb_strum[k], i);
-    midi_out_event(0x09u | (0x90u | mc) << 8 | note << 16 | 100u << 24);
+    chord_strum_input(t, note, kb_strum[k].vel, &kb_strum[k], i);
+    midi_out_event(0x09u | (0x90u | mc) << 8 | note << 16 | (uint32_t)kb_strum[k].vel << 24);
 }
 static void midi_chord_tone(mchord_t *m)
 {

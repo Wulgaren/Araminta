@@ -1301,6 +1301,13 @@ static void edit_param(uint32_t slot, int32_t steps)
         ui.force = 1;
         return;
     }
+    if (pg->id[slot] == PG_VEL) {
+        key_vel = (uint8_t)v;
+        motion_capture_vel(TSEL, key_vel);
+        settings_later();
+        ui.force = 1;
+        return;
+    }
     if (pg->id[slot] == PG_STRUM || pg->id[slot] == PG_STROKE) {
         uint32_t rate = pg->id[slot] == PG_STRUM ? (uint32_t)v : sweep_rate(TSEL);
         uint32_t stroke = pg->id[slot] == PG_STROKE ? (uint32_t)v : sweep_stroke(TSEL);

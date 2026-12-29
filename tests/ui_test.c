@@ -3463,6 +3463,56 @@ static int test_edit_cycle(void)
              motion.event[0].param == P_SPRD && TSEL->p[P_SPRD] > 0;
         song.rec = 0; seq_stop();
         bad += check("VOICE K4 in POLY with REC: motion records P_SPRD, not P_DETUNE", ok);
+        /* PITCH page K2: the velocity the panel's keys play at, recorded into the step's VEL */
+        {
+            uint32_t wk = white(2), i;
+            ui_power_on();
+            set_engine_of(TSEL, 0); TSEL->engine = TSEL->eng_req;
+            press(B_EDIT); press(B_EDIT); turn(EN_SELECT, 1); frame();
+            d = page_desc(cur_page(), 1, &vp);
+            ok = d && str_eq(d->label, "VEL") && *vp == 100;
+            key_down(wk);
+            ok &= TSEL->m_vel == 100;
+            key_up(wk);
+            for (i = 0; i < 200u; i++)
+                turn(EN_K1 + 1, -1);
+            page_desc(cur_page(), 1, &vp);
+            ok &= *vp == 1;
+            for (i = 0; i < 39u; i++) {
+                fm1_ms += 1000u;
+                turn(EN_K1 + 1, 1);
+            }
+            page_desc(cur_page(), 1, &vp);
+            ok &= *vp == 40;
+            key_down(wk);
+            ok &= TSEL->m_vel == 40;
+            key_up(wk);
+            bad += check("PITCH page K2 VEL: 100 by default, 1..127, the keys play at it", ok);
+            for (i = 0; i < NSTEP; i++)
+                memset(&TSEL->step[i], 0, sizeof TSEL->step[i]);
+            song.rec = 1; seq_start(); events_block(CTL);
+            key_down(wk); key_up(wk);
+            ok = TSEL->step[0].time == ST_NOTE && TSEL->step[0].n == 1u && TSEL->step[0].vel == 40;
+            fm1_ms += 1000u;
+            turn(EN_K1 + 1, 1);
+            ok &= TSEL->step[0].vel == 41 && TSEL->step[1].vel == 0;
+            song.rec = 0;
+            fm1_ms += 1000u;
+            turn(EN_K1 + 1, 1);
+            ok &= TSEL->step[0].vel == 41;
+            seq_stop();
+            bad += check("  REC: a key's note stores it as the step's VEL, a turn rewrites the playing step's; not without REC", ok);
+            ui_power_on();
+            TSEL->engine = TSEL->eng_req;
+            TSEL->p[P_AMODE] = AM_UP;
+            TSEL->p[P_APROB] = 127;
+            key_down(wk);
+            arp_tick(TSEL, 1);
+            ok = TSEL->arp_note && TSEL->m_vel == 42;
+            key_up(wk);
+            bad += check("  the ARP plays at it", ok);
+            key_vel = KEY_VEL_DEF;
+        }
     }
 
 

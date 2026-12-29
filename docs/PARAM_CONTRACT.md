@@ -20,7 +20,7 @@ indexed only by real P_* ids; every other space is either a separate storage are
 | Motion-only FX targets | `MFX_TIME..MFX_DAMP`, ids 49..53; numerically `P_M1SRC..P_M2DST`; `MFX_TSPEED` / `MFX_TWOW` are ids 41 / 42 (`P_TAPEMIX` / `P_LSMOOTH`) | **never as a target**: `fx_target_ptr()` reaches `song.g` or a bus | project motion records; long DLY TIME takes ids 54..59 on disk; TAPE SPEED packs 25..400 into one byte | `MOTION` ops; project motion record | AUTOMATION FX rows; EFFECTS / DEST lists |
 | UI-only step rows | `EV_VEL` 251, `EV_NUDGE` 252, `EV_CHANCE` 253, `EV_RATCH` 254; 0xFF = none | no | the step's own `chance` / `ratchet` / `nudge` / `vel` fields | **never** | AUTOMATION rows |
 | Page-only CHORD cards | `PG_STRUM` 252, `PG_STROKE` 253 | no | none; the edit packs `P_ALLOC` | **never** | CHORD K3 / K4 |
-| Page-only VOICE cards | `PG_BEND` 250, `PG_CGLD` 251 | no | `PG_BEND`: live bend; `PG_CGLD`: bit 5 of `P_ALLOC` | **never** | VOICE K3 (PIT GLD, POLY); PITCH page K1 (PITCH) |
+| Page-only VOICE cards | `PG_VEL` 249, `PG_BEND` 250, `PG_CGLD` 251 | no | `PG_VEL`: the setting `key_vel`; `PG_BEND`: live bend; `PG_CGLD`: bit 5 of `P_ALLOC` | **never** | VOICE K3 (PIT GLD, POLY); PITCH page K1 (PITCH), K2 (VEL) |
 
 Rules that fall out:
 
@@ -176,7 +176,7 @@ PLAY OFF bypasses its playback.
 ### PG_BEND: the PITCH page bend card
 
 - `PG_BEND` 250 is the page id of `PITCH`, shown in every voice mode (`ui.c` `page_visible`). `PITCH`
-  is the page after `VOICE`; its first knob is PITCH and the rest are blank.
+  is the page after `VOICE`; its first knob is PITCH, its second VEL (`PG_VEL`), the rest are blank.
 - It is not stored, not `p[]`, not a motion id and never reaches the wire. `page_desc()` synthesizes
   `BEND_DESC` (label `PITCH`, `F_CENT`, -200..200 cent) and a temporary value; the knob handler writes the
   selected track's channel bend (`midi_control.c midi_bend_card_set`) and returns before `*vp` and
@@ -186,6 +186,14 @@ PLAY OFF bypasses its playback.
   `track_select()` recentres the channel it last drove, so no track is left bent.
 - Files: `params.c` (`PG_BEND`, `BEND_DESC`, `PAGES`, `page_desc`), `midi_control.c`, `ui.c` (`page_visible`,
   `lock_id`, `track_select`), `ui_input.c` (the page knob write), `icons.c`, `tests`.
+
+### PG_VEL: the PITCH page's VEL card
+
+- `PG_VEL` 249 sets `key_vel` (1..127, default 100): the velocity of the panel's keys, their chords and STRUM, the
+  ARP, and their MIDI OUT. Notes from MIDI IN keep their own, except through the ARP. One value for every track.
+- It is a setting (`favorites.factory[15][25]`, 0 = 100), not `p[]`, not a motion id, and never reaches the wire.
+- Its automation is the step's own VEL (`EV_VEL`): a recorded note stores it there, and a turn while REC records
+  rewrites the VEL of the step it lands on (`motion.c motion_capture_vel`), if that step plays a note.
 
 ### PG_CGLD: VOICE's PIT GLD switch
 

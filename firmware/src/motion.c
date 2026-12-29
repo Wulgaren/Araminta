@@ -408,6 +408,18 @@ static int motion_capture_bend(track_t *t, int32_t cents)
     units = (cents * 4 + (cents >= 0 ? 12 : -12)) / 25;   /* rounded */
     return motion_set_event(t, idx, MFX_BEND, (int16_t)clamp(units, -32, 32));
 }
+/* the PITCH page's VEL turned while REC records: the VEL of the step it lands on, if that plays a note (96 is stored
+ * as 0: ui_events.c ev_sput) */
+static void motion_capture_vel(track_t *t, uint32_t vel)
+{
+    uint32_t idx;
+    step_t *s;
+    if (!motion_rec_step(t, &idx))
+        return;
+    s = &t->step[idx];
+    if (s->time == ST_NOTE && (s->n || s->hit))
+        step_set_vel(s, vel == 96u ? 0u : vel);
+}
 /* step `step` starts: the locks of the step before go back to what sounds without them: the latest automation event
  * of track t's id at a step up to this one in this pass (motion_restore at step 0 starts each pass), else the sound's
  * own value */

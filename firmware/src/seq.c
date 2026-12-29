@@ -341,8 +341,8 @@ static __attribute__((noinline)) void arp_chord(track_t *t, const uint32_t *list
             t->arp_note = (uint8_t)nt;
         else
             t->arp_ch[i - 1u] = (uint8_t)nt;
-        arp_take_on(t, nt, 100);
-        trk_note_on(t, nt, 100);
+        arp_take_on(t, nt, key_vel);
+        trk_note_on(t, nt, key_vel);
     }
 }
 
@@ -516,8 +516,8 @@ static __attribute__((noinline)) void arp_drone_sync(track_t *t)
             t->arp_note = (uint8_t)nt;
         else
             t->arp_ch[i - 1u] = (uint8_t)nt;
-        arp_take_on(t, nt, 100);
-        trk_note_on(t, nt, 100);
+        arp_take_on(t, nt, key_vel);
+        trk_note_on(t, nt, key_vel);
     }
 }
 
@@ -542,8 +542,8 @@ static __attribute__((noinline)) void arp_fire(track_t *t, uint32_t period)
             return;
         }
         t->arp_note = (uint8_t)list[j];
-        arp_take_on(t, t->arp_note, 100);            /* recording: what the arp plays */
-        trk_note_on(t, t->arp_note, 100);
+        arp_take_on(t, t->arp_note, key_vel);        /* recording: what the arp plays */
+        trk_note_on(t, t->arp_note, key_vel);
         chord_auto_observe(t, t->arp_note);
     }
 }
@@ -1188,7 +1188,7 @@ static void key_on(uint32_t k, track_t *t)
     uint32_t n = chord_build(t, kb_note[k], kb_chord[k]), i, mc = trk_midi_ch(trk_index(t));
     kb_chn[k] = 0;
     in_key = (uint8_t)(k + 1u);                     /* (the arp keeps the key: arp_add) */
-    if (chord_strum_begin(t, kb_chord[k], n, &kb_strum[k], 100)) {
+    if (chord_strum_begin(t, kb_chord[k], n, &kb_strum[k], key_vel)) {
         key_chord_tone(k, t);
         kb_strum_pending |= 1u << k;
     } else {
@@ -1196,8 +1196,8 @@ static void key_on(uint32_t k, track_t *t)
             uint32_t x = kb_chord[k][i];
             if (midi_local_held(t, x))
                 continue;
-            input_on(t, x, 100);
-            midi_out_event(0x09u | (0x90u | mc) << 8 | x << 16 | 100u << 24);
+            input_on(t, x, key_vel);
+            midi_out_event(0x09u | (0x90u | mc) << 8 | x << 16 | (uint32_t)key_vel << 24);
         }
         kb_chn[k] = (uint8_t)n;
     }
