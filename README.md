@@ -28,18 +28,15 @@ stock.
   [Coming from Felucca 1.5](#coming-from-felucca-15).
 - **From an older Araminta:** install over it. Your data stays.
 
-## New in 6.0
+## New in 6.1
 
-- **Eight sequences per track.** Each with its own steps, LEN and automation, saved with the project.
-- **A new SONG.** GLO > SONG arranges up to 16 sections. In each, every track plays a list of sequences and
-  pauses; a shorter list loops. Edit a section while another plays, or from the web editor's SONG panel.
-- **Synthesized PIANO, FLUTE, SAX and CR-78.** They are PHYS and DRUM-X voices now, so the SAMPLE and GRAIN
-  engines retire. Old projects load the matching voice.
-- **The delay grains.** DELAY K4's new GRAIN position turns K1..K3 into SIZE, DENS and SPRD.
-- **PHYS GUITAR.** TYPE on EDIT 2 picks acoustic, single coil or electric bass, with ACOUSTIC GTR, SINGLE COIL
-  and ELEC BASS presets.
-- **New presets.** DRUM-X kits MARTIAL, RIVET, SPLICE and BACKLINE, a deep house HOUSE, ANALOG 303, FM6
-  DUBSTEP RISE.
+- **A steady piano roll.** The view fits the whole pattern and stands still while it plays, with clearer beat lines
+  and keys.
+- **DIST MODE SQUASH.** The stock V15 distortion, now the default for a new track.
+- **Key velocity.** VEL on VOICE's PITCH page sets how hard the FM-1's own keys play.
+- **Better SAX, VIOLA and PIANO.** The piano's lowest notes play in tune.
+- **New presets.** PHYS ICY GUITAR and DRY STING, ANALOG SPR127.
+- **Edit the playing song section.** The change is heard at its next loop.
 
 Full notes: [CHANGELOG.md](CHANGELOG.md).
 
@@ -78,7 +75,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
   per track.
 - **Arpeggiator** with 14 modes, **15 scales**, chord keys with voicings and beat-synced STRUM.
 - **2 LFOs** (free or tempo-synced), an **8-slot mod matrix** per track, envelope times as note values.
-- **Effects.** DIST (with OTT), FILTER, CRUSH, PHASER, FLANGER, CHORUS, delay (with a GRAIN mode), reverb (HALL,
+- **Effects.** DIST (with SQUASH and OTT), FILTER, CRUSH, PHASER, FLANGER, CHORUS, delay (with a GRAIN mode), reverb (HALL,
   ROOM, SPRING, SHIMR, CLOUD), SLICER, TAPE, and a master clipper, kick punch and sidechain duck.
 - **Presets.** Factory sounds, 96 user slots, 4 projects. Autosave restores your music at power-on.
 - **Undo.** Hold SAVE.
