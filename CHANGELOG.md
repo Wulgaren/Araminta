@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.2
+
+- **BRUSHES drum kit.** DRUM-X now has a jazz kit played with wire brushes, the last one in its list. The CLAP key plays
+  a long sweep across the snare, the RIM key a cross-stick and the BELL key the ride cymbal.
+- **BRUSH drum sound.** Any DRUM-X sound can now be a brush: pick BRUSH with ENGI on EDIT's SOUND page. STRK chooses a
+  tap, a slap, a sweep or a swirl, and LEN on the MOVEMENT page sets how long the stroke lasts.
+- Your saved projects and presets do not change. A project that uses BRUSH does not load on firmware before 6.2.
+- The first step of each beat now has a bigger dot in the drum step grid.
+
 ## 6.1
 
 - **SQUASH distortion.** The distortion from the stock V15 firmware is now a DIST mode, and new tracks use it by default.

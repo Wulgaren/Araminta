@@ -28,14 +28,11 @@ stock.
   [Coming from Felucca 1.5](#coming-from-felucca-15).
 - **From an older Araminta:** install over it. Your data stays.
 
-## New in 6.1
+## New in 6.2
 
-- **SQUASH distortion.** The distortion from the stock V15 firmware, now the default for new tracks.
-- **Key velocity.** VEL on VOICE's PITCH page now sets how hard the FM-1's own keys play.
-- **Edit the song while it plays.** Changes to the playing section are heard at its next loop.
-- **New presets.** ICY GUITAR and DRY STING for PHYS, and SPR127 for ANALOG.
-- The piano roll now shows the whole pattern and no longer jumps around during playback.
-- SAX and VIOLA sound better, and the lowest PIANO notes now play in tune.
+- **BRUSHES drum kit.** A jazz kit played with wire brushes, the last kit in DRUM-X.
+- **BRUSH drum sound.** Any DRUM-X sound can now be a brush tap, slap, sweep or swirl.
+- The first step of each beat now has a bigger dot in the drum step grid.
 
 Full notes: [CHANGELOG.md](CHANGELOG.md).
 
