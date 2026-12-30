@@ -48,17 +48,18 @@ typedef struct {                                         /* a hit */
                                                           * stroke, long or short */
     uint16_t hpos;                                       /* half-rate samples since the hit: the CLAP's three claps, GR */
     int16_t pn;                                          /* the NOISE pitch modulation's value, held 64 samples (JIANT's
-                                                          * block; ours is CTL) */
+                                                          * block; ours is CTL); (BRUSH) the hit's draw */
     uint8_t pb;                                          /* .. blocks since it was drawn */
     uint8_t tn;                                          /* (MODEL TEETH) the teeth still to strike */
     uint16_t tc;                                         /* .. half-rate samples to the next */
-    int32_t ec;                                          /* (TEETH) the tooth's envelope, (CLICK) the hit's, Q15 */
+    int32_t ec;                                          /* (TEETH) the tooth's envelope, (CLICK) the hit's, (BRUSH) the
+                                                          * bristles' level: Q30 */
     uint32_t mph[6];                                     /* (METAL) the six squares' phases */
     int32_t mlp, ms1;                                    /* (METAL) the sizzle's high-pass: its last output and input */
     int32_t mhp, mhx;                                    /* (METAL) its high-pass's last output and input */
     uint32_t crph[DX_CR_NM];                             /* (CR78) the modes' phases */
     int32_t cry1[DX_CR_NS], cry2[DX_CR_NS];              /* (CR78) the all-pole sections' last two outputs */
-    int32_t crlp;                                        /* (CR78) the COLOR tilt's low-pass state */
+    int32_t crlp;                                        /* (CR78) the COLOR tilt's low-pass state, (BRUSH) the hand's pressure */
     uint32_t crpos;                                      /* (CR78) the hit's position, 44.1 kHz frames Q16 */
 } dx_voice_t;
 #define DX_PN_BLK (CTL < 64 ? 64u / CTL : 1u)
@@ -87,8 +88,14 @@ typedef struct {                                         /* a hit */
  *          modes (a cos and a sin curve each, on the lane's knots) and/or its filtered noise, at half rate. PITCH
  *          transposes the modes (64: the fitted pitch, 3/4 semitone a step), DECAY the curves' time (64: 1x, 0: 4x
  *          shorter, 127: 2x longer), NOISE the noise level (64: as fitted, 0: none, 127: +12 dB), COLOR the noise's
- *          brightness tilt (64: flat); PMOD unused. The hit ends past its last knot */
-enum { DXV_CLASSIC, DXV_SHELL, DXV_METAL, DXV_TEETH, DXV_CLICK, DXV_CR78, DXV_N };
+ *          brightness tilt (64: flat); PMOD unused. The hit ends past its last knot
+ *   BRUSH  a wire brush on a head (fitted to Swirly Drums' snare, stirs and toms, CC0): the bristles, noise through the
+ *          FILTER (wide) at COLOR, their level drawn by the stroke (WAVE: TAP, SLAP, SWEEP, SWIRL; DX_BRUSH_ENV) over
+ *          PMOD's length (8 .. 720 ms), then falling with DECAY (SNAP: CLASSIC's, 8 ms at most); under them the head, three
+ *          modes from PITCH falling with DECAY; DRIVE the snare's wires, answering the head (its square). No two hits alike: each
+ *          draws its length and brightness (+-10 %, +-3 COLOR), and the hand's pressure wanders. The velocity presses
+ *          the head: a soft hit is mostly wire */
+enum { DXV_CLASSIC, DXV_SHELL, DXV_METAL, DXV_TEETH, DXV_CLICK, DXV_CR78, DXV_BRUSH, DXV_N };
 static uint8_t dx_mdl[8];
 static const uint16_t DX_SHELL_R[4] = {4096, 5808, 7946, 6554};          /* the second sine's ratio, Q12 */
 static const uint16_t DX_SHELL_G[4] = {0, 5900, 32767, 16384};           /* .. its level, Q15 */
@@ -102,6 +109,12 @@ static const uint16_t DX_TEETH_T[4] = {2185, 6554, 8738, 18569};         /* the 
 static const uint16_t DX_METAL_HP[4][2] = {{0, 0}, {10985, 5585}, {10071, 3757}, {8936, 1488}};   /* METAL's high-pass, Felucca's
                                                           * bilinear one-pole (Felucca's fdv_hp1): y = g (x - x1) + p y1,
                                                           * g p Q14, u = pi fc / FS: off 6.9 8.8 11.7 kHz */
+static const uint8_t DX_BRUSH_ENV[4][9] = {              /* (BRUSH) a stroke's level at each eighth of its length */
+    {0, 150, 255, 140, 120, 190, 170, 70, 24},           /* TAP: the bristles land, spring back, settle */
+    {0, 255, 150, 90, 65, 45, 32, 22, 14},               /* SLAP: all at once */
+    {0, 26, 60, 110, 175, 240, 255, 150, 40},            /* SWEEP: across the head, lifted off */
+    {0, 90, 180, 205, 140, 110, 190, 255, 90},           /* SWIRL: round it, there and back */
+};
 static const uint16_t DX_METAL_R[8][6] = {               /* Felucca's (its FDV_METAL_R), Q12; 0: still */
     {4096, 6073, 7374, 10428, 10774, 15961},             /* the classic analog hats */
     {4096, 5800, 6560, 7530, 8810, 10650},               /* the cymbal */
@@ -276,6 +289,81 @@ static __attribute__((noinline)) void dx_click(dx_voice_t *v, int32_t *y, uint32
     v->ec = e;
     *php = ph;
     *ph2p = ph2;
+}
+/* (MODEL BRUSH) the bristles' level at the block's end, Q15: stroke w at the half-rate sample pos of its len (past it
+ * the last one, held) under the fall en (Q30), plus the wires' (Q15, 0 without), moved by the hand's pressure, a random
+ * walk of ~14 Hz (SWEEP, SWIRL ~3 Hz: faster than that a long stroke scrapes). It is kept for the next block's start (v->ec), pos too */
+static __attribute__((noinline)) int32_t dx_brush_level(dx_voice_t *v, uint32_t w, uint32_t pos, uint32_t len,
+                                                        int32_t en, int32_t wires)
+{
+    const uint8_t *c = DX_BRUSH_ENV[w];
+    uint32_t u = (pos < len ? pos : len) * 32768u / len, i = u >> 12;
+    int32_t e = i > 7u ? c[8] << 7 : (c[i] << 7) + (((c[i + 1u] - c[i]) * (int32_t)(u & 4095u)) >> 5);
+    e = mulq15(e, en >> 15) + wires;
+    v->crlp += (((int32_t)noise32(&v->rng) >> 16) - v->crlp) >> (w < 2u ? 4 : 6);
+    e = clamp(e + mulq15(e, clamp(v->crlp * (w < 2u ? 2 : 4), -24576, 24576)), 0, 32767);
+    v->ec = e << 15;
+    v->hpos = (uint16_t)(pos < 65535u ? pos : 65535u);
+    return e;
+}
+/* (MODEL BRUSH) SWEEP's and SWIRL's bristles added to y at full rate (at half rate a held noise's image shows, 14 ..
+ * 18 kHz): noise through the filter flt at cut (Q 0.7), its gain g (Q23) stepping dg a sample */
+static __attribute__((noinline)) void dx_brush_sweep(dx_voice_t *v, int32_t *y, uint32_t n, uint32_t flt, int32_t cut,
+                                                     int32_t g, int32_t dg)
+{
+    const int32_t kd = 6000;
+    int32_t ic1 = v->ic1, ic2 = v->ic2, rng = v->rng;
+    uint32_t i;
+    tsvf_t c;
+    tsvf_coef_k(&c, cut << 8, kd);
+    for (i = 0; i < n; i++, g += dg) {
+        int32_t r = mulq15((int32_t)noise32(&rng) >> 17, g >> 8), v3 = r - ic2;
+        int32_t v1 = (c.a1 * ic1 + c.a2 * v3) >> 13, v2 = ic2 + ((c.a2 * ic1 + c.a3 * v3) >> 13);
+        ic1 = clamp(2 * v1 - ic1, -150000, 150000);
+        ic2 = clamp(2 * v2 - ic2, -150000, 150000);
+        r = flt == DXF_LP ? v2 : flt == DXF_BP ? v1 : r - ((kd * v1) >> 12) - v2;
+        y[i] += clamp(r * 2, -32767, 32767);
+    }
+    v->ic1 = ic1;
+    v->ic2 = ic2;
+    v->rng = rng;
+}
+/* (MODEL BRUSH) the oscillator's gain og under the velocity: it presses the head, a snare's (on its wires) more */
+static __attribute__((noinline)) int32_t dx_brush_press(int32_t og, int32_t sv, int wires)
+{
+    sv = sv ? sv : 127;
+    return (og * (wires ? 24 + sv * sv * 104 / 16129 : 40 + sv * 88 / 127)) >> 7;
+}
+/* (MODEL BRUSH) the stroke's length in half-rate samples: 8 ms x 2^(6.5 pmod / 127), +-10 % by the hit's draw */
+static __attribute__((noinline)) uint32_t dx_brush_len(uint32_t pmod, uint32_t draw)
+{
+    uint32_t len = (dx_pow2(pmod * 26624u / 127u) >> 8) * 176u >> 8;
+    return len * (922u + (draw & 255u) * 205u / 255u) >> 10;
+}
+/* (MODEL BRUSH) a head mode's gain (Q15) at the phase step st: gone before half the half rate, where it would fold */
+static int32_t dx_brush_top(uint32_t st)
+{
+    return st >= 0x78000000u ? 0 : clamp((int32_t)((0x78000000u - st) >> 13), 0, 32767);
+}
+/* (MODEL BRUSH) the head at half rate: modes at 1, 1.64 and 2.4 of the pitch (a snare's 190 311 455 Hz), the first
+ * falling twice as fast as the others (its own gain the envelope's too, ea0 .. ea1, Q30), the last louder the harder the
+ * hit; all under the gain ga (Q23, stepping dga) */
+static __attribute__((noinline)) void dx_brush_head(dx_voice_t *v, int32_t *y, uint32_t n, int32_t inc, int32_t dinc,
+                                                    int32_t ga, int32_t dga, int32_t ea0, int32_t ea1)
+{
+    uint32_t i, p0 = v->ph, p1 = v->ph2, p2 = v->ph4, st = (uint32_t)inc >> 8;
+    int32_t g0 = ea0 >> 15, dg0 = ((ea1 >> 15) - g0) / (int32_t)n, g1 = dx_brush_top(st * 6717u);
+    int32_t g2 = mulq15((v->sv ? v->sv : 127) * 112, dx_brush_top(st * 9830u));
+    for (i = 0; i < n; i++, inc += dinc, ga += dga, g0 += dg0) {
+        int32_t o = ((sine_i(p0) * g0) >> 16) + ((sine_i(p1) * g1) >> 16) + ((sine_i(p2) * g2) >> 16);
+        y[i] = mulq15(o, ga >> 8);
+        p0 += (uint32_t)inc << 4;
+        p1 += ((uint32_t)inc >> 8) * 6717u;
+        p2 += ((uint32_t)inc >> 8) * 9830u;
+    }
+    v->ph = p0;
+    v->ph2 = p1;
+    v->ph4 = p2;
 }
 /* (MODEL TEETH) the clap's envelope on the filtered noise y (half rate): a tooth (v->ec, Q30) struck again every sp
  * samples while teeth remain (v->tn), each falling by k a sample (Q16); the tail (a, Q15, stepping da: DECAY's
@@ -496,14 +584,15 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
     tp = pmk == DXM_LONG ? (uint32_t)clamp((int32_t)(ta / 2u), 4000, 250000)
                                            : (uint32_t)clamp((int32_t)(ta / (ln ? 8u : 6u)), 1000, ln ? 25000 : 40000);
     p16 = 384 + q[DXP_PITCH] * 12 + tune16;
-    depth = gr || md == DXV_METAL || md == DXV_TEETH || md == DXV_CR78 ? 0 : q[DXP_PMOD] * 6;   /* (GR, METAL, TEETH,
-                                                          * CR78: PMOD theirs) */
+    depth = gr || md == DXV_METAL || (md >= DXV_TEETH && md != DXV_CLICK) ? 0 : q[DXP_PMOD] * 6;   /* (GR, METAL,
+                                                          * TEETH, CR78, BRUSH: PMOD theirs) */
     ea0 = v->live ? v->ea : 1 << 30;                     /* (V10.6q) a hit struck again while it rings rises from where
                                                           * it was over the block, its phases and filters as they were */
     if (v->trig) {                                       /* the hit: from the top */
         if (!v->live) {
             v->ph = v->ph2 = v->ph4 = 0;
             v->ic1 = v->ic2 = 0;
+            v->ec = 0;
         }
         v->trig = 0;
         v->live = 1;
@@ -513,9 +602,12 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
             v->rng = 0x2545F491;
         v->hpos = 0;
         v->pb = 0;
-        v->ec = 1 << 30;                                 /* (TEETH: the first tooth now; CLICK: its envelope) */
+        if (md != DXV_BRUSH)                             /* (BRUSH: the bristles' level, from where it was) */
+            v->ec = 1 << 30;                             /* (TEETH: the first tooth now; CLICK: its envelope) */
         v->tn = (uint8_t)(2u + wave);                    /* (TEETH: 3 .. 6 in all) */
         v->tc = (uint16_t)(80 + q[DXP_PMOD] * 9 / 2);
+        if (md == DXV_BRUSH)                             /* (BRUSH: the hit's own draw) */
+            v->pn = (int16_t)(noise32(&v->rng) >> 16);
         if (md == DXV_CR78) {                            /* (CR78: the hit from its first frame) */
             for (k = 0; k < DX_CR_NM; k++)
                 v->crph[k] = 0;
@@ -538,13 +630,16 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
         sinc = (uint32_t)((3048 + 40 * q[DXP_PITCH]) * 3) >> 7;
         flt = DXF_BP;
     }
+    if (md == DXV_BRUSH)
+        slen = dx_brush_len((uint32_t)q[DXP_PMOD], (uint16_t)v->pn);
     k = 11890000u / ((pitch_inc((uint32_t)clamp(p16, 0, 2047)) >> 12) | 1u);   /* (V10.6q) half its period (us): no shorter */
     kb = v->choke ? dx_fall(1500u) : dx_fall(to > k ? to : k);   /* (a choked hit: gone in ~5 ms) */
     ea1 = mulq16(v->ea, kb);
     en1 = mulq16(v->en, v->choke ? kb : dx_fall(tn));
     ep1 = (int32_t)(((uint32_t)v->ep * dx_fall(tp)) >> 16);
-    if (sp < slen || (md == DXV_TEETH && v->tn)) {      /* (GR: the stroke held; TEETH: the tail from the last tooth) */
-        ea1 = v->ea;
+    if ((sp < slen && !(md == DXV_BRUSH && v->choke)) || (md == DXV_TEETH && v->tn)) {   /* (GR: the stroke held;
+                                                          * TEETH: the tail from the last tooth; BRUSH: the bristles') */
+        ea1 = md == DXV_BRUSH ? ea1 : v->ea;
         en1 = v->en;
     }
     {
@@ -607,11 +702,15 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
     }
     ng = md == DXV_TEETH ? 127 * 258 : md == DXV_CLICK ? 0 : q[DXP_NOISE] * 258;   /* (TEETH noise only, CLICK none) */
     og = ((32767 - ng) * 11) >> 4;                       /* (x 11 / 16: about the DRUM kits' level) */
+    if (md == DXV_BRUSH)
+        og = dx_brush_press(og, v->sv, L->mode & DX_DRIVE);
     ng = (ng * 11) >> 4;
     cw = wave == DXW_METAL && ln == DV_BELL && md == DXV_CLASSIC;             /* (V10.6q) the cowbell: the CMOS one (below), its band on its
                                                           * pitch, between its two squares (its COLOR the timbre) */
     cx = cw ? clamp(((p16 - 360) * 19 >> 8) + 4, 0, 113) : q[DXP_COLOR] + (!ln << 5);   /* (the filter's cutoff; the
                                                           * KICK's 2 1/4 octaves up: a knock, a beater) */
+    if (md == DXV_BRUSH)                                 /* (the draw's brightness, and more of it as the brush moves) */
+        cx = clamp(cx + ((uint16_t)v->pn >> 8) * 6 / 255 - 3 + (((v->ec >> 15) - 16384) >> 12), 0, 113);
     if (flt < DXF_HP && cx < 96)                         /* (V10.6q) LP, BP: the gain back as 1 / sqrt(fc) to COLOR 96's
                                                           * (x8 at most): a dark snare or clap as loud as a bright one */
         ng = (ng * (int32_t)(dx_pow2((uint32_t)(cx < 12 ? 84 : 96 - cx) * 146u) >> 4)) >> 12;
@@ -625,6 +724,11 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
         int32_t g1 = md == DXV_TEETH ? gn : mulq15(ng >> 3, en1 >> 15) << 11;
         if (ln == DV_CLAP && v->hpos < 1200u && md == DXV_CLASSIC)   /* (V10.6q) the 808's claps */
             gn = dx_claps(v, n, gn, &g1);
+        if (md == DXV_BRUSH) {
+            gn = mulq15(ng >> 3, v->ec >> 15) << 11;
+            g1 = mulq15(ng >> 3, dx_brush_level(v, wave, sp + n, slen, en1,
+                                                L->mode & DX_DRIVE ? mulq15(ea1 >> 15, ea1 >> 18) : 0)) << 11;
+        }
         dgn = (g1 - gn) / (int32_t)n;
     }
     inc = (int32_t)(v->inc >> 4) * 2;                    /* (>> 4: the step fits; x 2: half rate) */
@@ -658,6 +762,10 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
             uint32_t ph2 = v->ph2;
             dx_shell(y, n, &ph, &ph2, inc, dinc, ga, dga, wave);
             v->ph2 = ph2;
+        } else if (md == DXV_BRUSH) {
+            v->ph = ph;
+            dx_brush_head(v, y, n, inc, dinc, ga, dga, ea0, ea1);
+            ph = v->ph;
         } else if (md == DXV_CLICK) {                    /* (DECAY: tau 0.5 .. 32 ms, a fall a half-rate sample) */
             uint32_t ph2 = v->ph2, tu = (dx_pow2((uint32_t)q[DXP_DECAY] * 6u * 4096u / 127u) >> 8) * 500u >> 8;
             uint32_t a = (uint32_t)(2.0 * 65536.0e6 / FS) / (tu | 1u);
@@ -683,7 +791,7 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
             v->ph2 = ph2;
         }
         v->ph = ph;
-        if (L->mode & DX_DRIVE) {                       /* (JIANT 0.4) DRIVE: x3 into the soft clip, the level near */
+        if (L->mode & DX_DRIVE && md != DXV_BRUSH) {    /* (JIANT 0.4) DRIVE: x3 into the soft clip, the level near */
             int32_t dl = 14000 + !ln * 8000;             /* (the KICK's 22000: its punch) */
             for (i = 0; i < n; i++)
                 y[i] = (softclip(y[i] * 3) * dl) >> 15;
@@ -705,11 +813,11 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
     mt = md == DXV_CLASSIC && wave == DXW_METAL && (0x98u >> ln) & 1u ? -1 : 0;   /* (V10.6q) the hats' METAL through the filter with the
                                                           * noise, in their band (its clank at 1 .. 2.5 kHz was 13 % of a
                                                           * hat) */
-    if (ng || mt) {                                      /* the noise (and METAL) through its filter */
+    if ((ng || mt) && !(md == DXV_BRUSH && wave >= 2u)) {   /* the noise (and METAL) through its filter */
         int32_t ic1 = v->ic1, ic2 = v->ic2, rng = v->rng;
         int32_t mr, ck, cv;                              /* the output r & mr - k v1 - cv v2: LP v2, BP v1, HP r - k v1 - v2 */
         int32_t bq = md == DXV_TEETH ? q[DXP_NOISE] * 258 : 0;   /* (TEETH: + the bright copy, the HP, at NOISE) */
-        kd = flt == DXF_BP && md != DXV_TEETH ? 2400 : 6000;   /* (BP a little resonant; TEETH's wide, Q 0.7) */
+        kd = flt == DXF_BP && md < DXV_TEETH ? 2400 : 6000;   /* (BP a little resonant; TEETH's, BRUSH's wide, Q 0.7) */
         tsvf_coef_k(&c, (cx + 14) << 8, kd);             /* (+ an octave of the table: the same Hz at half rate) */
         mr = flt == DXF_LP || flt == DXF_BP ? 0 : -1;
         ck = flt == DXF_LP ? 0 : flt == DXF_BP ? -4096 : kd;
@@ -736,7 +844,7 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
         dx_teeth(v, y, n, 80u + (uint32_t)q[DXP_PMOD] * 9u / 2u, DX_TEETH_K[(L->mode >> 5) & 3u],
                  DX_TEETH_T[((L->mode >> 4) & 1u) | (L->mode & DX_DRIVE ? 2u : 0u)], a0, ((ea1 >> 15) - a0) / (int32_t)n);
     }
-    if (md >= DXV_TEETH)                                 /* (TEETH, CLICK: the hit ends with its own envelope) */
+    if (md == DXV_TEETH || md == DXV_CLICK)              /* (TEETH, CLICK: the hit ends with its own envelope) */
         en1 = ea1;
     for (i = n; i-- > 0;) {                              /* (0.6.17) back to full rate: each half-rate sample and the
                                                           * mean of it and the one before (the last block's: v->hl) */
@@ -747,6 +855,8 @@ static __attribute__((noinline)) void dx_run(const dx_lane_t *L, dx_voice_t *v, 
     if (nf & 1u)                                         /* (an odd block: its last sample held) */
         y[nf - 1u] = y[nf - 2u];
     v->hl = y[nf - 1u];
+    if (md == DXV_BRUSH && wave >= 2u)
+        dx_brush_sweep(v, y, nf, flt, cx, gn, dgn / 2);
     v->ea = ea1;
     v->en = en1;
     v->ep = ep1;
@@ -1017,7 +1127,7 @@ static const dx_kit_t DX_KITS[] = {
         {0, 0, 0, 0, 0, 0, 0, 0},
         {DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78, DXV_CR78},
     },
-    /* MARTIAL, RIVET, SPLICE, BACKLINE: after CR78, keeping its index (core.h DRUM_P_CR78) */
+    /* MARTIAL, RIVET, SPLICE, BACKLINE, BRUSHES: after CR78, keeping its index (core.h DRUM_P_CR78) */
     {   /* MARTIAL */
         {
             {DX_MODE(0, DXF_LP, 1), {16, 33, 76, 71, 47}, {14, 48, 80, 74, 60}},                            /* KICK */
@@ -1073,6 +1183,21 @@ static const dx_kit_t DX_KITS[] = {
         },
         {0, 0, 5, 0, 0, 0, 0, 0},
         {DXV_CLASSIC, DXV_SHELL, DXV_CLASSIC, DXV_CR78, DXV_CR78, DXV_SHELL, DXV_SHELL, DXV_METAL},
+    },
+    {   /* BRUSHES: a jazz kit played with brushes, fitted to Swirly Drums' and Virtuosity Drums' hits (CC0): the CLAP the
+         * sweep, the RIM a cross-stick, the BELL the ride; A light, B dug in */
+        {
+            {DX_MODE(0, DXF_LP, 0), {23, 18, 54, 96, 4}, {28, 22, 58, 101, 7}},                             /* KICK */
+            {DX_MODE(1, DXF_BP, 1) | DX_DRIVE, {41, 68, 71, 78, 76}, {41, 56, 77, 78, 72}},                 /* SNARE */
+            {DX_MODE(2, DXF_BP, 0), {9, 115, 48, 127, 86}, {5, 107, 32, 127, 80}},                          /* CLAP */
+            {DX_MODE(3, DXF_LP, 0), {62, 24, 64, 34, 40}, {59, 40, 66, 37, 40}},                            /* HAT CL */
+            {DX_MODE(3, DXF_LP, 0) | (2u << 5), {58, 38, 107, 15, 74}, {57, 52, 100, 19, 74}},              /* HAT OP */
+            {DX_MODE(1, DXF_LP, 1), {35, 80, 91, 100, 99}, {34, 81, 93, 106, 99}},                          /* TOM */
+            {DX_MODE(3, DXF_BP, 1), {79, 10, 59, 67, 82}, {80, 13, 61, 72, 85}},                            /* RIM */
+            {DX_MODE(3, DXF_BP, 0) | (2u << 5), {38, 16, 99, 7, 105}, {33, 36, 99, 10, 103}},               /* BELL */
+        },
+        {0, 0, 0, 0, 0, 0, 0, 0},
+        {DXV_CLASSIC, DXV_BRUSH, DXV_BRUSH, DXV_METAL, DXV_METAL, DXV_BRUSH, DXV_SHELL, DXV_METAL},
     },
 };
 #define DX_NKIT ((uint32_t)(sizeof DX_KITS / sizeof DX_KITS[0]))

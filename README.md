@@ -46,7 +46,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
   recording. No pattern needed. Held notes become slides, strums record as chords, and the ARP's notes record too.
 - **JIANT punch-ins.** Tap FX twice for PUNCH-IN: repeats, filters, stutters, reverse, tape stop, freeze, pitch,
   flanger, phaser, reverb and echo throws, glitch.
-- **DRUM-X.** An 8-lane morphable drum kit with 23 presets. The first eight white keys play its lanes, and on a sound's
+- **DRUM-X.** An 8-lane morphable drum kit with 24 presets. The first eight white keys play its lanes, and on a sound's
   EDIT page F# G# A# audition A, the kit's morph or B for that sound alone.
 - **Beat generation.** On any drum kit, SEQ > GENERATION writes editable kick, snare and hat steps from Mutable
   Instruments Grids.
@@ -99,7 +99,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
 | WHEEL | Tonewheel organ with drawbars, percussion, click and rotary |
 | PHYS | Physical models: modal, strings, membranes, sympathetic strings, piano, flute, tenor sax, guitar and bass |
 | NOISE | Noise colours, crackle, shift-register and metallic tones |
-| DRUM-X | 8-lane drum kit (JIANT port), 23 kits, a MODEL per sound |
+| DRUM-X | 8-lane drum kit (JIANT port), 24 kits, a MODEL per sound |
 
 Retired engines (DIGITAL, SAMPLE, GRAIN, SLICE, DRUMS) load safely: DIGITAL tracks stay silent, SAMPLE and GRAIN load as PHYS (PIANO / FLUTE / SAX) or DRUM-X (the CR-78 kit), and SLICE and DRUMS load as DRUM-X.
 
