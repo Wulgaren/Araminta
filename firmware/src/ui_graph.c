@@ -410,7 +410,7 @@ static void graph_roll(const track_t *t, uint16_t c)
 }
 /* SEQ > STEP on a DRUM track: the grid, 8 lanes x the 16 steps of the page shown. Lanes by their two-letter
  * names (BD SD CP CH OH TM RS CB; CG CL CY on the other kits). A hit is a rounded square (accented: the
- * accent; a RATCH step's: its 2..4 parts as bars), an empty step a dot (brighter on the beats and on the selected lane); the selected lane is
+ * accent; a RATCH step's: its 2..4 parts as bars), an empty step a dot (bigger on the beats, brighter there and on the selected lane); the selected lane is
  * underlaid RAISE, the cursor framed in TEXT; a TEXT bar over the step playing when it is not the cursor. 1.4.1: a
  * muted lane (the EDIT layer's black keys, eng_drum.c drum_mute): its name DIM, the MUTE icon after it, its hits DIM */
 static void graph_grid(const track_t *t, uint16_t c)
@@ -446,8 +446,10 @@ static void graph_grid(const track_t *t, uint16_t c)
                 pr_split(x, y + 2, 10, 10, (step_accents(st) & b) ? ac : hc, step_ratchet(st));
             else if (step_lanes(st) & b)
                 cv_rrect(x, y + 2, 10, 10, 2, (step_accents(st) & b) ? ac : hc, row);
+            else if (i % 4u == 0u)
+                cv_rect(x + 3, y + 5, 4, 4, T_MID);
             else
-                cv_rect(x + 4, y + 6, 2, 2, i % 4u == 0u || sel ? T_MID : T_DIM);
+                cv_rect(x + 4, y + 6, 2, 2, sel ? T_MID : T_DIM);
             if (sel && base + i == ui.cursor)          /* the cursor: a 1 px frame */
                 cv_frame(x - 1, y + 1, 12, 12, T_TEXT);
         }
