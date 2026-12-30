@@ -4,9 +4,9 @@
 
 ![Araminta](docs/araminta.png?v=2)
 
-Araminta is synthesizer firmware for the M-VAVE FM-1. It is a fork of [Felucca](https://github.com/hugelton/Felucca)
-1.5.1 with JIANT's DRUM-X and punch-ins, free-take recording, an effects list you can chain or send, and Felucca
-0.9's flat look.
+Araminta is free firmware for the M-VAVE FM-1 synthesizer. It is based on
+[Felucca](https://github.com/hugelton/Felucca) 1.5.1. It adds the DRUM-X drum kit and punch-in effects from JIANT,
+recording without setting up a pattern first, effects you can reorder, and the flat look of Felucca 0.9.
 
 - **Install:** plug the FM-1 in by USB, open the [web installer](https://wulgaren.github.io/Araminta/) in Chrome or
   Edge, press Install. Or run `tools/fm1_install.py`.
@@ -22,55 +22,56 @@ stock.
 
 ## Before you install
 
-- **From stock firmware:** take a full flash dump first with `tools/fm1_flash_dump.py`. The installer asks for it.
-  Stock V15 keeps radio calibration in a flash area that an editor backup does not cover.
+- **From stock firmware:** first save a full copy of the FM-1's memory with `tools/fm1_flash_dump.py`. The installer
+  asks for it. Stock V15 keeps its radio calibration there, and a backup from the web editor does not include it.
 - **From Felucca 1.5 / 1.5.1:** no wipe needed. Projects, presets, settings and the FM6 bank stay. See
   [Coming from Felucca 1.5](#coming-from-felucca-15).
 - **From an older Araminta:** install over it. Your data stays.
 
 ## New in 6.1
 
-- **A steady piano roll.** The view fits the whole pattern and stands still while it plays, with clearer beat lines
-  and keys.
-- **DIST MODE SQUASH.** The stock V15 distortion, now the default for a new track.
-- **Key velocity.** VEL on VOICE's PITCH page sets how hard the FM-1's own keys play.
-- **Better SAX, VIOLA and PIANO.** The piano's lowest notes play in tune.
-- **New presets.** PHYS ICY GUITAR and DRY STING, ANALOG SPR127.
-- **Edit the playing song section.** The change is heard at its next loop.
+- **SQUASH distortion.** The distortion from the stock V15 firmware, now the default for new tracks.
+- **Key velocity.** VEL on VOICE's PITCH page now sets how hard the FM-1's own keys play.
+- **Edit the song while it plays.** Changes to the playing section are heard at its next loop.
+- **New presets.** ICY GUITAR and DRY STING for PHYS, and SPR127 for ANALOG.
+- The piano roll now shows the whole pattern and no longer jumps around during playback.
+- SAX and VIOLA sound better, and the lowest PIANO notes now play in tune.
 
 Full notes: [CHANGELOG.md](CHANGELOG.md).
 
 ## What Araminta adds to Felucca
 
-- **Free take.** On an empty project with a track armed and the transport stopped, the first note starts a
-  recording. No pattern needed. Held notes become slides, strums record as chords, and the ARP's notes record too.
-- **JIANT punch-ins.** Tap FX twice for PUNCH-IN: repeats, filters, stutters, reverse, tape stop, freeze, pitch,
-  flanger, phaser, reverb and echo throws, glitch.
-- **DRUM-X.** An 8-lane morphable drum kit with 24 presets. The first eight white keys play its lanes, and on a sound's
-  EDIT page F# G# A# audition A, the kit's morph or B for that sound alone.
-- **Beat generation.** On any drum kit, SEQ > GENERATION writes editable kick, snare and hat steps from Mutable
-  Instruments Grids.
-- **Effects list.** Six inserts plus delay, reverb, slicer and TAPE in one list. Reorder them and set each to CHAIN,
-  SEND or MASTER.
-- **MIXER solo.** KNOB 4 on the MIXER is ON, OFF or SOLO, saved with the track.
-- **Chord tools.** AUTO and MELO chord keys (from Melodee), PIT GLD chord glide on POLY tracks.
-- **Scale MAP.** OFF, ALL, CURR, KBD or SEQ decide whether the keys and the sequence follow the scale.
-- **Felucca 0.9 look.** Flat cards, Terminus text, Fukiai icons, no animations.
-- **Knobs as MIDI CC** to a DAW, and an Ableton Control Surface script.
-- **Stock V15 power rails.** The FM-1 boots on the stock supply voltages. MENU > ABOUT shows the result.
+- **Just play to record.** Start with an empty project, arm a track and play. Recording starts with your first note, so
+  you do not need to set up a pattern. It records held notes, strummed chords and the ARP too.
+- **Punch-in effects from JIANT.** Tap FX twice for PUNCH-IN, then play effects live: repeats, filters, stutters,
+  reverse, tape stop, freeze, pitch, flanger, phaser, reverb and echo throws, glitch.
+- **DRUM-X.** A drum kit with 8 sounds and 24 presets. Each sound has two versions, A and B, and you can blend between
+  them. The first eight white keys play the sounds. On a sound's EDIT page, F# plays version A, G# plays the kit's
+  blend and A# plays version B.
+- **Beat generator.** SEQ > GENERATION writes kick, snare and hat patterns that you can then edit. It works on any drum
+  kit and is based on Mutable Instruments Grids.
+- **Effects in any order.** Six effects plus delay, reverb, slicer and TAPE are in one list. You can reorder them and
+  set each one to CHAIN, SEND or MASTER.
+- **Solo in the MIXER.** KNOB 4 sets a track to ON, OFF or SOLO. The project saves it.
+- **Chord tools.** The AUTO and MELO chord keys (from Melodee) pick chords for you. PIT GLD makes chords glide on POLY
+  tracks.
+- **Stay in scale.** MAP chooses whether the keys, the sequence or both follow the scale.
+- **The look of Felucca 0.9.** Flat cards, Terminus text, Fukiai icons and no animations.
+- **Control your DAW.** The knobs send MIDI CC, and there is a script for Ableton Live.
+- **Same power settings as stock V15.** The FM-1 starts with the stock supply voltages. MENU > ABOUT shows the result.
 
 ## Features
 
 - **11 engines**, each with factory presets sorted by category (BASS, LEAD, PAD, PLUCK, KEYS, DRUM, FX, OTHER).
 - **4 tracks**, each with its own engine and sound. 8 voices shared between them. ALGORITHM picks the track.
-- **Sequencer.** 64 steps per track with chords, ties, accent, slide, chance, velocity, nudge and ratchets. Piano
-  roll for synths, drum grid for kits (white keys are steps, black keys are lanes). Live recording with overdub,
-  step recording, and a playhead the cursor follows.
-- **Parameter locks and automation.** Hold a step and turn a knob to lock a value on that step. Knob moves record
-  as automation. SEQ > AUTOMATION lists every lock and event to edit or delete. 192 records live, 148 saved per
-  project.
-- **SEQ TOOLS.** Hold SEQ for CLEAR, REVERSE, SHIFT, RANDOM, COOK, octave shifts, HALF, \*2, HUMAN and DUP. Each tool
-  is one undo.
+- **Sequencer.** 64 steps per track with chords, ties, accent, slide, chance, velocity, nudge and ratchets. Synths
+  use a piano roll. Drum kits use a grid, where the white keys are steps and the black keys pick the sound. You can
+  record live, add more on top, or enter notes one step at a time.
+- **Parameter locks and automation.** Hold a step and turn a knob to change a setting for that step only. You can also
+  record knob moves. SEQ > AUTOMATION lists all of these so you can edit or delete them. There is room for 192 at a
+  time, and a project saves up to 148.
+- **SEQ TOOLS.** Hold SEQ for CLEAR, REVERSE, SHIFT, RANDOM, COOK, octave shifts, HALF, \*2, HUMAN and DUP. You can
+  undo each one.
 - **8 sequences per track** and a **song**: GLO > SONG plays up to 16 sections, each a list of sequences and pauses
   per track.
 - **Arpeggiator** with 14 modes, **15 scales**, chord keys with voicings and beat-synced STRUM.
@@ -79,7 +80,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
   ROOM, SPRING, SHIMR, CLOUD), SLICER, TAPE, and a master clipper, kick punch and sidechain duck.
 - **Presets.** Factory sounds, 96 user slots, 4 projects. Autosave restores your music at power-on.
 - **Undo.** Hold SAVE.
-- **USB.** Class-compliant MIDI in and out, and a stereo audio input to the computer at 44.1 or 48 kHz. No driver.
+- **USB.** Sends and receives MIDI, and sends stereo audio to your computer at 44.1 or 48 kHz. You do not need a driver.
 - **MIDI.** USB and TRS in, channel modes for one or several FM-1s, clock in, Program Change, CCs for the on-screen
   knobs.
 - **Web editor.** Every parameter, a 6-operator FM patch editor, step grid, mixer, preset library,
@@ -101,7 +102,8 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
 | NOISE | Noise colours, crackle, shift-register and metallic tones |
 | DRUM-X | 8-lane drum kit (JIANT port), 24 kits, a MODEL per sound |
 
-Retired engines (DIGITAL, SAMPLE, GRAIN, SLICE, DRUMS) load safely: DIGITAL tracks stay silent, SAMPLE and GRAIN load as PHYS (PIANO / FLUTE / SAX) or DRUM-X (the CR-78 kit), and SLICE and DRUMS load as DRUM-X.
+Some older engines are gone, but projects that use them still open. SAMPLE and GRAIN tracks load as PHYS (PIANO, FLUTE
+or SAX) or as the CR-78 kit in DRUM-X. SLICE and DRUMS tracks load as DRUM-X. DIGITAL tracks are silent.
 
 ## Controls
 
@@ -134,11 +136,11 @@ Hold HOME. SELECT changes tab, ALGORITHM moves through rows, any knob or OCT± c
 | MIDI | MIDI IN (SEL, or a block of four channels) |
 | SYSTEM | BOOT RESTORE, HARDWARE CALIBRATION, INFO, ABOUT (USB SERIAL only in a `FELUCCA_CDC=1` developer build) |
 
-New settings default to the old behaviour. The web editor's Settings tab shows the same tabs. A few notes:
+The web editor's Settings tab has the same tabs. A few notes:
 
 - SPEAKER EQ shapes the headphone and USB output too. Keep it on FLAT when recording.
 - The click goes to the speaker and headphones only, never to USB audio.
-- BOOT RESTORE OFF still writes the autosave. It only skips loading it at power-on.
+- With BOOT RESTORE OFF, the FM-1 still autosaves your music. It just does not load it when you switch on.
 
 ## Scale keyboard
 

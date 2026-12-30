@@ -2,58 +2,28 @@
 
 ## 6.1
 
-The piano roll stands still while it plays, DIST gains SQUASH, and the FM-1's own keys get a velocity. SAX, VIOLA
-and PIANO are corrected, and PHYS and ANALOG gain three presets.
-
-Splash and ABOUT show `v6.1`.
-
-### Keys
-
-- **VEL on VOICE's PITCH page (KNOB 2).** The velocity the FM-1's own keys play at, 1 to 127; it was always 100.
-  Chords, STRUM and the ARP follow it, and it is kept across power off. Recording stores it as the step's VEL in
-  AUTOMATION, and turning it under REC rewrites the VEL of the steps that play.
-
-### Piano roll
-
-- **The view stands still while the pattern plays.** It fits the notes of the whole pattern instead of following
-  the play head. Notes further apart than the usual rows can show get lower rows, so all are in view.
-- **Clearer beats and keys.** The beat lines are brighter, and the keyboard's white keys are the light ones on
-  every palette.
-
-### Effects
-
-- **DIST MODE SQUASH.** A port of the stock FM-1 V15 distortion. It is first in the list and the default for a new
-  track. Projects, presets and automation from before 6.1 keep the MODE they were saved with. SQUASH costs about
-  three times what SOFT does.
-- **OTT brings out quiet detail.** Each band recovers faster, so faint tails stay audible.
-
-### PHYS
-
-- **SAX** is closer to its reference: new breath noise, softer joined notes, and a dry preset.
-- **VIOLA** speaks sooner, with a faster vibrato and a longer, gentler dip on a bow change.
-- **PIANO's lowest notes play in tune.** Notes 0 to 42 were 231 cents flat.
-- **Slow glides are smooth** on mono and legato lines.
-
-### Presets
-
-- **PHYS ICY GUITAR and DRY STING, ANALOG SPR127.** They follow the older presets, so saved sounds keep theirs.
-
-### DRUM-X
-
-- **CR78 loses a click** at the start of its hits.
-
-### Song and SLICER
-
-- **Edits to the playing section are allowed.** They are heard at its next loop. Deleting a section and CLEAR SONG
-  still wait until the song stops.
-- **CLEAR reaches stored sequences.** ALL PATS, ALL TRACKS and a track's ALL also empty the sequences that track is
-  not playing. CLEAR SONG is on the A# black key.
-- **SLICER on MASTER** keeps its page on the track that owns it, and that track can automate PATTERN, RATE and MIX.
-- **The header no longer shows the project slot letter.**
-
-### Web editor
-
-- **Save backup works on a 5.0 device** with a wavetable in a user slot.
+- **SQUASH distortion.** The distortion from the stock V15 firmware is now a DIST mode, and new tracks use it by default.
+  Saved projects, presets and automation keep the mode they had. SQUASH uses about three times as much CPU as SOFT.
+- **Key velocity.** VEL on VOICE's PITCH page now sets how hard the FM-1's own keys play, from 1 to 127. Chords, STRUM,
+  the ARP and recordings use it too, and the FM-1 remembers it when you switch it off.
+- **Edit the song while it plays.** You can now edit the section that is playing, and you hear the change at its next
+  loop. You still have to stop the song to delete a section or use CLEAR SONG.
+- **New presets.** ICY GUITAR and DRY STING for PHYS, and SPR127 for ANALOG. Your saved sounds do not change.
+- The piano roll now shows the whole pattern and no longer jumps around during playback. If the notes are far apart, the
+  rows get thinner so that everything fits.
+- Beat lines in the piano roll are now brighter.
+- SAX now sounds closer to a real sax, with a new breath noise and smoother joined notes. Its preset has no effects on it.
+- VIOLA notes now start sooner, with a faster vibrato and softer bow changes.
+- OTT now brings out quiet sounds, such as faint note endings.
+- SLICER on MASTER now keeps its page on the track that owns it, and that track can automate PATTERN, RATE and MIX.
+- CLEAR SONG is now on the A# black key.
+- The top of the screen no longer shows the project slot letter.
+- Fix: The lowest PIANO notes now play in tune.
+- Fix: Slow glides are now smooth on mono and legato lines.
+- Fix: The CR78 kit no longer clicks at the start of its hits.
+- Fix: The piano roll's white keys are now light and its black keys dark in every color palette.
+- Fix: ALL PATS, ALL TRACKS and a track's ALL in CLEAR now also empty the sequences that are not playing.
+- Fix: Save backup in the web editor now works on an FM-1 with version 5.0 and a wavetable in a user slot.
 
 ## 6.0
 
