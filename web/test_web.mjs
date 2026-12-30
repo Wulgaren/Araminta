@@ -442,10 +442,10 @@ function mockTables() {
     ok([0, 42, 43, 85, 86, 127].map(E.guitarType).join() ===
        "Acoustic,Acoustic,Single-coil,Single-coil,Bass,Bass", "editor: GUITAR TYPE matches the three device ranges");
     ok(dr.name === "DRUM-X" && dr.edit.map((d) => d.label).join() === "MRPH,TUNE,TONE,DECY,NOIS,FM,FOLD,DRV" &&
-       dr.presets.length === 23 && dr.presets[0].name === "FM DRUMS" && dr.presets[11].name === "STD" &&
+       dr.presets.length === 24 && dr.presets[0].name === "FM DRUMS" && dr.presets[11].name === "STD" &&
        dr.presets[17].name === "HOUSE" && dr.presets[18].name === "CR78" &&
-       dr.presets.slice(19).map((p) => p.name).join() === "MARTIAL,RIVET,SPLICE,BACKLINE",
-       "editor: DRUM engine 10 (MRPH TUNE TONE DECY NOIS FM FOLD DRV), its 23 kits");
+       dr.presets.slice(19).map((p) => p.name).join() === "MARTIAL,RIVET,SPLICE,BACKLINE,BRUSHES",
+       "editor: DRUM engine 10 (MRPH TUNE TONE DECY NOIS FM FOLD DRV), its 24 kits");
   }
   const dj = DESC;
   if (!existsSync(dj)) { console.log("editor: mock tables == firmware (no build/host/desc.json)        skip"); return; }

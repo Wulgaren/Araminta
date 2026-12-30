@@ -4,10 +4,10 @@
 /* Shown in the EDIT family on a DRUM track (ui.c page_visible). They edit the section's kit
  * (drumx_voice.c dx_kit, saved with the section: project.c FUN11 / FUNB):
  *   SOUND     LANE (BD A .. CB B: the sound and its patch; a key struck picks the lane), ENGI (its MODEL),
- *             and the source: WAVE / RATIO / KIND / CLAPS, NOIS / AIR
+ *             and the source: WAVE / RATIO / KIND / CLAPS / STRK, NOIS / AIR
  *   TONE      FILT, COLR / CUT / MIX, CHAR / Q / TAIL, OSC2 (the FM's second oscillator)
  *   MOVEMENT  PTCH / RATE, PMOD / SIZZ / GAP / LEN, PENV / HPF / FALL, DCAY / LEN
- * Each card keeps its knob across the six models (CLASSIC shown as FM, SHELL, METAL, TEETH, CLICK, CR78): a card the
+ * Each card keeps its knob across the models (CLASSIC shown as FM; the others by name): a card the
  * model does not use is drawn empty and its knob does nothing. The amounts read as percentages, as every other
  * page's 0..127 values do; PTCH reads as the note and its cents; OSC2 as its amount, 0..100 %; TEETH's TAIL as its
  * level against a tooth, in dB. The values are the side's; the MORPH plays between the two (EDIT MRPH). The panel
@@ -17,15 +17,17 @@
  * Picking another sound (LANE, or striking its pad) takes the side being auditioned with it. EDIT 1 / 2 are the kit's
  * own knobs, MRPH among them: no audition there. */
 static uint8_t dx_ui_seen = 0xFFu;                   /* the last key note followed */
-static const char *const DX_ENGINE_NAME[DXV_N] = {"FM", "SHELL", "METAL", "TEETH", "CLICK", "CR78"};
+static const char *const DX_ENGINE_NAME[DXV_N] = {"FM", "SHELL", "METAL", "TEETH", "CLICK", "CR78", "BRUSH"};
 static const char *const DX_WAVE_NAME[4] = {"SINE", "HARM", "METAL", "CLANG"};
 static const char *const DX_SHELL_R_NAME[4] = {"OFF", "1.42", "1.94", "1.60"};
 static const char *const DX_METAL_KIND_NAME[8] = {"HATS", "CYMBAL", "4 SQR", "CLUSTER", "BELL", "TRIADS", "2 SQR", "NOISE"};
 static const char *const DX_CLAPS_NAME[4] = {"3", "4", "5", "6"};
+static const char *const DX_STROKE_NAME[4] = {"TAP", "SLAP", "SWEEP", "SWIRL"};
 static const char *const DX_CLICK_R_NAME[8] = {"3.00", "3.67", "4.81", "2.50", "0.74", "1.35", "3.25", "1.48"};
 static const char *const DX_FILT_NAME[4] = {"LP", "BP", "HP", "GR"};
 static const char *const DX_FM_DRV_NAME[4] = {"OFF", "DRIVE", "BURST", "DR+BU"};
 static const char *const DX_SHELL_DRV_NAME[4] = {"OFF", "DRIVE", "SHORT", "DR+SH"};
+static const char *const DX_BRUSH_CHAR_NAME[4] = {"OFF", "WIRES", "SHORT", "WR+SH"};
 static const char *const DX_Q_NAME[2] = {"WIDE", "NARROW"};
 /* TEETH's TAIL, the tail's level against a tooth's, in dB: the source clap's 0.07 0.2 0.27 0.57 (TAIL is the
  * level, DCAY the decay) */
@@ -132,7 +134,7 @@ static void dx_knob(const page_t *pg, uint32_t k, int32_t s)
             dx_num_step(&v[DXP_COLOR], k, s, 127);
         } else if (k == 2u) {
             switch (e) {
-            case DXV_CLASSIC: case DXV_SHELL:           /* DRV: DRIVE + SNAP */
+            case DXV_CLASSIC: case DXV_SHELL: case DXV_BRUSH:   /* CHAR: DRIVE + SNAP */
                 ix = dx_step(dx_drv_snap(L), s, 3u);
                 dx_mode_put(L, 7, 1u, ix);
                 dx_mode_put(L, 4, 1u, ix >> 1);
@@ -163,7 +165,7 @@ static void dx_knob(const page_t *pg, uint32_t k, int32_t s)
     } else if (k == 1u) {
         dx_num_step(&v[DXP_PMOD], k, s, 127);
     } else if (k == 2u) {
-        if (e != DXV_CLICK && !(e == DXV_CLASSIC && dx_fm_gr(L)))
+        if (e != DXV_CLICK && e != DXV_BRUSH && !(e == DXV_CLASSIC && dx_fm_gr(L)))
             dx_mode_step(L, 5, 3u, 3u, s);              /* PENV / HPF / FALL */
     } else {
         dx_num_step(&v[DXP_DECAY], k, s, 127);
@@ -228,6 +230,7 @@ static void dx_sound_cards(const dx_lane_t *L, const uint8_t *v, uint32_t e)
     case DXV_SHELL: dx_ix_card(2, "RATIO", DX_SHELL_R_NAME[w], w, 4, ICON_RATIO); break;
     case DXV_METAL: dx_ix_card(2, "KIND", DX_METAL_KIND_NAME[dx_metal_kind(L)], dx_metal_kind(L), 8, ICON_WAVE); break;
     case DXV_TEETH: dx_ix_card(2, "CLAPS", DX_CLAPS_NAME[w], w, 4, ICON_X_PATTERN); break;
+    case DXV_BRUSH: dx_ix_card(2, "STRK", DX_STROKE_NAME[w], w, 4, ICON_ENV); break;
     default: dx_ix_card(2, "RATIO", DX_CLICK_R_NAME[dx_click_ratio(L)], dx_click_ratio(L), 8, ICON_RATIO); break;
     }
     if (e == DXV_CLICK)
@@ -260,6 +263,10 @@ static void dx_tone_cards(const dx_lane_t *L, const uint8_t *v, uint32_t e)
             dx_ix_card(2, "Q", DX_Q_NAME[dx_mode_get(L, 4, 1u)], dx_mode_get(L, 4, 1u), 2, ICON_RESO);
         else
             dx_empty_card(2);
+        break;
+    case DXV_BRUSH:
+        ix = dx_drv_snap(L);
+        dx_ix_card(2, "CHAR", DX_BRUSH_CHAR_NAME[ix], ix, 4, ICON_DIST);
         break;
     case DXV_TEETH:
         ix = dx_teeth_tail(L);
@@ -294,6 +301,8 @@ static void dx_move_cards(const dx_lane_t *L, const uint8_t *v, uint32_t e)
         l1 = "SIZZ";
     else if (e == DXV_TEETH)
         l1 = "GAP";
+    else if (e == DXV_BRUSH)
+        l1 = "LEN";
     dx_val_card(1, l1, v[DXP_PMOD], ICON_ENV);
     if (e == DXV_CLASSIC && !gr) {
         dx_ix_card(2, "PENV", DX_PENV_NAME[ix], ix, 4, ICON_ENV);

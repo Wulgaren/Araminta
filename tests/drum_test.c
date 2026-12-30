@@ -698,6 +698,194 @@ int main(int argc, char **argv)
             pass("CR78 kit: pack/unpack keeps MODEL CR78, dx_kit_ok takes it");
     }
 
+    /* MODEL BRUSH: a TAP speaks at once; a SWEEP swells, its loudest 20 ms well after the strike; a hit struck again
+     * is not the same hit; a soft one is brighter (more wire, less head) */
+    {
+        static int32_t y[640u * CTL], y2[640u * CTL];
+        static const dx_lane_t TAP = {DX_MODE(0, DXF_BP, 0), {48, 45, 50, 64, 84}, {48, 45, 50, 64, 84}};
+        static const dx_lane_t SWEEP = {DX_MODE(2, DXF_BP, 0), {48, 100, 40, 120, 84}, {48, 100, 40, 120, 84}};
+        const uint32_t w = FS / 50u;
+        double top[2], start;
+        uint32_t at[2], k, j;
+        dx_voice_t v;
+        hit_sound(DV_SNARE, &TAP, DXV_BRUSH, y, 640u);
+        hit_sound(DV_CLAP, &SWEEP, DXV_BRUSH, y2, 640u);
+        for (k = 0; k < 2u; k++) {
+            top[k] = -200.0;
+            at[k] = 0;
+            for (j = 0; j + w <= 640u * CTL; j += w) {
+                double d = level_db((k ? y2 : y) + j, w);
+                if (d > top[k]) {
+                    top[k] = d;
+                    at[k] = j * 1000u / FS;
+                }
+            }
+        }
+        start = level_db(y2, w / 2u);
+        if (top[0] < -30.0 || at[0] > 40u)
+            fail("BRUSH TAP: loudest in its first 60 ms");
+        else
+            pass("BRUSH TAP: loudest in its first 60 ms");
+        if (top[1] < -30.0 || at[1] < 100u || start > top[1] - 15.0)
+            fail("BRUSH SWEEP: swells, from 15 dB under to its loudest past 100 ms");
+        else
+            pass("BRUSH SWEEP: swells, from 15 dB under to its loudest past 100 ms");
+
+        dx_kit[DV_SNARE] = TAP;
+        memset(&v, 0, sizeof v);
+        for (k = 0; k < 2u; k++) {
+            v.sv = 100;
+            dx_trigger(&v);
+            for (j = 0; j < 640u; j++)
+                dx_run(&dx_kit[DV_SNARE], &v, 0, 0, 0, 0, 0, 0, 0, (k ? y2 : y) + j * CTL, CTL);
+        }
+        {
+            double a = level_db(y, FS / 10u), d;
+            for (j = 0; j < FS / 10u; j++)
+                y2[j] -= y[j];
+            d = level_db(y2, FS / 10u);
+            if (d < a - 20.0)
+                fail("BRUSH: two hits in a row differ");
+            else
+                pass("BRUSH: two hits in a row differ");
+        }
+        {
+            double c[2];
+            for (k = 0; k < 2u; k++) {
+                memset(&v, 0, sizeof v);
+                v.sv = k ? 127 : 30;
+                dx_trigger(&v);
+                for (j = 0; j < 64u; j++)
+                    dx_run(&dx_kit[DV_SNARE], &v, 0, 0, 0, 0, 0, 0, 0, y + j * CTL, CTL);
+                c[k] = centre_hz(y, 2048u);
+            }
+            if (c[0] < c[1] * 1.1)
+                fail("BRUSH: a soft hit is brighter than a hard one");
+            else
+                pass("BRUSH: a soft hit is brighter than a hard one");
+        }
+    }
+
+    /* BRUSH's head alone (NOISE 0): struck again as it rings, no step; PITCH at its top, no mode folded back down;
+     * and a lane turned to TEETH as it rings claps within its GAPs */
+    {
+        static int32_t y[256u * CTL];
+        static const dx_lane_t HEAD = {DX_MODE(0, DXF_LP, 0), {41, 0, 85, 0, 64}, {41, 0, 85, 0, 64}};
+        static const dx_lane_t HIGH = {DX_MODE(0, DXF_LP, 0), {127, 0, 85, 0, 64}, {127, 0, 85, 0, 64}};
+        static const dx_lane_t SWEEP = {DX_MODE(2, DXF_BP, 0), {9, 100, 48, 127, 81}, {9, 100, 48, 127, 81}};
+        static const dx_lane_t LONG = {DX_MODE(0, DXF_LP, 0), {41, 127, 127, 64, 64}, {41, 127, 127, 64, 64}};
+        dx_voice_t v;
+        uint32_t b, k, hit, most = 0;
+        int32_t jump = 0, slope = 0;
+        double re = 0, im = 0, band[2] = {0, 0};
+        dx_kit[DV_TOM] = HEAD;
+        dx_mdl[DV_TOM] = DXV_BRUSH;
+        for (hit = 100u; hit < 160u; hit++) {
+            memset(&v, 0, sizeof v);
+            for (b = 0; b <= hit; b++) {
+                if (b == 0 || b == hit) {
+                    v.sv = 127;
+                    dx_trigger(&v);
+                }
+                dx_run(&dx_kit[DV_TOM], &v, 0, 0, 0, 0, 0, 0, 0, y + b * CTL, CTL);
+            }
+            for (k = 1; k < hit * CTL + 4u; k++) {
+                int32_t d = y[k] - y[k - 1u];
+                d = d < 0 ? -d : d;
+                if (k >= hit * CTL)
+                    jump = d > jump ? d : jump;
+                else if (k > 64u)
+                    slope = d > slope ? d : slope;
+            }
+        }
+        if (jump > slope)
+            fail("BRUSH struck again as it rings: no step");
+        else
+            pass("BRUSH struck again as it rings: no step");
+        hit_sound(DV_TOM, &HIGH, DXV_BRUSH, y, 64u);
+        for (k = 0; k < 1024u; k++) {                     /* (2.4 x 8018 Hz folds to 2.8 kHz) */
+            double w = 2.0 * M_PI * k / FS;
+            re += y[512u + k] * cos(w * 2807.0);
+            im += y[512u + k] * sin(w * 2807.0);
+        }
+        if (sqrt(re * re + im * im) / 512.0 > 300.0)
+            fail("BRUSH at PITCH 127: the upper modes do not fold back");
+        else
+            pass("BRUSH at PITCH 127: the upper modes do not fold back");
+        hit_sound(DV_TOM, &SWEEP, DXV_BRUSH, y, 256u);
+        for (k = 0; k < 160u; k++) {                      /* (a half-rate noise's image: 16 kHz over 11.5 kHz) */
+            double f = (k & 1u ? 16000.0 : 11000.0) + 1000.0 * (k >> 1) / 80.0;
+            re = im = 0;
+            for (b = 2048u; b < 256u * CTL; b++) {
+                re += y[b] * cos(2.0 * M_PI * b * f / FS);
+                im += y[b] * sin(2.0 * M_PI * b * f / FS);
+            }
+            band[k & 1u] += re * re + im * im;
+        }
+        if (band[1] > band[0])
+            fail("BRUSH SWEEP: no image of its noise over 14 kHz");
+        else
+            pass("BRUSH SWEEP: no image of its noise over 14 kHz");
+        for (k = 0; k < 32u; k++) {
+            dx_kit[DV_TOM] = LONG;
+            dx_mdl[DV_TOM] = DXV_BRUSH;
+            memset(&v, 0, sizeof v);
+            v.rng = (int32_t)(k * 7919u + 1u);
+            dx_trigger(&v);
+            dx_run(&dx_kit[DV_TOM], &v, 0, 0, 0, 0, 0, 0, 0, y, CTL);
+            most = v.tc > most ? v.tc : most;
+        }
+        if (most > 80u + 127u * 9u / 2u)
+            fail("BRUSH turned to TEETH as it rings: the next tooth within a GAP");
+        else
+            pass("BRUSH turned to TEETH as it rings: the next tooth within a GAP");
+    }
+
+    /* BRUSH corners: every stroke at every value's ends stays bounded and ends */
+    {
+        static int32_t y[CTL];
+        uint32_t c, b, k;
+        int ok = 1;
+        for (c = 0; c < 4u * 32u; c++) {
+            dx_lane_t s = {DX_MODE(c & 3u, DXF_LP + (c >> 2) % 3u, 0) | (c & 16u ? DX_DRIVE : 0u), {0}, {0}};
+            dx_voice_t v;
+            for (k = 0; k < DXP_N; k++)
+                s.a[k] = s.b[k] = (uint8_t)((c >> (2u + k)) & 1u ? 127 : 0);
+            dx_kit[DV_CLAP] = s;
+            dx_mdl[DV_CLAP] = DXV_BRUSH;
+            memset(&v, 0, sizeof v);
+            v.sv = 127;
+            dx_trigger(&v);
+            for (b = 0; b < 24000u && (v.live || v.trig); b++) {
+                dx_run(&dx_kit[DV_CLAP], &v, 0, 0, 0, 0, 0, 0, 0, y, CTL);
+                for (k = 0; k < CTL; k++)
+                    if (y[k] > 65535 || y[k] < -65535)
+                        ok = 0;
+            }
+            if (v.live)
+                ok = 0;
+        }
+        if (!ok)
+            fail("BRUSH corners: bounded, the hit over");
+        else
+            pass("BRUSH corners: bounded, the hit over");
+    }
+
+    /* the BRUSHES kit: a project keeps its MODELs */
+    {
+        dx_lane_t pk[8], k[8];
+        uint8_t lay[8], mdl[8];
+        dx_kit_load(DX_NKIT - 1u);
+        dx_kit_pack(pk, dx_kit, dx_lay, dx_mdl);
+        dx_kit_unpack(k, lay, mdl, pk);
+        if (!str_eq(DRUM_PRESETS[DX_NKIT - 1u].name, "BRUSHES") || !dx_kit_ok(pk) || mdl[DV_SNARE] != DXV_BRUSH ||
+            mdl[DV_CLAP] != DXV_BRUSH || memcmp(k, dx_kit, sizeof k))
+            fail("BRUSHES kit: pack/unpack keeps MODEL BRUSH, dx_kit_ok takes it");
+        else
+            pass("BRUSHES kit: pack/unpack keeps MODEL BRUSH, dx_kit_ok takes it");
+        dx_kit_load(0u);
+    }
+
     /* CR78 cost: its eight lanes struck together, against the worst existing factory kit's (the best of two
      * timings each, 300 blocks) */
     {

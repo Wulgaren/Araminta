@@ -3559,6 +3559,11 @@ static int test_edit_cycle(void)
         ok &= dx_lay[DV_CLAP] == 4;
         ok &= str_eq(DX_FM_DRV_NAME[3], "DR+BU") && str_eq(DX_SHELL_DRV_NAME[3], "DR+SH");
     }
+    {                                                 /* TONE, BRUSH: CHAR's 4 steps, its pitch-mod field left alone */
+        dx_ui_lane = DV_CLAP; dx_mdl[DV_CLAP] = DXV_BRUSH; dx_kit[DV_CLAP].mode = 0;
+        turn(EN_K3, 1);
+        bad += check("TONE: BRUSH's CHAR steps OFF to WIRES", dx_kit[DV_CLAP].mode == DX_DRIVE);
+    }
     turn(EN_SELECT, 1); frame();
     ok &= str_eq(cur_page()->title, "MOVEMENT");
     {                                                 /* MOVEMENT: TEETH has no PTCH: the hidden card's knob does nothing */
@@ -3569,6 +3574,9 @@ static int test_edit_cycle(void)
         turn(EN_K1, 1);
         ok3 = dx_kit[DV_CLAP].a[DXP_PITCH] == p0;
         bad += check("MOVEMENT: a hidden card's knob (TEETH PTCH) changes nothing", ok3);
+        dx_mdl[DV_CLAP] = DXV_BRUSH; dx_kit[DV_CLAP].mode = 0;
+        turn(EN_K3, 1);
+        bad += check("MOVEMENT: BRUSH has no PENV: its knob changes nothing", dx_kit[DV_CLAP].mode == 0);
     }
     turn(EN_SELECT, 1); frame();                      /* Kit: stop at last page */
     ok &= str_eq(cur_page()->title, "MOVEMENT");

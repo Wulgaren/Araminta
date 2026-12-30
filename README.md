@@ -28,14 +28,11 @@ stock.
   [Coming from Felucca 1.5](#coming-from-felucca-15).
 - **From an older Araminta:** install over it. Your data stays.
 
-## New in 6.1
+## New in 6.2
 
-- **SQUASH distortion.** The distortion from the stock V15 firmware, now the default for new tracks.
-- **Key velocity.** VEL on VOICE's PITCH page now sets how hard the FM-1's own keys play.
-- **Edit the song while it plays.** Changes to the playing section are heard at its next loop.
-- **New presets.** ICY GUITAR and DRY STING for PHYS, and SPR127 for ANALOG.
-- The piano roll now shows the whole pattern and no longer jumps around during playback.
-- SAX and VIOLA sound better, and the lowest PIANO notes now play in tune.
+- **BRUSHES drum kit.** A jazz kit played with wire brushes, the last kit in DRUM-X.
+- **BRUSH drum sound.** Any DRUM-X sound can now be a brush tap, slap, sweep or swirl.
+- The first step of each beat now has a bigger dot in the drum step grid.
 
 Full notes: [CHANGELOG.md](CHANGELOG.md).
 
@@ -45,7 +42,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
   you do not need to set up a pattern. It records held notes, strummed chords and the ARP too.
 - **Punch-in effects from JIANT.** Tap FX twice for PUNCH-IN, then play effects live: repeats, filters, stutters,
   reverse, tape stop, freeze, pitch, flanger, phaser, reverb and echo throws, glitch.
-- **DRUM-X.** A drum kit with 8 sounds and 23 presets. Each sound has two versions, A and B, and you can blend between
+- **DRUM-X.** A drum kit with 8 sounds and 24 presets. Each sound has two versions, A and B, and you can blend between
   them. The first eight white keys play the sounds. On a sound's EDIT page, F# plays version A, G# plays the kit's
   blend and A# plays version B.
 - **Beat generator.** SEQ > GENERATION writes kick, snare and hat patterns that you can then edit. It works on any drum
@@ -100,7 +97,7 @@ Full notes: [CHANGELOG.md](CHANGELOG.md).
 | WHEEL | Tonewheel organ with drawbars, percussion, click and rotary |
 | PHYS | Physical models: modal, strings, membranes, sympathetic strings, piano, flute, tenor sax, guitar and bass |
 | NOISE | Noise colours, crackle, shift-register and metallic tones |
-| DRUM-X | 8-lane drum kit (JIANT port), 23 kits, a MODEL per sound |
+| DRUM-X | 8-lane drum kit (JIANT port), 24 kits, a MODEL per sound |
 
 Some older engines are gone, but projects that use them still open. SAMPLE and GRAIN tracks load as PHYS (PIANO, FLUTE
 or SAX) or as the CR-78 kit in DRUM-X. SLICE and DRUMS tracks load as DRUM-X. DIGITAL tracks are silent.

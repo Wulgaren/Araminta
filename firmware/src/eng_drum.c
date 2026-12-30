@@ -385,6 +385,7 @@ static const preset_t DRUM_PRESETS[] = {
     {"RIVET", {32, 64, 64, 64, 64, 23, 21, 63}, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 49)},
     {"SPLICE", {42, 64, 64, 64, 64, 19, 26, 23}, {0, 100, 127, 100}, 0, 0, FX(0, 0, 19, 37)},
     {"BACKLINE", {24, 64, 64, 64, 64, 0, 0, 10}, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 68)},
+    {"BRUSHES", {32, 64, 64, 64, 64, 0, 0, 0}, {0, 100, 127, 100}, 0, 0, FX(0, 0, 0, 24)},
 };
 /* .. their movement (core.h MODS), DRUM_PRESETS' order; 0 none. DRUMS' kits have none either: every lane plays at its
  * LEVEL 127 as the JIANT kits' lanes do, the patches carrying each kit's balance */
@@ -408,6 +409,7 @@ static const int8_t *const DRUM_MODS[] = {
     0,                                                /* RIVET */
     0,                                                /* SPLICE */
     0,                                                /* BACKLINE */
+    MODS(P_LN0, 76, P_LN2, 113, P_LN5, 73, P_LN6, 65),   /* BRUSHES: the kick, sweep, tom and cross-stick behind the ride */
 };
 _Static_assert(sizeof DRUM_MODS / sizeof DRUM_MODS[0] == DX_NKIT, "a DRUM preset's movement each");
 _Static_assert(sizeof DRUM_PRESETS / sizeof DRUM_PRESETS[0] == DX_NKIT, "a DRUM preset a kit");
