@@ -1,6 +1,6 @@
 ---
 name: astra-listen
-description: Sound-design loop with GPT-6.3-Astra as the ear. Render our sound, Astra listens and writes exact code instructions, we implement them and render its version for an A/B. Use when shaping a sound toward a target (a reference recording or a described timbre), or when the user asks Astra or Codex to listen.
+description: Sound-design loop with GPT-6.3-Astra as the ear. Render our sound, Astra listens and writes exact code instructions, we implement them and render its version for an A/B. Use when the target is a described timbre with no recording, when ear-compare's numbers match a reference but it still sounds wrong, or when the user asks Astra or Codex to listen.
 ---
 
 # Astra listen

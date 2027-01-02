@@ -9439,6 +9439,81 @@ static int test_dist_graph(void)
     return bad;
 }
 
+/* The live FX graphs: every knob they show moves the panel. PHASER, FLANGER and CHORUS follow the audio's LFO phase, and
+ * RATE still runs them while the stage rests. */
+static int sweep_moves(int16_t *knob, int16_t v)     /* the panel after one frame, the clock held, differs */
+{
+    static uint16_t a[240 * H_GRAPH];
+    uint32_t ms = fm1_ms;
+    ui.force = 1; ui_draw();
+    memcpy(a, host_screen + Y_GRAPH * 240, sizeof a);
+    if (knob)
+        *knob = v;
+    else
+        fm1_ms += (uint32_t)v;
+    ui.frame++; ui_draw();
+    fm1_ms = ms;
+    return memcmp(a, host_screen + Y_GRAPH * 240, sizeof a) != 0;
+}
+static int test_sweep_graph(void)
+{
+    int bad = 0, ok;
+    int16_t *p;
+    ui_power_on();
+    song.sel = 0;
+    p = TSEL->p;
+    go_title("PHASER");
+    p[P_IPRATE] = 64; p[P_IPDEP] = 64; p[P_IPFBK] = 0; p[P_IPMIX] = 0;
+    ins_st[0][INS_PHASR].ph = 0x10000000u;
+    frame();
+    ok = !sweep_moves(0, 0) && sweep_moves(&p[P_IPDEP], 100) && sweep_moves(&p[P_IPFBK], 64) && sweep_moves(&p[P_IPMIX], 64);
+    bad += check("PHASER graph: DEPTH, FDBK and MIX each move it, MIX 0 too; nothing else does", ok);
+    ok = sweep_moves(0, 200);
+    ins_st[0][INS_PHASR].ph = 0x60000000u;
+    ui.frame++; ui_draw();
+    ok &= swept_phase(TSEL, INS_PHASR, 64) == 0x60000000u;
+    bad += check("PHASER graph: RATE sweeps it at rest, the audio's LFO phase while it runs", ok);
+    go_title("FLANGER");
+    p[P_ILRATE] = 64; p[P_ILDEP] = 64; p[P_ILMIX] = 0;
+    ins_st[0][INS_FLANG].ph = 0x20000000u;
+    frame();
+    ok = sweep_moves(&p[P_ILDEP], 100) && sweep_moves(&p[P_ILMIX], 64) && sweep_moves(0, 200);
+    bad += check("FLANGER graph: DEPTH, MIX and the sweep each move it", ok);
+    go_title("CHORUS");
+    p[P_IHRATE] = 64; p[P_IHDEP] = 64; p[P_IHMIX] = 0;
+    ins_st[0][INS_CHOR].ph = 0x20000000u;
+    frame();
+    ok = sweep_moves(&p[P_IHDEP], 100) && sweep_moves(&p[P_IHRATE], 100) && sweep_moves(0, 200);
+    bad += check("CHORUS graph: DEPTH, RATE and the LFO each move it", ok);
+    {
+        uint32_t i;
+        go_title("REVERB");
+        song.g[G_RTYPE] = 4; song.g[G_RSIZE] = 64;      /* CLOUD */
+        for (i = 0; i < SCOPE_N; i++) scope_buf[i] = 8000;
+        for (i = 0; i < 8u; i++) frame();
+        ok = sweep_moves(0, 0);
+        song.g[G_RSIZE] = 127;
+        frame();
+        ok &= !sweep_moves(0, 0);                       /* FREEZE */
+        song.g[G_RSIZE] = 64;
+        memset(scope_buf, 0, sizeof scope_buf);
+        for (i = 0; i < 64u; i++) frame();
+        ok &= !sweep_moves(0, 0);
+        bad += check("REVERB CLOUD graph: the grains drift with sound, hold at FREEZE and in silence", ok);
+        go_title("DELAY");
+        song.g[G_DGRAIN] = 1;
+        song.g[G_DGSIZE] = 64; song.g[G_DGDENS] = 64; song.g[G_DGSPRD] = 20; p[P_DLY] = 64;
+        frame();
+        ok = !sweep_moves(0, 200) && sweep_moves(&song.g[G_DGSIZE], 100) && sweep_moves(&song.g[G_DGDENS], 90) &&
+             sweep_moves(&song.g[G_DGSPRD], 100) && sweep_moves(&p[P_DLY], 127);
+        for (i = 0; i < SCOPE_N; i++) scope_buf[i] = 8000;
+        for (i = 0; i < 8u; i++) frame();
+        ok &= sweep_moves(0, 200);
+        bad += check("DELAY GRAIN graph: SIZE, DENS, SPRD and MIX each move it, the grains run with sound", ok);
+    }
+    return bad;
+}
+
 static int test_wt_graph(void)
 {
     int bad = 0;
@@ -9799,6 +9874,7 @@ int main(void)
     int bad = 0;
     bad += test_fx_sections();
     bad += test_dist_graph();
+    bad += test_sweep_graph();
     bad += test_seq_sections();
     bad += test_generation_navigation();
     bad += test_generation_density_undo();
