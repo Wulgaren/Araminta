@@ -5,10 +5,11 @@
  *   DISTORT  transfer curve by TYPE + DRIVE; TONE as a low-pass response
  *   FILTER   frequency response by TYPE / CUT / RES
  *   CRUSH    bit staircase + hold steps; LPF corner
- *   PHASER   allpass notches sweeping with RATE / DEP / FBK
- *   FLANGER  short comb modulating with RATE / DEP
+ *   PHASER   the live frequency response: two notches sweeping (RATE / DEPTH / FDBK / MIX)
+ *   FLANGER  the live frequency response: the comb opening and closing (RATE / DEPTH / MIX)
  *   CHORUS   three modulated delay taps (JIANT chorus graph; insert RATE / DEPTH)
  *   DELAY    echo impulse train (MIX / FDBK / COLR); playhead while playing
+ *   GRAIN    (DELAY) the grains over the last second (SIZE / DENS / SPRD / MIX), moving with sound
  *   REVERB   impulse response by TYPE (ROOM / SPRING / HALL / SHIMR / CLOUD)
  *   MASTER   CLIP curve, PUNCH envelope, DUCK meter */
 #define TK_X0 PANEL_X0
@@ -35,7 +36,7 @@ static int32_t tk_energy(void)
     }
     v = pk * 256 / 12000;
     if (v > 256) v = 256;
-    e += v > e ? (v - e) * 3 / 4 : (v - e) / 6;
+    e += v > e ? (v - e) * 3 / 4 : (v - e - 5) / 6;    /* (rounded down: silence reaches 0) */
     return e;
 }
 
@@ -241,54 +242,98 @@ static void tech_crush(const track_t *t)
     }
 }
 
-/* PHASR: notches across the band; DEPTH / FBK deepen them; RATE sweeps while sound is up */
-static void tech_phasr(const track_t *t)
+/* PHASER / FLANGER: the response fx.c ins_run_swept has at this moment of its LFO. Both are
+ * (1 - k) + k e / (1 - g f), k = MIX / 2, g the feedback, e a pure phase turn: four all-pass stages round the break
+ * (PHASER, 24 px an octave from 37.5 Hz) or the line's delay (FLANGER, linear to FS / 12). f is e again, in
+ * PHASER a sample later. */
+#define SW_X0 12
+#define SW_W 216
+
+/* the sweep's place at LFO phase ph: PHASER the break (0..65535 = 150 Hz * 2^(0..5)), FLANGER the turn per px (Q32) */
+static uint32_t swept_place(uint32_t st, int32_t dep, uint32_t ph)
 {
-    int32_t dep = *fx_target_ptr(t, P_IPDEP), fbk = *fx_target_ptr(t, P_IPFBK),
-            rate = *fx_target_ptr(t, P_IPRATE);
-    int32_t x0 = TK_X0 + 6, w = PANEL_W - 12, base = TK_Y1 - 4, top = TK_Y0 + 8, i, py = 0;
-    int32_t live = tk_energy() > 2 && !(ui_prefs & PREF_ANIM_OFF);
-    uint32_t ph = live ? ui.frame * (uint32_t)(20 + rate) : (uint32_t)rate * 40u;
-    tk_axes(x0, top, x0 + w, base);
-    for (i = 0; i <= w; i++) {
-        int32_t n0 = (tk_sin((uint32_t)(i * 900 + (int32_t)ph)) * dep / 127) >> 15;
-        int32_t n1 = (tk_sin((uint32_t)(i * 1800 + (int32_t)ph + 12000)) * dep / 127) >> 15;
-        int32_t n2 = (tk_sin((uint32_t)(i * 2700 + (int32_t)ph + 24000)) * fbk / 127) >> 15;
-        int32_t mag = 900 + n0 * 8 + n1 * 5 + n2 * 4, y = base - clamp(mag, 80, 1100) * (base - top) / 1100;
-        if (i)
-            cv_line_t(x0 + i - 1, py, x0 + i, y, T_THEME, 2);
-        py = y;
-    }
+    if (st == INS_PHASR)
+        return (uint32_t)(32768 + ((int32_t)pf_tri(ph) - 32768) * dep / 127);
+    /* Q16 samples * 65536 / (12 * SW_W) */
+    return swept_delay(0, ph, 0, (uint32_t)dep * 516u) / 32u * 809u;
 }
 
-/* FLANG: short comb teeth modulating */
-static void tech_flang(const track_t *t)
+/* where that place shows: PHASER the break, FLANGER the first notch */
+static int32_t swept_px(uint32_t st, uint32_t place)
 {
-    int32_t dep = *fx_target_ptr(t, P_ILDEP), rate = *fx_target_ptr(t, P_ILRATE);
-    int32_t x0 = TK_X0 + 6, w = PANEL_W - 12, mid = (TK_Y0 + TK_Y1) / 2, i, py = mid;
-    int32_t live = tk_energy() > 2 && !(ui_prefs & PREF_ANIM_OFF);
-    uint32_t ph = live ? ui.frame * (uint32_t)(30 + rate) * 6u : 0u;
-    cv_rect(x0, mid, w, 1, T_RAISE);
-    for (i = 0; i <= w; i++) {
-        int32_t y = mid - ((tk_sin((uint32_t)(i * (80 + rate / 3)) + ph) * dep / 127 * 28) >> 15);
-        int32_t tooth = (i * 3 + (int32_t)(ph >> 10)) % 18;
-        if (tooth > 9) tooth = 18 - tooth;
-        y -= tooth * dep / 200;
-        y = clamp(y, TK_Y0, TK_Y1);
-        if (i)
-            cv_line_t(x0 + i - 1, py, x0 + i, y, T_THEME, 2);
-        py = y;
-    }
+    return SW_X0 + (int32_t)(st == INS_PHASR ? 48u + (place * 15u >> 13) : 0x80000000u / place);
 }
 
-/* CHOR (insert): JIANT chorus — three taps a third apart */
+/* e's angle at column i (Q32 turns) */
+static uint32_t swept_turn(uint32_t st, uint32_t place, int32_t i)
+{
+    /* 2 atan(2^(n / 2)), Q16 turns: one all-pass stage n half octaves over its break */
+    static const uint16_t AP[13] = {16384, 19929, 23096, 25679, 27658, 29118, 30174, 30929, 31466, 31847, 32117, 32308,
+                                    32443};
+    int32_t o, a, v;
+    if (st != INS_PHASR)
+        return place * (uint32_t)i;
+    o = i * 32 / 3 - 512 - (int32_t)(place * 5u >> 8);          /* octaves from the break, Q8 */
+    a = clamp(o < 0 ? -o : o, 0, 1535);
+    v = AP[a >> 7] + (((AP[(a >> 7) + 1] - AP[a >> 7]) * (a & 127)) >> 7);
+    return (uint32_t)(o < 0 ? 32768 - v : v) << 18;             /* four stages */
+}
+
+/* the gain (Q8) where e and f are turned by these angles; k, g Q12 */
+static int32_t swept_gain(uint32_t e, uint32_t f, int32_t k, int32_t g)
+{
+    int32_t fc = g * (sine_i(f + 0x40000000u) >> 3) >> 12, fs = g * (sine_i(f) >> 3) >> 12, dry = 4096 - k;
+    int32_t re = dry + ((k * (sine_i(e + 0x40000000u) >> 3) - dry * fc) >> 12);
+    int32_t im = (k * (sine_i(e) >> 3) - dry * fs) >> 12, dr = 4096 - fc;
+    return (int32_t)isqrt32(((uint32_t)(re * re + im * im) << 6) / ((uint32_t)(dr * dr + fs * fs) >> 10));
+}
+
+/* the stage's LFO phase, the audio's own; RATE still shows while the stage rests: it runs on from there */
+static uint32_t swept_phase(const track_t *t, uint32_t st, int32_t rate)
+{
+    static uint32_t ph, seen, ms;
+    uint32_t tr = ins_is_send(t, st) ? ins_bus_tr(st) : (uint32_t)(t - trk) % NTRK;
+    uint32_t live = fx_master_on(st) ? ins_master_st[0][st].ph : ins_st[tr][st].ph, dt = fm1_ms - ms;
+    ms += dt;
+    if (live != seen)
+        ph = seen = live;
+    else
+        ph += LFO_INC[clamp(rate, 0, 127)] / 8u * 11u * dt;     /* FS / CTL = 1.378 steps a ms */
+    return ph;
+}
+
+/* the response as it sweeps, the fully wet one DIM behind it; below, the LFO's range (DEPTH) and its place now */
+static void tech_swept(const track_t *t, uint32_t st, int32_t rate, int32_t dep, int32_t g)
+{
+    int32_t top = TK_Y0, base = TK_Y1 - 14, k = ins_mixq(ins_mix_of(t, st)) >> 4, i, py = 0, pw = 0;
+    uint32_t place = swept_place(st, dep, swept_phase(t, st, rate));
+    int32_t a = swept_px(st, swept_place(st, dep, 0)), b = swept_px(st, swept_place(st, dep, 0x7FFFFFFFu));
+    int32_t lo = a < b ? a : b, hi = a < b ? b : a;
+    uint32_t z = st == INS_PHASR ? 3652171u : 0u;               /* a sample's turn at the column: 37.5 Hz / FS .. */
+    for (i = 0; i <= SW_W; i++) {
+        uint32_t e = swept_turn(st, place, i), f = e + z;
+        int32_t x = SW_X0 + i, y = base - swept_gain(e, f, k, g) * (base - top) / 560;
+        int32_t w = base - swept_gain(e, f, 2048, g) * (base - top) / 560;
+        cv_rect(x, y, 1, base - y, T_RAISE);
+        if (i) {
+            cv_line(x - 1, pw, x, w, T_DIM);
+            cv_line_t(x - 1, py, x, y, T_THEME, 2);
+        }
+        py = y;
+        pw = w;
+        z += (uint32_t)(((uint64_t)z * 1920u) >> 16);           /* .. * 2^(1 / 24) a column */
+    }
+    cv_rect(SW_X0, base, SW_W + 1, 1, T_LINE);
+    cv_rect(lo, TK_Y1 - 6, hi - lo + 1, 3, T_MID);
+    tk_dot(swept_px(st, place), TK_Y1 - 5);
+}
+
+/* CHOR (insert): JIANT chorus — three taps a third apart, travelling with the LFO */
 static void tech_chor(const track_t *t)
 {
     int32_t rate = tk(0), depth = tk(1), x0 = TK_X0 + 6, w = PANEL_W - 12, mid = (TK_Y0 + TK_Y1) / 2, k, i;
     int32_t spread = 64;                                /* insert has no STER; mono fan as JIANT default */
-    int32_t live = tk_energy() > 2 && !(ui_prefs & PREF_ANIM_OFF);
-    uint32_t ph = live ? ui.frame * (uint32_t)(40 + rate) * 8u : 0u;
-    (void)t;
+    uint32_t ph = swept_phase(t, INS_CHOR, *fx_target_ptr(t, P_IHRATE)) >> 16;
     cv_rect(x0, mid, w, 1, T_RAISE);
     for (k = 0; k < 3; k++) {
         int32_t py = mid, off = (k - 1) * spread * 9 / 64;
@@ -300,6 +345,46 @@ static void tech_chor(const track_t *t)
                 cv_line_t(x0 + i - 1, py, x0 + i, y, k ? T_MID : T_THEME, k ? 1 : 2);
             py = y;
         }
+    }
+}
+
+/* DELAY in GRAIN mode, by fx.c dly_grain's rates: the last second's grains, now at the right. A grain is as long as SIZE,
+ * as thick as MIX and as high as the place it reads (SPRD scatters it round 300 ms back); a tick marks each start
+ * (DENS, held to what the pool of DG_NG can play). */
+static void tech_grain(void)
+{
+    static uint32_t pos, ms;                            /* grains started, Q16 */
+    int32_t x0 = TK_X0 + 6, x1 = x0 + PANEL_W - 12, base = TK_Y1 - 4, mid = (TK_Y0 + base) / 2 - 3;
+    int32_t sprd = clamp(song.g[G_DGSPRD], 0, 127), thick = 1 + clamp(TSEL->p[P_DLY], 0, 127) * 4 / 127;
+    uint32_t len = (17290u * exp2_neg((127u - (uint32_t)clamp(song.g[G_DGSIZE], 0, 127)) * 65536u / 24u)) >> 15;
+    uint32_t iv = (44100u * exp2_neg((uint32_t)clamp(song.g[G_DGDENS], 0, 127) * 10u * 65536u / 192u)) >> 15;
+    uint32_t dt = fm1_ms - ms, k, n, px = (uint32_t)FS / (uint32_t)(x1 - x0);   /* samples a column */
+    int32_t w = (int32_t)(len / px) + 2, i;
+    ms += dt;
+    if (iv < len / DG_NG)
+        iv = len / DG_NG;
+    if (tk_energy() > 2)
+        pos += (dt < 1000u ? dt : 1000u) * 2890137u / iv;       /* 44.1 samples a ms, Q16 */
+    tk_axes(x0, TK_Y0, x1, base);
+    n = ((uint32_t)FS + len) / iv + 3u;
+    for (k = 0; k < n; k++) {
+        uint32_t id = (pos >> 16) + 1u - k, h = (id + 1u) * 2654435761u;
+        int32_t age = (int32_t)(k << 16) - 65536 + (int32_t)(pos & 0xFFFFu) + ((int32_t)(h >> 16) - 32768) * sprd / 127;
+        int32_t x, y;
+        uint16_t c;
+        h = (h ^ h >> 15) * 2246822519u;
+        if (age < 0)
+            continue;                                   /* still to start */
+        x = x1 - (int32_t)((((uint32_t)age >> 8) * iv >> 8) / px);
+        y = mid + ((int32_t)(h >> 16) - 32768) * sprd / 127 * 38 / 32768;
+        c = x > x1 - 70 ? T_THEME : x > x1 - 140 ? T_MID : T_DIM;
+        for (i = 0; i < w; i++) {                       /* its window, a parabola */
+            int32_t e = thick * 4 * i * (w - 1 - i) / ((w - 1) * (w - 1));
+            if (x + i > x0 && x + i <= x1)
+                cv_rect(x + i, y - e, 1, 2 * e + 1, c);
+        }
+        if (x > x0)
+            cv_rect(x, base - 5, 1, 5, c);
     }
 }
 
@@ -339,14 +424,15 @@ static void tech_rev(void)
     ty = (uint32_t)ty <= 4u ? ty : 0;
     len = 40 + size * (w - 50) / 127;
     tk_axes(x0, TK_Y0, x0 + w, base);
-    if (ty == 4) {                                      /* CLOUD: drifting grain swarm; 127 holds it */
+    if (ty == 4) {                                      /* CLOUD: grain swarm, drifting with sound; 127 holds it */
+        static uint32_t fr;
         int32_t gsize = size >= 127 ? 126 : size;       /* (the last normal SIZE, held) */
         int32_t cy = (TK_Y0 + base) / 2, nd = 24 + gsize / 3;
-        int32_t spread = 40 + gsize * (w - 40) / 127, live = tk_energy() > 2 && !(ui_prefs & PREF_ANIM_OFF);
-        uint32_t fr = size >= 127 || !live ? 0u : ui.frame;
+        int32_t spread = 40 + gsize * (w - 40) / 127;
+        fr += size < 127 && tk_energy() > 2;
         for (i = 0; i < nd; i++) {
             uint32_t hsh = (uint32_t)(i + 1) * 2654435761u, sp = 1u + (hsh >> 28);
-            int32_t dx = (int32_t)(((hsh >> 8) + fr * sp) % (uint32_t)(spread > 1 ? spread : 1));
+            int32_t dx = (int32_t)(((hsh >> 8) + (fr * sp >> 3)) % (uint32_t)(spread > 1 ? spread : 1));
             int32_t gx = x0 + w - 6 - dx, wob = (tk_sin((hsh >> 6) + fr * 900u) * 4) >> 15;
             int32_t gy = cy + (int32_t)((hsh >> 4) % 13u) - 6 + wob - damp / 8;
             int32_t fade = spread ? 1000 - dx * 1000 / spread : 1000;
@@ -431,10 +517,23 @@ static int graph_tech(const track_t *t, const page_t *pg)
     }
     if (str_eq(pg->title, "FILTER")) { tech_filter(t); return 1; }
     if (str_eq(pg->title, "CRUSH")) { tech_crush(t); return 1; }
-    if (str_eq(pg->title, "PHASER")) { tech_phasr(t); return 1; }
-    if (str_eq(pg->title, "FLANGER")) { tech_flang(t); return 1; }
+    if (str_eq(pg->title, "PHASER")) {
+        tech_swept(t, INS_PHASR, *fx_target_ptr(t, P_IPRATE), *fx_target_ptr(t, P_IPDEP),
+                   *fx_target_ptr(t, P_IPFBK) * 180 >> 3);
+        return 1;
+    }
+    if (str_eq(pg->title, "FLANGER")) {
+        tech_swept(t, INS_FLANG, *fx_target_ptr(t, P_ILRATE), *fx_target_ptr(t, P_ILDEP), 96 * 219 >> 3);
+        return 1;
+    }
     if (str_eq(pg->title, "CHORUS")) { tech_chor(t); return 1; }
-    if (str_eq(pg->title, "DELAY")) { tech_dly(); return 1; }
+    if (str_eq(pg->title, "DELAY")) {
+        if (song.g[G_DGRAIN])
+            tech_grain();
+        else
+            tech_dly();
+        return 1;
+    }
     if (str_eq(pg->title, "REVERB")) { tech_rev(); return 1; }
     return 0;
 }
